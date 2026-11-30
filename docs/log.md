@@ -9,6 +9,21 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-11-30 — 0.7.2: default groups are Krateo's RBAC names; sign-in admits admins, devs and sre
+
+**Why.** On krateo-057 a Keycloak user in the old default `platform-admins` was admitted but had no permissions: no RBAC
+binds that group, so the portal answered Forbidden on `layouts.widgets.templates.krateo.io`. Group names are emitted verbatim
+in the `groups` claim and become the user's Kubernetes groups, so the defaults must be the names Krateo's RBAC binds.
+
+**What.** `groups` defaults to `admins`, `devs`, `sre`, `tenants` (was `tenants`, `platform-admins`).
+`oidcConfig.allowedGroups` defaults to `admins`, `devs`, `sre` (was empty, which admitted every user). `tenants` is not
+admitted by default: a tenants-only user has no RBAC unless tenant onboarding is installed, so add it where it is.
+
+**Upgrading.** A cluster that overrides neither `groups` nor `oidcConfig.allowedGroups` gets the new values on upgrade.
+`platform-admins` leaves the render; with the default `deletionPolicy` (orphan) its Keycloak group stays, unmanaged.
+Admission narrows from every user to `admins`/`devs`/`sre`, so tenants-only users are refused unless the cluster sets
+`oidcConfig.allowedGroups`. Check each cluster's overrides before pinning.
+
 ## 2026-11-24 — 0.7.1: `userProfile.attributes[].validations` is typed and closed
 
 `validations` was a bare object, so a misspelt validator (`lenght`) or option passed the chart and was then pruned by the

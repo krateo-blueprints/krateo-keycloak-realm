@@ -69,8 +69,9 @@ else:
         errors.append("OIDCConfig clientID differs from the client's clientId")
     if s["redirectURI"] != c["redirectUris"][0]:
         errors.append("OIDCConfig redirectURI differs from the client's redirect URI")
-    if sorted(s.get("allowedGroups", [])) != sorted(groups):
-        errors.append("OIDCConfig allowedGroups differ from the realm groups")
+    # the default admits the Krateo RBAC groups, a subset of the realm groups (tenants is not admitted)
+    if sorted(s.get("allowedGroups", [])) != ["admins", "devs", "sre"] or not set(s["allowedGroups"]) <= set(groups):
+        errors.append("OIDCConfig allowedGroups are not admins, devs, sre, or are not realm groups")
     if s["issuer"] != "https://keycloak.example.com/realms/krateo" or not s["discoveryURL"].startswith(s["issuer"] + "/"):
         errors.append(f"issuer/discoveryURL not derived exactly (trailing slash trimmed): {s['issuer']} / {s['discoveryURL']}")
     if "clientSecret" in s:
