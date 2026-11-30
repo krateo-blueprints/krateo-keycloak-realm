@@ -37,8 +37,20 @@ def render(chart, values_text, extra_template=None):
         shutil.rmtree(work, ignore_errors=True)
 
 
+# Kinds rendered ONLY from user-held lists in values (`groups` -> KeycloakGroup, `users` -> KeycloakUser) compare by
+# kind presence, not by name: their names are data, and a changed default list (0.7.2 moved `groups` from tenants and
+# platform-admins to admins/devs/sre/tenants, PR #35) is by design not applied under --reuse-values. Every other kind keeps
+# the strict (kind, name) comparison, so a defaulted feature switch still cannot vanish silently. KeycloakClient,
+# Password and ExternalSecret stay strict on purpose: the `clients` list is [] by default, and its objects share kind,
+# labels and name pattern with the singleton clients (parentClient, ideClient, hermesClient, identity-lifecycle).
+LIST_KINDS = {"KeycloakGroup", "KeycloakUser"}
+
+
 def kinds(out):
-    return sorted((d["kind"], d["metadata"]["name"]) for d in yaml.safe_load_all(out) if d)
+    docs = [d for d in yaml.safe_load_all(out) if d]
+    strict = [(d["kind"], d["metadata"]["name"]) for d in docs if d["kind"] not in LIST_KINDS]
+    listed = {(d["kind"], "*") for d in docs if d["kind"] in LIST_KINDS}
+    return sorted(strict) + sorted(listed)
 
 
 errors = []
