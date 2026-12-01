@@ -1,0 +1,9 @@
+# The smallest valid configuration, for tooling that renders the chart without a caller's values:
+# release-oci's image gate (chart-images.yaml) passes every ci/*-values.yaml to `helm template`, and the
+# chart's defaults are not renderable on their own (the portal's redirect URI has no default).
+# Kept out of the package by .helmignore.
+parentClient:
+  redirectUris:
+    - https://cmp.example.com/auth?kind=oidc
+oidcConfig:
+  keycloakUrl: https://keycloak.example.com
