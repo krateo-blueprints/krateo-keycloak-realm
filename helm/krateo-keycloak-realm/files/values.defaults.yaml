@@ -224,6 +224,15 @@ identityLifecycle:
     - manage-users
     - view-users
     - query-groups
+  # identity-lifecycle's agentClientRequests feature (identity-lifecycle >= 0.7.2) enables a client that an
+  # agent registered itself DISABLED, through a KeycloakClientEnablement CR it creates. That CR needs a
+  # KeycloakClientEnablementConfiguration, named by identity-lifecycle's agentClientRequests.kog.configurationRef
+  # (default `keycloak-admin`, this chart's configuration.name). `enabled` renders it, with the same name, token
+  # Secret and keep policy as the other Configurations. Requires identityLifecycle.enabled and keycloak-config-kog
+  # >= 0.17.0: the render fails when that kind is not served (offline renders pass
+  # `--api-versions <resourceGroup>/v1alpha1/KeycloakClientEnablementConfiguration`), never skips silently.
+  agentClientRequests:
+    enabled: false
 
 # The client IDEs (Claude Code, Cursor) sign in with to reach the platform's MCP endpoint: public,
 # authorization code + PKCE S256 only, loopback redirects on any port (the IDE picks it). Its access

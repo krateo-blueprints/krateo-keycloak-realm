@@ -25,6 +25,18 @@ $ helm install realm oci://ghcr.io/krateo-blueprints/charts/krateo-keycloak-real
 See [docs/configuration.md](docs/configuration.md). The portal client's `redirectUris` is required;
 outgoing mail is off until `realm.smtp.enabled`.
 
+## Agent client requests
+
+identity-lifecycle's `agentClientRequests` feature (>= 0.7.2) enables a client an agent registered itself
+disabled. It needs a `KeycloakClientEnablementConfiguration` (keycloak-config-kog >= 0.17.0). Set
+`identityLifecycle.enabled: true` and `identityLifecycle.agentClientRequests.enabled: true` here to render it,
+named `configuration.name` (`keycloak-admin`), with the same token Secret and `keep` policy as the other
+Configurations. On the identity-lifecycle side set `agentClientRequests.enabled: true`; its
+`agentClientRequests.kog.configurationRef` defaults to `keycloak-admin`, so it needs no change unless you rename
+`configuration.name`. The render fails (never skips) if `identityLifecycle.enabled` is off or the kind is not
+served; an offline `helm template` passes
+`--api-versions keycloak.ogen.krateo.io/v1alpha1/KeycloakClientEnablementConfiguration`.
+
 ## Examples
 
 - [examples/microsoft-365](examples/microsoft-365/README.md): the realm with Microsoft 365 mail
