@@ -7,6 +7,16 @@
 {{- if $v.identityLifecycle.enabled }}
 {{- $kinds = append $kinds "KeycloakServiceAccountRoleMappingConfiguration" }}
 {{- end }}
+{{- if $v.identityLifecycle.agentClientRequests.enabled }}
+{{- if not $v.identityLifecycle.enabled }}
+{{- fail "identityLifecycle.agentClientRequests.enabled requires identityLifecycle.enabled (the feature is identity-lifecycle's; enable both)" }}
+{{- end }}
+{{- $kceApi := printf "%s/v1alpha1/KeycloakClientEnablementConfiguration" $v.resourceGroup }}
+{{- if not ($.Capabilities.APIVersions.Has $kceApi) }}
+{{- fail (printf "identityLifecycle.agentClientRequests.enabled needs the kind %s, which this cluster does not serve: install keycloak-config-kog >= 0.17.0 first. For an offline render (helm template) pass --api-versions %s" $kceApi $kceApi) }}
+{{- end }}
+{{- $kinds = append $kinds "KeycloakClientEnablementConfiguration" }}
+{{- end }}
 {{- if $v.userProfile.enabled }}
 {{- $kinds = append $kinds "KeycloakUserProfileConfiguration" }}
 {{- end }}

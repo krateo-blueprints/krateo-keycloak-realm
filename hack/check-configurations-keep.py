@@ -21,7 +21,10 @@ CHART = Path("helm/krateo-keycloak-realm")
 ALL = ["--set", "identityLifecycle.enabled=true", "--set", "ideClient.enabled=true",
        "--set", "hermesClient.enabled=true", "--set", "agentRegistration.enabled=true",
        "--set", "mcp.audience=https://x/mcp", "--set", "clients[0].clientId=rp",
-       "--set", "clients[0].redirectUris[0]=https://rp/cb"]
+       "--set", "clients[0].redirectUris[0]=https://rp/cb",
+       "--set", "identityLifecycle.agentClientRequests.enabled=true"]
+# The kinds the render needs served (OIDCConfig is not rendered here; the enablement Configuration is, 0.x agentClientRequests).
+APIS = ["--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientEnablementConfiguration"]
 
 
 def render():
@@ -31,7 +34,7 @@ def render():
         shutil.copytree(CHART, dst)
         cy = dst / "Chart.yaml"
         cy.write_text(cy.read_text().replace("CHART_VERSION", "0.0.0-ci"))
-        p = subprocess.run(["helm", "template", "r", str(dst), "--set", "parentClient.redirectUris[0]=https://x/auth", *ALL],
+        p = subprocess.run(["helm", "template", "r", str(dst), "--set", "parentClient.redirectUris[0]=https://x/auth", *ALL, *APIS],
                            capture_output=True, text=True)
         if p.returncode != 0:
             sys.exit(f"::error::render failed: {p.stderr.strip()[:500]}")
@@ -49,8 +52,10 @@ def missing(docs):
 docs = render()
 cfgs, bad = missing(docs)
 errors = []
-if len(cfgs) < 6:
-    errors.append(f"expected 6 Configurations (realm, group, user, client, user profile, service-account role mapping), rendered {len(cfgs)}")
+if len(cfgs) < 7:
+    errors.append(f"expected 7 Configurations (realm, group, user, client, user profile, service-account role mapping, client enablement), rendered {len(cfgs)}")
+if "KeycloakClientEnablementConfiguration" not in [d["kind"] for d in cfgs]:
+    errors.append("KeycloakClientEnablementConfiguration was not rendered with identityLifecycle.agentClientRequests.enabled")
 errors += [f"{k} lacks helm.sh/resource-policy: keep (uninstall would deadlock the CRs' finalizers)" for k in bad]
 mutant = [dict(d, metadata={k: v for k, v in d["metadata"].items() if k != "annotations"}) for d in docs]
 if not missing(mutant)[1]:

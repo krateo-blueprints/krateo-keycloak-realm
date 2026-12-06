@@ -46,6 +46,10 @@ jobs:
           # helm uninstall deletes everything at once; the Configurations must outlive the resources
           # whose finalizers authenticate through them.
           python3 hack/check-configurations-keep.py
+          # identityLifecycle.agentClientRequests renders the KeycloakClientEnablementConfiguration identity-lifecycle
+          # needs: off by default, one keep-policy Configuration when on, and a refusal (never a silent skip)
+          # when the kind is not served or identityLifecycle is off.
+          python3 hack/check-client-enablement.py
           # users[] (demo's personas): keep + a deletion policy on every KeycloakUser, never credentials,
           # and the chart default renders none.
           python3 hack/check-users.py
