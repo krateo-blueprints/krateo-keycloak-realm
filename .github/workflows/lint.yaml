@@ -67,6 +67,9 @@ jobs:
           # Confidential clients: one generated secret shared by Keycloak and the relying party,
           # generated once and kept.
           python3 hack/check-clients.py
+          # realm.attributes renders into the one KeycloakRealm, merges with the derived adminEventsExpiration,
+          # refuses that key, and renders nothing when empty.
+          python3 hack/check-realm-attributes.py
           # userProfile attributes: exactly the shape the KOG's KeycloakUserProfile declares (its CRD prunes the rest)
           python3 hack/check-userprofile.py
 

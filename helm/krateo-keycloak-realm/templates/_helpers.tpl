@@ -49,6 +49,9 @@ in values.schema.json, which crdgen would turn into a CRD-level constraint on ex
 {{- $_ := set $seen (toString .) true -}}
 {{- end -}}
 {{- end -}}
+{{- if hasKey ($v.realm.attributes | default dict) "adminEventsExpiration" -}}
+{{- fail "realm.attributes.adminEventsExpiration is owned by realm.events.expiration (it sets admin-event retention when realm.adminEvents.enabled); remove it from realm.attributes and set realm.events.expiration instead" -}}
+{{- end -}}
 {{- $ids := dict -}}
 {{- if $v.parentClient.enabled -}}{{- $_ := set $ids $v.parentClient.clientId true -}}{{- end -}}
 {{- range $v.clients -}}
