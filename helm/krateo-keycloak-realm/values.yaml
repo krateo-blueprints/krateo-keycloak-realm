@@ -34,6 +34,10 @@ realm:
   resetPasswordAllowed: true
   verifyEmail: true
   loginWithEmailAllowed: true
+  # Extra Keycloak realm attributes, string -> string (Keycloak stores attribute values as strings), e.g.
+  # acr.loa.map for step-up authentication: '{"silver":1,"gold":2}'. adminEventsExpiration is owned by
+  # events.expiration and refused here.
+  attributes: {}
   # Lifetime of administrator-sent action links (the set-password email), in seconds: 72 hours.
   actionTokenGeneratedByAdminLifespan: 259200
   # "Remember me" on the sign-in page. Unticked sessions keep the realm's SSO idle/max timeouts and

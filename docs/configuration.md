@@ -23,6 +23,7 @@ timestamp: 2026-11-11T00:00:00Z
 | `realm.rememberMeSessions.idleTimeout` / `maxLifespan` | `0` / `0` | SSO idle / max lifespan (seconds) of a Remember me session; `0` = the realm's ordinary SSO timeouts. Needs keycloak-config-kog >= 0.9.2, whose CRD declares them (an older one prunes them silently) |
 | `realm.events.{enabled,types,listeners}` | on, 23 types (logins, the set-password link, credential/profile/email changes), `jboss-logging` | `types` must be Keycloak EventType names: CI checks them against `hack/testdata/keycloak-26.6.3-event-types.json` |
 | `realm.events.expiration` | `7776000` (90 days) | seconds Keycloak keeps user events, and admin events when they are on |
+| `realm.attributes` | `{}` | extra Keycloak realm attributes, string to string, merged with the `adminEventsExpiration` attribute the chart derives from `realm.events.expiration`. Setting `adminEventsExpiration` here fails the render; use `realm.events.expiration`. For step-up authentication, declare the level-of-assurance map as a JSON string: `acr.loa.map: '{"silver":1,"gold":2}'` (silver = 1, gold = 2) |
 | `realm.adminEvents.{enabled,includeRepresentation}` | `true` / `false` | record Admin API changes; `includeRepresentation` would store each change's JSON body (personal data for users) |
 | `realm.smtp.enabled` | `false` | when true, `host` and `from` are required |
 | `realm.smtp.{host,port,from,fromDisplayName,replyTo,auth,starttls,ssl}` | port `"587"`, auth/starttls `"true"`, ssl `"false"` | all strings |

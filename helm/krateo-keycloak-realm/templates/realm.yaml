@@ -54,10 +54,22 @@ spec:
   {{- end }}
   adminEventsEnabled: {{ $r.adminEvents.enabled }}
   adminEventsDetailsEnabled: {{ $r.adminEvents.includeRepresentation }}
+  {{- $attrs := dict }}
+  {{- range $k, $a := ($r.attributes | default dict) }}
+  {{- $_ := set $attrs $k (toString $a) }}
+  {{- end }}
   {{- if and $r.adminEvents.enabled $r.events.expiration }}
+  {{- /* Keycloak 26 keeps admin-event retention as a realm attribute, separate from eventsExpiration. */}}
+  {{- $_ := set $attrs "adminEventsExpiration" ($r.events.expiration | int64 | toString) }}
+  {{- end }}
+  {{- if $attrs }}
+  {{- if hasKey $attrs "adminEventsExpiration" }}
   # Keycloak 26 keeps admin-event retention as a realm attribute, separate from eventsExpiration.
+  {{- end }}
   attributes:
-    adminEventsExpiration: {{ $r.events.expiration | int64 | toString | quote }}
+    {{- range $k := keys $attrs | sortAlpha }}
+    {{ if regexMatch "^[A-Za-z][A-Za-z0-9_.-]*$" $k }}{{ $k }}{{ else }}{{ $k | quote }}{{ end }}: {{ index $attrs $k | quote }}
+    {{- end }}
   {{- end }}
   {{- if $r.smtp.enabled }}
   smtpServer:

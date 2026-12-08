@@ -82,6 +82,13 @@
             }
           }
         },
+        "attributes": {
+          "description": "Extra Keycloak realm attributes (string to string), e.g. acr.loa.map. adminEventsExpiration is owned by events.expiration and refused.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
         "events": {
           "type": "object",
           "properties": {
