@@ -61,6 +61,8 @@ cleanup() {
   rm -f "$KCFG"
 }
 trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
+# Each CR's Ready condition (status text only), printed when a wait fails.
+dump_crs() { kc -n $NS get "$@" -o json 2>/dev/null | jq -r '.items[]|"  "+.kind+"/"+.metadata.name+": "+((.status.conditions // [])|map(select(.type=="Ready"))|.[0]|((.status // "-")+" "+(.reason // "")+" "+((.message // "")|.[0:300])))' ; }
 waitfor() { local t=$1; shift; for _ in $(seq 1 "$t"); do "$@" >/dev/null 2>&1 && return 0; sleep 5; done; return 1; }
 stamp_chart() { rm -rf "$2"; cp -r "$1" "$2" && sed -i.bak "s/CHART_VERSION/$3/g" "$2/Chart.yaml" && rm -f "$2/Chart.yaml.bak"; }
 
@@ -203,17 +205,17 @@ YAML
 hm install krateo-keycloak-realm $WK/chart-on -n $NS -f $WK/realm-values.yaml > $WK/r1.log 2>&1 \
   && pass "krateo-keycloak-realm (working tree)" || { fail "realm chart"; tail -20 $WK/r1.log; exit 1; }
 CRS="keycloakrealm.keycloak.ogen.krateo.io/krateo keycloakclient.keycloak.ogen.krateo.io/krateo-krateo-portal"
-waitfor 120 kc -n $NS wait --for=condition=Ready $CRS --timeout=5s && pass "realm and portal client Ready" || { fail "realm/portal client not Ready"; kc -n $NS get keycloakrealm,keycloakclient -o wide; }
+waitfor 60 kc -n $NS wait --for=condition=Ready $CRS --timeout=5s && pass "realm and portal client Ready" || { fail "realm/portal client not Ready"; dump_crs keycloakrealm.keycloak.ogen.krateo.io keycloakclient.keycloak.ogen.krateo.io; }
 for t in keycloakrequiredaction keycloakauthenticationflow keycloakauthenticationexecution keycloakclientflowbinding; do
-  waitfor 120 kc -n $NS wait --for=condition=Ready $t.keycloak.ogen.krateo.io -l app.kubernetes.io/name=krateo-keycloak-realm --timeout=5s \
-    && pass "$t Ready" || { fail "$t not Ready"; kc -n $NS get $t.keycloak.ogen.krateo.io -o wide; }
+  waitfor 60 kc -n $NS wait --for=condition=Ready $t.keycloak.ogen.krateo.io -l app.kubernetes.io/name=krateo-keycloak-realm --timeout=5s \
+    && pass "$t Ready" || { fail "$t not Ready"; dump_crs $t.keycloak.ogen.krateo.io; }
 done
 kc -n $NS get oidcconfig keycloak -o name > /dev/null 2>&1 && pass "chart rendered the OIDCConfig" || fail "no OIDCConfig named keycloak"
 
 step "test fixtures: users, identity provider"
 kc -n $NS apply -f $HERE/fixtures/keycloak.yaml >/dev/null && pass "fixtures applied" || fail "fixtures not applied"
-waitfor 120 kc -n $NS wait --for=condition=Ready keycloakuser.keycloak.ogen.krateo.io keycloakidentityprovider.keycloak.ogen.krateo.io -l app.kubernetes.io/part-of=stepup-ladder-e2e --timeout=5s \
-  && pass "users and identity provider Ready" || { fail "fixtures not Ready"; kc -n $NS get keycloakuser,keycloakidentityprovider -o wide; }
+waitfor 60 kc -n $NS wait --for=condition=Ready keycloakuser.keycloak.ogen.krateo.io keycloakidentityprovider.keycloak.ogen.krateo.io -l app.kubernetes.io/part-of=stepup-ladder-e2e --timeout=5s \
+  && pass "users and identity provider Ready" || { fail "fixtures not Ready"; dump_crs keycloakuser.keycloak.ogen.krateo.io keycloakidentityprovider.keycloak.ogen.krateo.io; }
 
 step "port-forwards, acceptance"
 pf() { while true; do kc port-forward "$@" >/dev/null 2>&1; sleep 1; done; }
@@ -224,7 +226,7 @@ waitfor 30 curl -sf http://127.0.0.1:18080/realms/krateo/.well-known/openid-conf
 waitfor 30 curl -sf http://127.0.0.1:18082/strategies && pass "authn reachable through the port-forward" || fail "authn not reachable"
 export KUBECONFIG=$KCFG NS KC_URL=http://127.0.0.1:18080 AUTHN_URL=http://127.0.0.1:18082 MAIL_URL=http://127.0.0.1:18025 \
        REALM=krateo CLIENT_ID=krateo-portal REDIRECT_URI="$PORTAL_REDIRECT" FLOW_ALIAS=$FLOW_ALIAS OIDC_CONFIG=keycloak
-python3 -I -u $HERE/acceptance.py 2>&1 | tee $OUT/accept.log
+timeout 1200 python3 -I -u $HERE/acceptance.py 2>&1 | tee $OUT/accept.log
 [ "${PIPESTATUS[0]}" = 0 ] && pass "acceptance" || fail "acceptance"
 echo "SUMMARY FAILS=$FAILS $(now)"
 exit $FAILS

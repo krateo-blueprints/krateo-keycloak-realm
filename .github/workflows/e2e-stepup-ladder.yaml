@@ -31,6 +31,7 @@ jobs:
           install_only: true
 
       - name: End-to-end
+        timeout-minutes: 40
         env:
           OUT: ${{ runner.temp }}/out
         run: hack/e2e/stepup-ladder.sh
