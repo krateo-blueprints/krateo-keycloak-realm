@@ -251,6 +251,74 @@ step-up session), and `maxAge` above zero; both are hours, minutes and seconds o
 realm's acr-to-level map, and Keycloak only issues the acr values in it; when it is set the chart refuses an
 `acrValues` entry that is not one of its keys. When it is not set the chart does not check.
 
+### The step-up ladder (0.8.0)
+
+`oidcConfig.stepUp` alone only makes authn ask Keycloak for `acr_values=gold`; Keycloak's default browser flow never prompts for
+a second factor, so the acr it returns is not `gold`. `stepUpLadder.enabled: true` renders the flow that does, bound to the
+portal client (`parentClient`) only: a realm-wide browser flow would change every client's sign-in. It is off by default and
+needs keycloak-config-kog >= 0.19.0 (`KeycloakClientFlowBinding`); the render fails, naming the kind, where it is not served.
+
+```yaml
+realm:
+  attributes:
+    acr.loa.map: '{"silver":1,"gold":2}'
+oidcConfig:
+  keycloakUrl: https://keycloak.example.com
+  stepUp:
+    acrValues:
+      - gold
+    maxAge: 5m
+    ttl: 15m
+stepUpLadder:
+  enabled: true
+```
+
+The flow (alias `krateo-portal-stepup`, `stepUpLadder.flowAlias`):
+
+```text
+krateo-portal-stepup
++-- Cookie                                       ALTERNATIVE
++-- Identity Provider Redirector                 ALTERNATIVE   (a kc_idp_hint login still redirects)
++-- krateo-portal-stepup-forms (subflow)         ALTERNATIVE
+    +-- ...-loa1 (subflow)                       CONDITIONAL   level 1 (silver)
+    |   +-- Condition - Level of Authentication  REQUIRED      level 1, loa-max-age 36000
+    |   +-- Username Password Form               REQUIRED
+    +-- ...-loa2 (subflow)                       CONDITIONAL   level 2 (gold)
+        +-- Condition - Level of Authentication  REQUIRED      level 2, loa-max-age 0
+        +-- OTP Form                             REQUIRED
+```
+
+- A plain sign-in (no `acr_values`) is level 1: cookie, or username and password, with no OTP prompt, exactly as today. The
+  token carries the acr that `acr.loa.map` gives level 1 (`silver`).
+- `acr_values=gold` is level 2: the OTP form on top. A user who has no authenticator yet is sent to `CONFIGURE_TOTP` (the
+  chart enables that required action; it is not a default action, so nobody is forced to enroll at a plain sign-in).
+- The Identity Provider Redirector sits where Keycloak 26.6.3's default `browser` flow has it (cookie 10, kerberos 20,
+  redirector 25, forms 30; `DefaultAuthenticationFlows.browserFlow`), so a `kc_idp_hint` login keeps redirecting. Kerberos,
+  disabled by default, and the realm's other flows are untouched. Forgot Password and required actions such as
+  `UPDATE_PASSWORD` work as in the default flow.
+- The render requires `realm.attributes["acr.loa.map"]` to map an acr to level 1 and one to level 2, `parentClient.enabled`,
+  and, when `oidcConfig.stepUp` is set, every `acrValues` entry to map to level 2: an acr of level 1 would be satisfied by the
+  password and the second factor would never be asked.
+
+**Max ages.** `loa-max-age` of each condition is `stepUpLadder.level1MaxAge` (default 36000 seconds, Keycloak's own default) and
+`stepUpLadder.level2MaxAge` (default 0). It says how long a reached level counts for a later request of the same SSO session;
+0 means never. authn sends `max_age=<oidcConfig.stepUp.maxAge>` (300 for `5m`) on the step-up request, which is the OIDC
+`max_age` parameter and a different clock: Keycloak compares it with the SSO session's `auth_time`.
+
+| Step-up request | What Keycloak asks | Why |
+|---|---|---|
+| `acr_values=gold`, `max_age=300`, signed in less than 5 minutes ago | the OTP only | the session is recent enough, and level 1 is remembered (`level1MaxAge`) |
+| the same, signed in more than `max_age` seconds ago | the password, then the OTP | `max_age` forces a fresh sign-in; the `gold` token then has a fresh `auth_time`, which authn requires within its own `maxAge` |
+
+`level2MaxAge: 0` makes every request for level 2 ask for the OTP again. Raising `level2MaxAge` would let a gold level carry over
+to a later request within that many seconds, which defeats the point of a step-up; keep it 0 unless you know why.
+
+The kind end-to-end (`.github/workflows/e2e-stepup-ladder.yaml`, `hack/e2e/`) checks, on kind with Keycloak 26.6.3 and authn
+0.62.0: the binding read back from Keycloak; a plain sign-in returns `silver` with no OTP prompt; a step-up within `max_age` asks
+only for the OTP and returns `gold`; one past `max_age` asks for the password then the OTP; authn's `/oidc/stepup` grants
+`krateo:loa:2` and `/strategies` advertises the step-up; the Forgot Password link and a reset mail; `UPDATE_PASSWORD`;
+`CONFIGURE_TOTP` for a user without OTP; and a `kc_idp_hint` redirect.
+
 Measured on GKE (authn 0.41.0, Keycloak 26.6.3, installed through a CompositionDefinition on
 core-provider 2.13.82, in-cluster https discovery with a public issuer): the OIDCConfig is rendered;
 a member of `tenants` signs in with PKCE and gets username `alice` and groups `[tenants]`; a user in

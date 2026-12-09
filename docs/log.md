@@ -9,6 +9,21 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-09 — 0.8.0: opt-in step-up ladder for the portal client (`stepUpLadder`)
+
+**Why.** `oidcConfig.stepUp` (0.7.6) makes authn ask for `acr_values=gold`, but Keycloak's default browser flow has no second
+factor, so no `gold` was ever issued and the step-up could not complete.
+
+**What.** `stepUpLadder.enabled` (default false) renders a browser flow, its nine executions, a `KeycloakClientFlowBinding`
+and a `KeycloakRequiredAction` for `CONFIGURE_TOTP` (enabled, not a default action), plus the four Configurations they need.
+Level 1 (cookie or password, no OTP) and level 2 (OTP) follow Keycloak's own level-of-authentication conditions; the
+Identity Provider Redirector keeps its place from the default flow. The flow is bound to the portal client only, never the realm.
+The render requires `realm.attributes["acr.loa.map"]` with levels 1 and 2 and `oidcConfig.stepUp.acrValues` mapping to level 2.
+`level1MaxAge` and `level2MaxAge` set each condition's `loa-max-age`. A kind end-to-end now runs on every change.
+
+**Upgrading.** Nothing renders differently unless `stepUpLadder.enabled` is set. Enabling it needs keycloak-config-kog >= 0.19.0
+(`KeycloakClientFlowBinding`); the render fails, naming the kind, where it is not served.
+
 ## 2026-12-09 — 0.7.6: `oidcConfig.stepUp` enables authn step-up
 
 **Why.** The OIDCConfig the chart renders had no `spec.stepUp`, so a platform using the chart could not enable step-up:

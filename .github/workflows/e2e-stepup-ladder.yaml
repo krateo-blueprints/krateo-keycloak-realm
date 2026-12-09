@@ -34,7 +34,6 @@ jobs:
         timeout-minutes: 40
         env:
           OUT: ${{ runner.temp }}/out
-          DIAG_RECOVER_BINDING: "1"
         run: hack/e2e/stepup-ladder.sh
 
       - name: Summary (verdicts and claims only)

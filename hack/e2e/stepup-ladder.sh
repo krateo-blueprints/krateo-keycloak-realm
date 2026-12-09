@@ -26,7 +26,7 @@ fail() { echo "FAIL  $*"; FAILS=$((FAILS+1)); }
 # keycloak-config-kog 0.19.0 (KeycloakClientFlowBinding) is not published yet: it is built from a git checkout of
 # krateo-blueprints/keycloak-provider-kog at this ref, the head of its PR #115 when this was written.
 # switch to the published 0.19.0 before merge (then drop KOG_REPO/KOG_REF and pull the chart like the others)
-KOG_REF=d55483c3cc3ad13a1dbc173e987b4a7a1a5cf1c8
+KOG_REF=773a991dcd592a56ffbe64ade0aa21f190c595e3
 KOG_REPO=https://github.com/krateo-blueprints/keycloak-provider-kog.git
 OASGENV=${OASGEN_VERSION:-1.11.0} AUTHNV=${AUTHN_VERSION:-0.62.0} SNOWV=${SNOWPLOW_VERSION:-1.12.90} KCCHARTV=${KC_CHART_VERSION:-0.4.2}
 ESOV=${ESO_VERSION:-2.15.0}
@@ -209,12 +209,6 @@ hm install krateo-keycloak-realm $WK/chart-on -n $NS -f $WK/realm-values.yaml > 
   && pass "krateo-keycloak-realm (working tree)" || { fail "realm chart"; tail -20 $WK/r1.log; exit 1; }
 CRS="keycloakrealm.keycloak.ogen.krateo.io/krateo keycloakclient.keycloak.ogen.krateo.io/krateo-krateo-portal"
 waitfor 60 kc -n $NS wait --for=condition=Ready $CRS --timeout=5s && pass "realm and portal client Ready" || { fail "realm/portal client not Ready"; dump_crs keycloakrealm.keycloak.ogen.krateo.io keycloakclient.keycloak.ogen.krateo.io; }
-if [ "${DIAG_RECOVER_BINDING:-0}" = 1 ]; then
-  # DIAGNOSTIC ONLY (not part of the final PR): the documented manual recovery of a create whose outcome was lost.
-  echo "DIAG: removing krateo.io/external-create-pending from the binding once the portal client is Ready"
-  waitfor 60 kc -n $NS get keycloakclientflowbinding.keycloak.ogen.krateo.io -l app.kubernetes.io/name=krateo-keycloak-realm
-  kc -n $NS annotate keycloakclientflowbinding.keycloak.ogen.krateo.io -l app.kubernetes.io/name=krateo-keycloak-realm krateo.io/external-create-pending- || true
-fi
 for t in keycloakrequiredaction keycloakauthenticationflow keycloakauthenticationexecution keycloakclientflowbinding; do
   waitfor 60 kc -n $NS wait --for=condition=Ready $t.keycloak.ogen.krateo.io -l app.kubernetes.io/name=krateo-keycloak-realm --timeout=5s \
     && pass "$t Ready" || { fail "$t not Ready"; dump_crs $t.keycloak.ogen.krateo.io; }
