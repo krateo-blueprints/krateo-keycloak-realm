@@ -213,6 +213,8 @@ for t in keycloakrequiredaction keycloakauthenticationflow keycloakauthenticatio
   waitfor 60 kc -n $NS wait --for=condition=Ready $t.keycloak.ogen.krateo.io -l app.kubernetes.io/name=krateo-keycloak-realm --timeout=5s \
     && pass "$t Ready" || { fail "$t not Ready"; dump_crs $t.keycloak.ogen.krateo.io; }
 done
+kc -n $NS get keycloakclientflowbinding -o json | jq -e '[.items[]|select(.metadata.annotations["krateo.io/external-create-pending"] != null)]|length==0' >/dev/null \
+  && pass "no krateo.io/external-create-pending annotation remains on the binding" || fail "the binding still carries krateo.io/external-create-pending"
 kc -n $NS get oidcconfig keycloak -o name > /dev/null 2>&1 && pass "chart rendered the OIDCConfig" || fail "no OIDCConfig named keycloak"
 
 step "test fixtures: users, identity provider"

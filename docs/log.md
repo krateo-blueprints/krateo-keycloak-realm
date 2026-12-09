@@ -19,7 +19,7 @@ and a `KeycloakRequiredAction` for `CONFIGURE_TOTP` (enabled, not a default acti
 Level 1 (cookie or password, no OTP) and level 2 (OTP) follow Keycloak's own level-of-authentication conditions; the
 Identity Provider Redirector keeps its place from the default flow. The flow is bound to the portal client only, never the realm.
 The render requires `realm.attributes["acr.loa.map"]` with levels 1 and 2 and `oidcConfig.stepUp.acrValues` mapping to level 2.
-`level1MaxAge` and `level2MaxAge` set each condition's `loa-max-age`. A kind end-to-end now runs on every change.
+The conditions' `loa-max-age` are fixed (36000 and 0). A kind end-to-end now runs on every change.
 
 **Upgrading.** Nothing renders differently unless `stepUpLadder.enabled` is set. Enabling it needs keycloak-config-kog >= 0.19.0
 (`KeycloakClientFlowBinding`); the render fails, naming the kind, where it is not served.

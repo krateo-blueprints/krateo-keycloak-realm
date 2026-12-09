@@ -13,7 +13,7 @@ WHAT.
     authenticationFlowBindingOverrides (one writer per key);
   - refused, naming the key: no acr.loa.map, a map without level 1 or without level 2, a map that is not JSON, stepUp
     acrValues that map to level 1, parentClient disabled, a built-in flow alias, a kind the cluster does not serve.
-  - level max ages render as the condition's loa-max-age.
+  - the conditions' loa-max-age are fixed (36000 and 0).
 
 SELF-TEST. A mutant that drops the identity-provider-redirector must be detected, so a gate that reads nothing cannot pass.
 """
@@ -146,10 +146,10 @@ for d in ds:
 names = [(d["kind"], d["metadata"]["name"]) for d in ds]
 if len(names) != len(set(names)):
     errors.append("two rendered objects share kind and name")
-# max ages and alias
-ds2 = docs(merge(LADDER, {"stepUpLadder": {"flowAlias": "my-ladder", "level1MaxAge": 600, "level2MaxAge": 30}}))
-if tree(ds2, "my-ladder") != expected("my-ladder", 600, 30):
-    errors.append(f"flowAlias / level max ages not rendered: {json.dumps(tree(ds2, 'my-ladder'), sort_keys=True)}")
+# alias
+ds2 = docs(merge(LADDER, {"stepUpLadder": {"flowAlias": "my-ladder"}}))
+if tree(ds2, "my-ladder") != expected("my-ladder"):
+    errors.append(f"flowAlias not rendered: {json.dumps(tree(ds2, 'my-ladder'), sort_keys=True)}")
 # self-test: a mutant without the redirector differs from the expected tree
 mutant = [d for d in ds if not (d["kind"] == "KeycloakAuthenticationExecution" and d["spec"].get("provider") == "identity-provider-redirector")]
 if tree(mutant, alias) == expected(alias):
@@ -166,7 +166,8 @@ refused("portal client off", merge(LADDER, {"parentClient": {"enabled": False}})
 refused("built-in alias", merge(LADDER, {"stepUpLadder": {"flowAlias": "browser"}}), "built-in")
 refused("kind not served", LADDER, "keycloak-config-kog >= 0.19.0", apis=())
 refused("unknown stepUpLadder key", merge(LADDER, {"stepUpLadder": {"level": 3}}), "stepUpLadder")
-refused("negative max age", merge(LADDER, {"stepUpLadder": {"level2MaxAge": -1}}), "level2MaxAge")
+refused("max age is not a value", merge(LADDER, {"stepUpLadder": {"level2MaxAge": 30}}), "stepUpLadder")
+refused("bad alias", merge(LADDER, {"stepUpLadder": {"flowAlias": "Bad Alias"}}), "flowAlias")
 ok = docs(merge(LADDER, {"oidcConfig": {"stepUp": {"acrValues": ["gold"]}}}))
 if not ok:
     errors.append("gold at level 2 did not render")

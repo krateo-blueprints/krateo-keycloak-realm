@@ -16,11 +16,13 @@
 #   +-- Identity Provider Redirector                 ALTERNATIVE   (as the default flow: a kc_idp_hint login)
 #   +-- {{ $formsAlias }} (subflow)    ALTERNATIVE
 #       +-- {{ $loa1Alias }} (subflow)     CONDITIONAL   level 1, password
-#       |   +-- Condition - Level of Authentication  REQUIRED   level 1, max age {{ $s.level1MaxAge }}
+#       |   +-- Condition - Level of Authentication  REQUIRED   level 1, max age 36000
 #       |   +-- Username Password Form               REQUIRED
 #       +-- {{ $loa2Alias }} (subflow)     CONDITIONAL   level 2, OTP
-#           +-- Condition - Level of Authentication  REQUIRED   level 2, max age {{ $s.level2MaxAge }}
+#           +-- Condition - Level of Authentication  REQUIRED   level 2, max age 0
 #           +-- OTP Form                             REQUIRED
+#
+# loa-max-age is fixed: level 1 36000 s (Keycloak's default), level 2 0 (the OTP is asked on every level 2 request).
 #
 # CONFIGURE_TOTP is what the OTP step sends a user without an authenticator to. Keycloak registers it by default and
 # this adopts it by alias; orphan always, because deleting the CR must never unregister a built-in action, and it is
@@ -57,7 +59,7 @@ spec:
   {{- include "kr.configurationRef" . | nindent 2 }}
   realm: {{ $v.realm.name | quote }}
   alias: {{ $alias | quote }}
-  description: {{ $s.description | quote }}
+  description: Krateo portal browser flow with a level-of-assurance step-up
   providerId: basic-flow
   topLevel: true
   builtIn: false
@@ -155,7 +157,7 @@ spec:
   configAlias: {{ printf "%s-loa1-condition" $alias | quote }}
   config:
     loa-condition-level: "1"
-    loa-max-age: {{ $s.level1MaxAge | int | toString | quote }}
+    loa-max-age: "36000"
 ---
 apiVersion: {{ $v.resourceGroup }}/v1
 kind: KeycloakAuthenticationExecution
@@ -212,7 +214,7 @@ spec:
   configAlias: {{ printf "%s-loa2-condition" $alias | quote }}
   config:
     loa-condition-level: "2"
-    loa-max-age: {{ $s.level2MaxAge | int | toString | quote }}
+    loa-max-age: "0"
 ---
 apiVersion: {{ $v.resourceGroup }}/v1
 kind: KeycloakAuthenticationExecution

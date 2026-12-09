@@ -300,18 +300,15 @@ krateo-portal-stepup
   and, when `oidcConfig.stepUp` is set, every `acrValues` entry to map to level 2: an acr of level 1 would be satisfied by the
   password and the second factor would never be asked.
 
-**Max ages.** `loa-max-age` of each condition is `stepUpLadder.level1MaxAge` (default 36000 seconds, Keycloak's own default) and
-`stepUpLadder.level2MaxAge` (default 0). It says how long a reached level counts for a later request of the same SSO session;
-0 means never. authn sends `max_age=<oidcConfig.stepUp.maxAge>` (300 for `5m`) on the step-up request, which is the OIDC
+**Max ages.** The conditions' `loa-max-age` are fixed, not values: level 1 is 36000 seconds (Keycloak's own default), level 2 is 0.
+It says how long a reached level counts for a later request of the same SSO session; 0 means never, so every level 2 request asks
+for the OTP again. authn sends `max_age=<oidcConfig.stepUp.maxAge>` (300 for `5m`) on the step-up request, which is the OIDC
 `max_age` parameter and a different clock: Keycloak compares it with the SSO session's `auth_time`.
 
 | Step-up request | What Keycloak asks | Why |
 |---|---|---|
-| `acr_values=gold`, `max_age=300`, signed in less than 5 minutes ago | the OTP only | the session is recent enough, and level 1 is remembered (`level1MaxAge`) |
+| `acr_values=gold`, `max_age=300`, signed in less than 5 minutes ago | the OTP only | the session is recent enough, and level 1 is remembered (level 1's max age) |
 | the same, signed in more than `max_age` seconds ago | the password, then the OTP | `max_age` forces a fresh sign-in; the `gold` token then has a fresh `auth_time`, which authn requires within its own `maxAge` |
-
-`level2MaxAge: 0` makes every request for level 2 ask for the OTP again. Raising `level2MaxAge` would let a gold level carry over
-to a later request within that many seconds, which defeats the point of a step-up; keep it 0 unless you know why.
 
 The kind end-to-end (`.github/workflows/e2e-stepup-ladder.yaml`, `hack/e2e/`) checks, on kind with Keycloak 26.6.3 and authn
 0.62.0: the binding read back from Keycloak; a plain sign-in returns `silver` with no OTP prompt; a step-up within `max_age` asks
