@@ -34,6 +34,15 @@ configurationRef:
 {{- . | lower | replace "_" "-" | replace " " "-" | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
+{{- /* A simple Go duration (h, m, s only, as values.schema.json restricts it) in seconds. */ -}}
+{{- define "kr.durationSeconds" -}}
+{{- $d := . -}}
+{{- $h := regexFind "[0-9]+h" $d | trimSuffix "h" | default "0" | int -}}
+{{- $m := regexFind "[0-9]+m" $d | trimSuffix "m" | default "0" | int -}}
+{{- $s := regexFind "[0-9]+s" $d | trimSuffix "s" | default "0" | int -}}
+{{- add (mul $h 3600) (mul $m 60) $s -}}
+{{- end -}}
+
 {{- define "kr.check" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
 {{- /* Keycloak stores the realm's event types and listeners as sets, and the KOG compares them as
@@ -51,6 +60,39 @@ in values.schema.json, which crdgen would turn into a CRD-level constraint on ex
 {{- end -}}
 {{- if hasKey ($v.realm.attributes | default dict) "adminEventsExpiration" -}}
 {{- fail "realm.attributes.adminEventsExpiration is owned by realm.events.expiration (it sets admin-event retention when realm.adminEvents.enabled); remove it from realm.attributes and set realm.events.expiration instead" -}}
+{{- end -}}
+{{- /* oidcConfig.stepUp: authn's OIDCConfig spec.stepUp. values.schema.json holds the CRD's own constraints;
+what a schema cannot say is checked here. acrValues is the one required member. When realm.attributes sets
+acr.loa.map (the realm's acr -> level map), every acr value authn would accept must be a key of it, or
+Keycloak would never issue that acr and no step-up could succeed. Without acr.loa.map nothing is checked:
+the acr may come from elsewhere (a flow's own acr, an identity provider). */ -}}
+{{- with $v.oidcConfig.stepUp -}}
+{{- if not .acrValues -}}
+{{- fail "oidcConfig.stepUp.acrValues is required and needs at least one value (remove oidcConfig.stepUp to leave step-up off)" -}}
+{{- end -}}
+{{- /* authn's resolveStepUp/validate (stepup.go): maxAge must be positive and ttl at least MinStepUpTTL = 10m
+(the Kubernetes CSR API's minimum, stepup.go:45), else authn marks the config misconfigured and advertises
+no step-up. The schema limits both to a simple duration (h, m, s); the seconds are computed here. */ -}}
+{{- $maxAge := .maxAge | default "5m" -}}
+{{- $ttl := .ttl | default "15m" -}}
+{{- if le (include "kr.durationSeconds" $maxAge | int) 0 -}}
+{{- fail (printf "oidcConfig.stepUp.maxAge %q must be greater than zero (authn refuses a step-up config with maxAge <= 0)" $maxAge) -}}
+{{- end -}}
+{{- if lt (include "kr.durationSeconds" $ttl | int) 600 -}}
+{{- fail (printf "oidcConfig.stepUp.ttl %q is under 10m: authn's MinStepUpTTL is 10m (the Kubernetes CSR API's minimum) and it refuses a shorter ttl, so no step-up would be advertised. Use 10m or more" $ttl) -}}
+{{- end -}}
+{{- $loa := index ($v.realm.attributes | default dict) "acr.loa.map" -}}
+{{- if $loa -}}
+{{- $map := $loa | fromJson -}}
+{{- if hasKey $map "Error" -}}
+{{- fail (printf "realm.attributes[\"acr.loa.map\"] is not a JSON object: %s" $map.Error) -}}
+{{- end -}}
+{{- range .acrValues -}}
+{{- if not (hasKey $map .) -}}
+{{- fail (printf "oidcConfig.stepUp.acrValues: %q is not a key of realm.attributes[\"acr.loa.map\"] (%s); Keycloak would never issue that acr. Add it to the map or remove it from acrValues" . (keys $map | sortAlpha | join ", ")) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- $ids := dict -}}
 {{- if $v.parentClient.enabled -}}{{- $_ := set $ids $v.parentClient.clientId true -}}{{- end -}}

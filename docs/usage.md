@@ -229,6 +229,28 @@ endpoint over **TLS** (OIDC Core 3.1.3.7). Keep that exchange on https:
   browser's authorization endpoint stay public. Never point it at plain http: a forged token could
   carry any group.
 
+### Step-up
+
+`oidcConfig.stepUp` (needs authn-crds 0.31.0 or later, the first release whose OIDCConfig declares `spec.stepUp` with the constraints used here) lets this provider serve
+`POST /oidc/stepup`. Unset, no `stepUp` key is rendered and authn advertises no step-up. Example:
+
+```yaml
+realm:
+  attributes:
+    acr.loa.map: '{"silver":1,"gold":2}'
+oidcConfig:
+  stepUp:
+    acrValues:
+      - gold
+    maxAge: 5m
+    ttl: 15m
+```
+
+`acrValues` is required and `maxAge`/`ttl` are optional (authn defaults: 5m, 15m). `ttl` must be 10m or more (authn refuses less, so the render fails; the portal frontend also needs 10m for its
+step-up session), and `maxAge` above zero; both are hours, minutes and seconds only. `realm.attributes["acr.loa.map"]` is the
+realm's acr-to-level map, and Keycloak only issues the acr values in it; when it is set the chart refuses an
+`acrValues` entry that is not one of its keys. When it is not set the chart does not check.
+
 Measured on GKE (authn 0.41.0, Keycloak 26.6.3, installed through a CompositionDefinition on
 core-provider 2.13.82, in-cluster https discovery with a public issuer): the OIDCConfig is rendered;
 a member of `tenants` signs in with PKCE and gets username `alice` and groups `[tenants]`; a user in

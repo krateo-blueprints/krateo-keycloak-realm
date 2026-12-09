@@ -9,6 +9,18 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-09 — 0.7.6: `oidcConfig.stepUp` enables authn step-up
+
+**Why.** The OIDCConfig the chart renders had no `spec.stepUp`, so a platform using the chart could not enable step-up:
+authn's `/strategies` advertised none and the portal reported it as not configured.
+
+**What.** `oidcConfig.stepUp` (`acrValues`, `maxAge`, `ttl`), unset by default and rendering no key when unset. The schema
+carries authn's constraints (authn-crds 0.31.0 and later: acrValues minItems 1, no whitespace; maxAge and ttl limited to h/m/s durations). When `realm.attributes["acr.loa.map"]` is
+set, an acrValues entry that is not a key of it fails the render. A `ttl` under 10m (authn's `MinStepUpTTL`) or a zero `maxAge` fails the render rather than rendering a config authn refuses.
+
+**Upgrading.** No change unless `oidcConfig.stepUp` is set; set it only where authn-crds is 0.31.0 or later (an older CRD
+prunes or misses constraints).
+
 ## 2026-11-30 — 0.7.2: default groups are Krateo's RBAC names; sign-in admits admins, devs and sre
 
 **Why.** On krateo-057 a Keycloak user in the old default `platform-admins` was admitted but had no permissions: no RBAC
