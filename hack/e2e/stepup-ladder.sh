@@ -209,6 +209,12 @@ hm install krateo-keycloak-realm $WK/chart-on -n $NS -f $WK/realm-values.yaml > 
   && pass "krateo-keycloak-realm (working tree)" || { fail "realm chart"; tail -20 $WK/r1.log; exit 1; }
 CRS="keycloakrealm.keycloak.ogen.krateo.io/krateo keycloakclient.keycloak.ogen.krateo.io/krateo-krateo-portal"
 waitfor 60 kc -n $NS wait --for=condition=Ready $CRS --timeout=5s && pass "realm and portal client Ready" || { fail "realm/portal client not Ready"; dump_crs keycloakrealm.keycloak.ogen.krateo.io keycloakclient.keycloak.ogen.krateo.io; }
+if [ "${DIAG_RECOVER_BINDING:-0}" = 1 ]; then
+  # DIAGNOSTIC ONLY (not part of the final PR): the documented manual recovery of a create whose outcome was lost.
+  echo "DIAG: removing krateo.io/external-create-pending from the binding once the portal client is Ready"
+  waitfor 60 kc -n $NS get keycloakclientflowbinding.keycloak.ogen.krateo.io -l app.kubernetes.io/name=krateo-keycloak-realm
+  kc -n $NS annotate keycloakclientflowbinding.keycloak.ogen.krateo.io -l app.kubernetes.io/name=krateo-keycloak-realm krateo.io/external-create-pending- || true
+fi
 for t in keycloakrequiredaction keycloakauthenticationflow keycloakauthenticationexecution keycloakclientflowbinding; do
   waitfor 60 kc -n $NS wait --for=condition=Ready $t.keycloak.ogen.krateo.io -l app.kubernetes.io/name=krateo-keycloak-realm --timeout=5s \
     && pass "$t Ready" || { fail "$t not Ready"; dump_crs $t.keycloak.ogen.krateo.io; }

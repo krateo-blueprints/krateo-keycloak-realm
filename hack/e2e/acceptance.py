@@ -331,6 +331,8 @@ def check_f():
 
 def check_g():
     try:
+        s, us = admin_get("/users?exact=true&username=ladder-pwupdate")
+        print("    ladder-pwupdate requiredActions in Keycloak: %s" % ((us or [{}])[0].get("requiredActions") if us else "unreadable HTTP %s" % s))
         sess = Session()
         r = drive(sess, sess.authorize(), "ladder-pwupdate", stop_on=("update-password",))
         verdict("g", r["prompts"] == ["password", "update-password"], "UPDATE_PASSWORD user: prompts=%s (want password, then update-password)" % r["prompts"])
