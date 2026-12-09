@@ -103,9 +103,9 @@ means level 2: an acr of level 1 would be satisfied by the password alone and th
 {{- end -}}
 {{- /* The KeycloakAuthenticationFlow finds a flow by alias and adopts it, so an alias of one of Keycloak's built-in flows would
 rewrite a realm-wide flow. The aliases are DefaultAuthenticationFlows (26.6.3) :44-54 (registration, registration form, browser,
-direct grant, reset credentials, forms, saml ecp, clients, first broker login), :766 (docker auth) and the "http challenge" flow.
+direct grant, reset credentials, forms, saml ecp, clients, first broker login) and :51 (docker auth).
 The schema's pattern already rejects those with spaces; the lowercase ones are refused here by name. */ -}}
-{{- if has $v.stepUpLadder.flowAlias (list "registration" "registration form" "browser" "direct grant" "reset credentials" "forms" "saml ecp" "clients" "first broker login" "docker auth" "http challenge") -}}
+{{- if has $v.stepUpLadder.flowAlias (list "registration" "registration form" "browser" "direct grant" "reset credentials" "forms" "saml ecp" "clients" "first broker login" "docker auth") -}}
 {{- fail (printf "stepUpLadder.flowAlias %q is the alias of a Keycloak built-in flow: the chart would adopt and rewrite that realm-wide flow. Choose another (default krateo-portal-stepup)" $v.stepUpLadder.flowAlias) -}}
 {{- end -}}
 {{- $ladderMap := index ($v.realm.attributes | default dict) "acr.loa.map" -}}
