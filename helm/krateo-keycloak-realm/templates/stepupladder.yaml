@@ -1,0 +1,252 @@
+{{- $v := include "kr.values" . | fromYaml }}
+{{- include "kr.check" . }}
+{{- $s := $v.stepUpLadder }}
+{{- if $s.enabled }}
+{{- $alias := $s.flowAlias }}
+{{- $p := printf "%s-%s" (include "kr.objName" $v.realm.name) (include "kr.objName" $alias) | trunc 40 | trimSuffix "-" }}
+{{- $formsAlias := printf "%s-forms" $alias }}
+{{- $loa1Alias := printf "%s-loa1" $alias }}
+{{- $loa2Alias := printf "%s-loa2" $alias }}
+# The portal's step-up ladder (stepUpLadder.enabled): a browser flow bound to the portal client ONLY (never to the
+# realm, so no other client's sign-in changes), built from keycloak-config-kog custom resources. Needs
+# keycloak-config-kog >= 0.19.0 (KeycloakClientFlowBinding).
+#
+#   {{ $alias }}
+#   +-- Cookie                                       ALTERNATIVE   (as Keycloak's default browser flow)
+#   +-- Identity Provider Redirector                 ALTERNATIVE   (as the default flow: a kc_idp_hint login)
+#   +-- {{ $formsAlias }} (subflow)    ALTERNATIVE
+#       +-- {{ $loa1Alias }} (subflow)     CONDITIONAL   level 1, password
+#       |   +-- Condition - Level of Authentication  REQUIRED   level 1, max age {{ $s.level1MaxAge }}
+#       |   +-- Username Password Form               REQUIRED
+#       +-- {{ $loa2Alias }} (subflow)     CONDITIONAL   level 2, OTP
+#           +-- Condition - Level of Authentication  REQUIRED   level 2, max age {{ $s.level2MaxAge }}
+#           +-- OTP Form                             REQUIRED
+#
+# CONFIGURE_TOTP is what the OTP step sends a user without an authenticator to. Keycloak registers it by default and
+# this adopts it by alias; orphan always, because deleting the CR must never unregister a built-in action, and it is
+# NOT a default action (no user is forced to enroll an authenticator at sign-in).
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakRequiredAction
+metadata:
+  name: {{ $p }}-configure-totp
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kr.labels" . | nindent 4 }}
+  annotations:
+    krateo.io/deletion-policy: orphan
+spec:
+  {{- include "kr.configurationRef" . | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  alias: CONFIGURE_TOTP
+  name: Configure OTP
+  providerId: CONFIGURE_TOTP
+  enabled: true
+  defaultAction: false
+  priority: 10
+---
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakAuthenticationFlow
+metadata:
+  name: {{ $p }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kr.labels" . | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" . | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" . | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  alias: {{ $alias | quote }}
+  description: {{ $s.description | quote }}
+  providerId: basic-flow
+  topLevel: true
+  builtIn: false
+---
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakAuthenticationExecution
+metadata:
+  name: {{ $p }}-cookie
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kr.labels" . | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" . | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" . | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  flowAlias: {{ $alias | quote }}
+  provider: auth-cookie
+  requirement: ALTERNATIVE
+  priority: 10
+---
+{{- /* Priority 25 and ALTERNATIVE: where Keycloak 26.6.3's default `browser` flow has it (cookie 10, kerberos 20,
+identity-provider-redirector 25, forms 30; DefaultAuthenticationFlows.browserFlow and addIdentityProviderAuthenticator). */}}
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakAuthenticationExecution
+metadata:
+  name: {{ $p }}-idp-redirector
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kr.labels" . | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" . | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" . | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  flowAlias: {{ $alias | quote }}
+  provider: identity-provider-redirector
+  requirement: ALTERNATIVE
+  priority: 25
+---
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakAuthenticationExecution
+metadata:
+  name: {{ $p }}-forms
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kr.labels" . | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" . | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" . | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  flowAlias: {{ $alias | quote }}
+  subFlow: true
+  alias: {{ $formsAlias | quote }}
+  description: Interactive forms (level-of-assurance ladder)
+  requirement: ALTERNATIVE
+  priority: 30
+---
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakAuthenticationExecution
+metadata:
+  name: {{ $p }}-loa1
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kr.labels" . | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" . | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" . | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  flowAlias: {{ $formsAlias | quote }}
+  subFlow: true
+  alias: {{ $loa1Alias | quote }}
+  description: Level 1, password
+  requirement: CONDITIONAL
+  priority: 10
+---
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakAuthenticationExecution
+metadata:
+  name: {{ $p }}-loa1-condition
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kr.labels" . | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" . | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" . | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  flowAlias: {{ $loa1Alias | quote }}
+  provider: conditional-level-of-authentication
+  requirement: REQUIRED
+  priority: 10
+  configAlias: {{ printf "%s-loa1-condition" $alias | quote }}
+  config:
+    loa-condition-level: "1"
+    loa-max-age: {{ $s.level1MaxAge | int | toString | quote }}
+---
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakAuthenticationExecution
+metadata:
+  name: {{ $p }}-loa1-password
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kr.labels" . | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" . | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" . | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  flowAlias: {{ $loa1Alias | quote }}
+  provider: auth-username-password-form
+  requirement: REQUIRED
+  priority: 20
+---
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakAuthenticationExecution
+metadata:
+  name: {{ $p }}-loa2
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kr.labels" . | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" . | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" . | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  flowAlias: {{ $formsAlias | quote }}
+  subFlow: true
+  alias: {{ $loa2Alias | quote }}
+  description: Level 2, OTP
+  requirement: CONDITIONAL
+  priority: 20
+---
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakAuthenticationExecution
+metadata:
+  name: {{ $p }}-loa2-condition
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kr.labels" . | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" . | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" . | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  flowAlias: {{ $loa2Alias | quote }}
+  provider: conditional-level-of-authentication
+  requirement: REQUIRED
+  priority: 10
+  configAlias: {{ printf "%s-loa2-condition" $alias | quote }}
+  config:
+    loa-condition-level: "2"
+    loa-max-age: {{ $s.level2MaxAge | int | toString | quote }}
+---
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakAuthenticationExecution
+metadata:
+  name: {{ $p }}-loa2-otp
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kr.labels" . | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" . | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" . | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  flowAlias: {{ $loa2Alias | quote }}
+  provider: auth-otp-form
+  requirement: REQUIRED
+  priority: 20
+---
+# Binds the flow to the portal client as its `browser` flow, by the flow's ALIAS (keycloak-config-kog >= 0.19.0): the
+# controller resolves flow and client at reconcile time and writes only that one override key, so a flow recreated with
+# a new id is re-bound. The portal's KeycloakClient declares no authenticationFlowBindingOverrides (one writer per key).
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakClientFlowBinding
+metadata:
+  name: {{ $p }}-portal
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kr.labels" . | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" . | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" . | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  clientId: {{ $v.parentClient.clientId | quote }}
+  type: browser
+  flowAlias: {{ $alias | quote }}
+{{- end }}

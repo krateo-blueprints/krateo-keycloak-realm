@@ -199,6 +199,35 @@ parentClient:
   postLogoutRedirectUris: "+"
   groupsClaim: groups
 
+# An OPT-IN step-up authentication ladder for the portal client (parentClient), so authn's step-up
+# (oidcConfig.stepUp, acr_values=gold) reaches a second factor. It renders a browser flow bound to the portal client
+# ONLY (a realm-wide browser flow would change every client's sign-in), built from keycloak-config-kog custom resources:
+#   level 1 ("silver" in realm.attributes["acr.loa.map"]): cookie, or username + password; no OTP prompt. Exactly
+#                      a normal sign-in.
+#   level 2 ("gold"):  the OTP form on top. A user without an authenticator who steps up is sent to CONFIGURE_TOTP
+#                      (enabled by this chart's KeycloakRequiredAction; NOT a default action for all users).
+# The flow keeps Keycloak's default browser flow's Identity Provider Redirector (a kc_idp_hint login still redirects).
+# Needs keycloak-config-kog >= 0.19.0 (KeycloakClientFlowBinding): the render fails where that kind is not served
+# (offline renders pass `--api-versions <resourceGroup>/v1alpha1/KeycloakClientFlowBindingConfiguration`).
+# When enabled the render also requires realm.attributes["acr.loa.map"] to hold a level 1 and a level 2 acr,
+# parentClient.enabled, and (when oidcConfig.stepUp is set) every oidcConfig.stepUp.acrValues entry to map to level 2.
+stepUpLadder:
+  enabled: false
+  # The browser flow's alias; the subflows are <alias>-forms, -loa1 and -loa2. Not a Keycloak built-in flow's alias.
+  flowAlias: krateo-portal-stepup
+  description: Krateo portal browser flow with a level-of-assurance step-up
+  # `loa-max-age` of Keycloak's "Condition - Level of Authentication", in seconds: how long a reached level counts as
+  # already authenticated for a LATER request of the same SSO session (0 = never remembered).
+  #   level1MaxAge 36000 (Keycloak's own default, 10 hours): after a password sign-in a later request for level 1 does
+  #     not ask for the password again for 10 hours of SSO session.
+  #   level2MaxAge 0: a second factor is never remembered, every request for level 2 asks for the OTP again.
+  # authn sends max_age=<oidcConfig.stepUp.maxAge> on the step-up request; that is the OIDC max_age parameter, which
+  # Keycloak compares with the SSO session's auth_time: older than max_age forces a fresh sign-in (password, then OTP),
+  # whatever level1MaxAge says; within it only the OTP is asked. So maxAge bounds how stale the first factor may be and
+  # level2MaxAge makes the second factor fresh every time; level1MaxAge only matters for requests without max_age.
+  level1MaxAge: 36000
+  level2MaxAge: 0
+
 # Confidential relying parties (e.g. Keystone), one KeycloakClient each: authorization code flow with
 # a client secret, the same `groups` claim as the portal client, and optional OIDC back-channel logout.
 # Each client's secret is generated once by External Secrets Operator into the Secret

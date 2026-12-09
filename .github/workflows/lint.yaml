@@ -61,6 +61,9 @@ jobs:
           # oidcConfig.stepUp renders authn's spec.stepUp (nothing when unset), refuses what the CRD refuses, and
           # holds acrValues to realm.attributes["acr.loa.map"] when that is set.
           python3 hack/check-stepup.py
+          # stepUpLadder (opt-in): off renders nothing; on renders the portal's browser flow, its nine executions, the client
+          # flow binding and CONFIGURE_TOTP, and refuses what would leave the second factor unasked.
+          python3 hack/check-stepup-ladder.py
           # Keycloak stores any event type name and records nothing for an unknown one (0.2.0/0.3.0
           # shipped two). Every enabled type must be in the pinned Keycloak EventType list.
           python3 hack/check-event-types.py

@@ -20,7 +20,11 @@ CHARTS = ["helm/krateo-keycloak-realm"]  # each is rendered under every publishe
 SETS = {"helm/krateo-keycloak-realm": ["--set", "parentClient.redirectUris[0]=https://x/cb"]}
 
 
-def render(chart, values_text, extra_template=None):
+LADDER_ARGS = ["--set", "stepUpLadder.enabled=true", "--set-json", 'realm.attributes={"acr.loa.map":"{\\"silver\\":1,\\"gold\\":2}"}',
+               "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientFlowBindingConfiguration"]
+
+
+def render(chart, values_text, extra_template=None, extra_args=()):
     work = Path(tempfile.mkdtemp(prefix="reuse-"))
     try:
         dst = work / "c"
@@ -31,7 +35,7 @@ def render(chart, values_text, extra_template=None):
             (dst / "values.yaml").write_text(values_text)
         if extra_template:
             (dst / "templates" / "zz-selftest.yaml").write_text(extra_template)
-        p = subprocess.run(["helm", "template", "r", str(dst), "-n", "krateo-system", *SETS.get(chart, [])], capture_output=True, text=True)
+        p = subprocess.run(["helm", "template", "r", str(dst), "-n", "krateo-system", *SETS.get(chart, []), *extra_args], capture_output=True, text=True)
         return p.returncode, p.stdout, p.stderr
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -85,6 +89,14 @@ for chart in CHARTS:
             errors.append(f"{chart}: `helm upgrade --reuse-values` from {tag} would fail: {err.strip()[:300]}")
         elif kinds(out) != kinds(ref):
             errors.append(f"{chart}: under {tag}'s values it renders {kinds(out)} instead of {kinds(ref)}")
+        else:
+            # The opt-in step-up ladder (0.8.0), switched on over an old release's values: its keys are absent from them, and
+            # the kinds it adds must render all the same (the kr.values defaults fill the gap, as under --reuse-values).
+            lrc, lout, lerr = render(chart, old.stdout, None, LADDER_ARGS)
+            if lrc != 0:
+                errors.append(f"{chart}: stepUpLadder.enabled over {tag}'s values fails: {lerr.strip()[:300]}")
+            elif not {"KeycloakAuthenticationFlow", "KeycloakAuthenticationExecution", "KeycloakClientFlowBinding", "KeycloakRequiredAction"} <= {k for k, _ in kinds(lout)}:
+                errors.append(f"{chart}: stepUpLadder.enabled over {tag}'s values does not render the ladder")
 for e in errors:
     print(f"::error::{e}")
 if errors:

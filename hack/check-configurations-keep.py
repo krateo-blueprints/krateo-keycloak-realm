@@ -22,9 +22,12 @@ ALL = ["--set", "identityLifecycle.enabled=true", "--set", "ideClient.enabled=tr
        "--set", "hermesClient.enabled=true", "--set", "agentRegistration.enabled=true",
        "--set", "mcp.audience=https://x/mcp", "--set", "clients[0].clientId=rp",
        "--set", "clients[0].redirectUris[0]=https://rp/cb",
-       "--set", "identityLifecycle.agentClientRequests.enabled=true"]
+       "--set", "identityLifecycle.agentClientRequests.enabled=true",
+       "--set", "stepUpLadder.enabled=true",
+       "--set-json", 'realm.attributes={"acr.loa.map":"{\\"silver\\":1,\\"gold\\":2}"}']
 # The kinds the render needs served (OIDCConfig is not rendered here; the enablement Configuration is, 0.x agentClientRequests).
-APIS = ["--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientEnablementConfiguration"]
+APIS = ["--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientEnablementConfiguration",
+        "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientFlowBindingConfiguration"]
 
 
 def render():
@@ -52,10 +55,13 @@ def missing(docs):
 docs = render()
 cfgs, bad = missing(docs)
 errors = []
-if len(cfgs) < 7:
-    errors.append(f"expected 7 Configurations (realm, group, user, client, user profile, service-account role mapping, client enablement), rendered {len(cfgs)}")
+if len(cfgs) < 11:
+    errors.append(f"expected 11 Configurations (realm, group, user, client, user profile, service-account role mapping, client enablement, and the step-up ladder's flow, execution, required action and client flow binding), rendered {len(cfgs)}")
 if "KeycloakClientEnablementConfiguration" not in [d["kind"] for d in cfgs]:
     errors.append("KeycloakClientEnablementConfiguration was not rendered with identityLifecycle.agentClientRequests.enabled")
+for need in ("KeycloakAuthenticationFlowConfiguration", "KeycloakAuthenticationExecutionConfiguration", "KeycloakRequiredActionConfiguration", "KeycloakClientFlowBindingConfiguration"):
+    if need not in [d["kind"] for d in cfgs]:
+        errors.append(f"{need} was not rendered with stepUpLadder.enabled")
 errors += [f"{k} lacks helm.sh/resource-policy: keep (uninstall would deadlock the CRs' finalizers)" for k in bad]
 mutant = [dict(d, metadata={k: v for k, v in d["metadata"].items() if k != "annotations"}) for d in docs]
 if not missing(mutant)[1]:

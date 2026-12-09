@@ -919,6 +919,47 @@
         }
       },
       "additionalProperties": false
+    },
+    "stepUpLadder": {
+      "type": "object",
+      "title": "Step-up ladder",
+      "description": "Opt-in step-up authentication ladder for the portal client: a browser flow (cookie or password at level 1, OTP at level 2) bound to the portal client only. Needs keycloak-config-kog >= 0.19.0.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "Enabled",
+          "default": false
+        },
+        "flowAlias": {
+          "type": "string",
+          "title": "Flow alias",
+          "description": "Alias of the browser flow; its subflows are <alias>-forms, -loa1 and -loa2.",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]*$",
+          "default": "krateo-portal-stepup"
+        },
+        "description": {
+          "type": "string",
+          "title": "Flow description",
+          "default": "Krateo portal browser flow with a level-of-assurance step-up"
+        },
+        "level1MaxAge": {
+          "type": "integer",
+          "title": "Level 1 max age",
+          "description": "loa-max-age of the level 1 condition, in seconds (0 = never remembered).",
+          "minimum": 0,
+          "default": 36000
+        },
+        "level2MaxAge": {
+          "type": "integer",
+          "title": "Level 2 max age",
+          "description": "loa-max-age of the level 2 condition, in seconds (0 = never remembered).",
+          "minimum": 0,
+          "default": 0
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

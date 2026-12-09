@@ -12,7 +12,10 @@ CHART = Path("helm/krateo-keycloak-realm")
 ALL = ["--set", "identityLifecycle.enabled=true", "--set", "ideClient.enabled=true",
        "--set", "hermesClient.enabled=true", "--set", "agentRegistration.enabled=true",
        "--set", "mcp.audience=https://x/mcp", "--set", "clients[0].clientId=rp",
-       "--set", "clients[0].redirectUris[0]=https://rp/cb", "--set", "users[0].username=persona-ci"]
+       "--set", "clients[0].redirectUris[0]=https://rp/cb", "--set", "users[0].username=persona-ci",
+       "--set", "stepUpLadder.enabled=true",
+       "--set-json", 'realm.attributes={"acr.loa.map":"{\\"silver\\":1,\\"gold\\":2}"}',
+       "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientFlowBindingConfiguration"]
 
 
 def render(extra=()):
@@ -39,8 +42,8 @@ def bad(docs):
 
 res, b = bad(render(ALL))
 errors = [f"{x} is not krateo.io/deletion-policy: orphan by default" for x in b]
-if len(res) < 8:
-    errors.append(f"expected >= 8 Keycloak resources (realm, 2 groups, user profile, portal + rp + identity-lifecycle + IDE clients, role mapping), rendered {len(res)}")
+if len(res) < 22:
+    errors.append(f"expected >= 22 Keycloak resources (realm, 2 groups, user profile, portal + rp + identity-lifecycle + IDE clients, role mapping, and the step-up ladder's required action, flow, 9 executions and binding), rendered {len(res)}")
 if not bad(render(["--set", "deletionPolicy=delete"]))[1]:
     errors.append("self-test: deletionPolicy=delete was NOT detected")
 print(f"Checked {len(res)} Keycloak resource(s) for krateo.io/deletion-policy: orphan by default.")
