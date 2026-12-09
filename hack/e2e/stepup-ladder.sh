@@ -163,7 +163,7 @@ waitfor 60 kc -n $NS wait --for=condition=Ready pods --all --timeout=5s || kc -n
 
 step "mail sink (mailpit), test credentials (generated here, never printed)"
 kc -n $NS apply -f $HERE/fixtures/mailpit.yaml >/dev/null
-kc -n $NS rollout status deploy/mailpit --timeout=300s >/dev/null && pass "mailpit" || { fail "mailpit"; exit 1; }
+kc -n $NS rollout status deploy/mailpit --timeout=300s >/dev/null && pass "mailpit" || { fail "mailpit"; kc -n $NS logs deploy/mailpit --tail=30 2>&1; kc -n $NS logs deploy/mailpit --previous --tail=30 2>&1; exit 1; }
 # One Secret with a password per test user, the shared OTP seed (raw, as Keycloak's TOTP secret) and its KeycloakUser form.
 SEED=$(openssl rand -hex 20)
 {
