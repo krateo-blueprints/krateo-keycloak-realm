@@ -55,6 +55,9 @@ cleanup() {
         | jq -r '.items[]|[.kind,.metadata.name,((.status.conditions // [])|map(select(.type=="Ready"))|.[0]|(.status+" "+(.reason // "")+" "+(.message // "")))]|@tsv' > $OUT/crs-ready.tsv
     fi
     kc -n $NS logs deploy/authn --tail=300 > $OUT/authn.log 2>&1
+    for c in clientflowbinding authenticationflow client; do kc -n $NS logs deploy/keycloak-config-kog-$c-controller --tail=150 > $OUT/rdc-$c.log 2>&1; done
+    kc -n $NS logs deploy/snowplow --tail=100 > $OUT/snowplow.log 2>&1
+    kc -n $NS get keycloakclientflowbinding -o yaml 2>/dev/null | grep -v -i secret > $OUT/binding.yaml
     kc -n $NS logs deploy/oasgen-provider --tail=200 > $OUT/oasgen.log 2>&1
     kind delete cluster --name $NAME --kubeconfig "$KCFG" 2>&1 | tail -2
   fi
@@ -214,8 +217,10 @@ kc -n $NS get oidcconfig keycloak -o name > /dev/null 2>&1 && pass "chart render
 
 step "test fixtures: users, identity provider"
 kc -n $NS apply -f $HERE/fixtures/keycloak.yaml >/dev/null && pass "fixtures applied" || fail "fixtures not applied"
-waitfor 60 kc -n $NS wait --for=condition=Ready keycloakuser.keycloak.ogen.krateo.io keycloakidentityprovider.keycloak.ogen.krateo.io -l app.kubernetes.io/part-of=stepup-ladder-e2e --timeout=5s \
-  && pass "users and identity provider Ready" || { fail "fixtures not Ready"; dump_crs keycloakuser.keycloak.ogen.krateo.io keycloakidentityprovider.keycloak.ogen.krateo.io; }
+for t in keycloakuser keycloakidentityprovider; do
+  waitfor 60 kc -n $NS wait --for=condition=Ready $t.keycloak.ogen.krateo.io -l app.kubernetes.io/part-of=stepup-ladder-e2e --timeout=5s \
+    && pass "$t fixtures Ready" || { fail "$t fixtures not Ready"; dump_crs $t.keycloak.ogen.krateo.io; }
+done
 
 step "port-forwards, acceptance"
 pf() { while true; do kc port-forward "$@" >/dev/null 2>&1; sleep 1; done; }

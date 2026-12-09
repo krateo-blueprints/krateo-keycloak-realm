@@ -96,6 +96,8 @@ def discover_public_base():
 def to_kc(url):
     """A URL Keycloak built from its public hostname, reached through this runner's port-forward instead."""
     url = html.unescape(url)
+    if url.startswith("/"):
+        return KC + url
     return KC + url[len(PUBLIC):] if PUBLIC and url.startswith(PUBLIC) else url
 
 
@@ -355,7 +357,12 @@ def check_i(executions):
         s, h, _ = sess.authorize(idp_hint="ladder-idp")
         loc = h.get("Location", "") if s in (302, 303) else ""
         print("    kc_idp_hint=ladder-idp: HTTP %s, redirect to %s" % (s, urllib.parse.urlsplit(loc).netloc + urllib.parse.urlsplit(loc).path))
-        ok_redirect = loc.startswith("https://github.com/login/oauth/authorize") and "client_id=ladder-dummy-client" in loc
+        # Keycloak answers with its own broker endpoint, which redirects on to the provider.
+        hop1 = "/broker/ladder-idp/login" in loc
+        s2, h2, _ = call(sess.op, "GET", to_kc(loc)) if hop1 else (0, {}, "")
+        loc2 = h2.get("Location", "") if s2 in (302, 303) else ""
+        print("    broker endpoint: HTTP %s, redirect to %s" % (s2, urllib.parse.urlsplit(loc2).netloc + urllib.parse.urlsplit(loc2).path))
+        ok_redirect = hop1 and loc2.startswith("https://github.com/login/oauth/authorize") and "client_id=ladder-dummy-client" in loc2
         top = [e for e in executions if e.get("level") == 0]
         order = [(e.get("providerId") or "subflow", e.get("requirement")) for e in top]
         print("    top-level executions: %s" % order)
