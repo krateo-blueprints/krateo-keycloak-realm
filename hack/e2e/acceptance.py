@@ -173,6 +173,10 @@ def drive(sess, resp, user, stop_on=()):
         s, h, b = resp
         if s in (302, 303):
             loc = h.get("Location", "")
+            # Keycloak sends a user with a pending required action to its own /login-actions/required-action URL
+            if "/login-actions/" in loc and (loc.startswith("/") or (PUBLIC and loc.startswith(PUBLIC))):
+                resp = call(sess.op, "GET", to_kc(loc))
+                continue
             code = urllib.parse.parse_qs(urllib.parse.urlparse(loc).query).get("code", [None])[0]
             return {"prompts": prompts, "code": code, "location": loc}
         if s != 200:
@@ -333,6 +337,9 @@ def check_g():
     try:
         s, us = admin_get("/users?exact=true&username=ladder-pwupdate")
         print("    ladder-pwupdate requiredActions in Keycloak: %s" % ((us or [{}])[0].get("requiredActions") if us else "unreadable HTTP %s" % s))
+        s, ra = admin_get("/authentication/required-actions")
+        print("    realm required actions (alias enabled/default): %s" % ", ".join(
+            "%s %s/%s" % (a.get("alias"), a.get("enabled"), a.get("defaultAction")) for a in (ra or [])))
         sess = Session()
         r = drive(sess, sess.authorize(), "ladder-pwupdate", stop_on=("update-password",))
         verdict("g", r["prompts"] == ["password", "update-password"], "UPDATE_PASSWORD user: prompts=%s (want password, then update-password)" % r["prompts"])
