@@ -25,6 +25,13 @@ $ helm install realm oci://ghcr.io/krateo-blueprints/charts/krateo-keycloak-real
 See [docs/configuration.md](docs/configuration.md). The portal client's `redirectUris` is required;
 outgoing mail is off until `realm.smtp.enabled`.
 
+## Step-up ladder
+
+`stepUpLadder.enabled` (off by default, 0.8.0) renders a browser flow bound to the portal client only, so authn's step-up
+(`oidcConfig.stepUp`, `acr_values=gold`) reaches a second factor: level 1 (silver) is cookie or password, level 2 (gold)
+adds the OTP, and a user without an authenticator is sent to `CONFIGURE_TOTP`. It needs keycloak-config-kog >= 0.19.0 and
+`realm.attributes["acr.loa.map"]` naming levels 1 and 2; see [docs/usage.md](docs/usage.md#the-step-up-ladder-080).
+
 ## Agent client requests
 
 identity-lifecycle's `agentClientRequests` feature (>= 0.7.2) enables a client an agent registered itself

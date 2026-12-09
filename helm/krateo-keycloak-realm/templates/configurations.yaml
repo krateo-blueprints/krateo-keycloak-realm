@@ -29,6 +29,13 @@
 {{- if $v.agentRegistration.enabled }}
 {{- $kinds = concat $kinds (list "KeycloakClientRegistrationPolicyConfiguration" "KeycloakDefaultClientRegistrationPolicyConfiguration" "KeycloakClientProfilesConfiguration" "KeycloakClientPoliciesConfiguration") }}
 {{- end }}
+{{- if $v.stepUpLadder.enabled }}
+{{- $kfbApi := printf "%s/v1alpha1/KeycloakClientFlowBindingConfiguration" $v.resourceGroup }}
+{{- if not ($.Capabilities.APIVersions.Has $kfbApi) }}
+{{- fail (printf "stepUpLadder.enabled needs the kind %s, which this cluster does not serve: install keycloak-config-kog >= 0.19.0 first. For an offline render (helm template) pass --api-versions %s" $kfbApi $kfbApi) }}
+{{- end }}
+{{- $kinds = concat $kinds (list "KeycloakAuthenticationFlowConfiguration" "KeycloakAuthenticationExecutionConfiguration" "KeycloakRequiredActionConfiguration" "KeycloakClientFlowBindingConfiguration") }}
+{{- end }}
 {{- range $kinds }}
 ---
 # How the KOG's {{ trimSuffix "Configuration" . }} controller authenticates: the bearer token that

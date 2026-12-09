@@ -1,0 +1,165 @@
+# Test fixtures for the end-to-end (never part of the chart): four users, and an identity provider for kc_idp_hint.
+# Passwords and the OTP seed come only from Secret ladder-test, which the script generated; the CRs carry names, never values.
+# Every user is in group admins, one of the groups the chart's OIDCConfig admits at sign-in.
+# The KeycloakIdentityProviderConfiguration is the one Configuration the chart does not render.
+apiVersion: keycloak.ogen.krateo.io/v1alpha1
+kind: KeycloakIdentityProviderConfiguration
+metadata:
+  name: keycloak-admin
+  namespace: krateo-system
+  labels:
+    app.kubernetes.io/part-of: stepup-ladder-e2e
+spec:
+  authentication:
+    bearer:
+      tokenRef:
+        name: keycloak-admin-token
+        namespace: krateo-system
+        key: token
+---
+# ladder-otp: password and an OTP authenticator.
+apiVersion: keycloak.ogen.krateo.io/v1
+kind: KeycloakUser
+metadata:
+  name: ladder-otp
+  namespace: krateo-system
+  labels:
+    app.kubernetes.io/part-of: stepup-ladder-e2e
+spec:
+  configurationRef:
+    name: keycloak-admin
+    namespace: krateo-system
+  realm: krateo
+  username: ladder-otp
+  enabled: true
+  emailVerified: true
+  firstName: Ladder
+  lastName: Test
+  email: ladder-otp@example.test
+  groups:
+    - admins
+  requiredActions: []
+  credentials:
+    - type: password
+      temporary: false
+      valueSecretRef:
+        name: ladder-test
+        key: ladder-otp-password
+    - type: otp
+      userLabel: ladder-test
+      credentialData: '{"subType":"totp","digits":6,"period":30,"algorithm":"HmacSHA1"}'
+      secretDataSecretRef:
+        name: ladder-test
+        key: otp-secret-data
+---
+# ladder-nootp: password only, no authenticator.
+apiVersion: keycloak.ogen.krateo.io/v1
+kind: KeycloakUser
+metadata:
+  name: ladder-nootp
+  namespace: krateo-system
+  labels:
+    app.kubernetes.io/part-of: stepup-ladder-e2e
+spec:
+  configurationRef:
+    name: keycloak-admin
+    namespace: krateo-system
+  realm: krateo
+  username: ladder-nootp
+  enabled: true
+  emailVerified: true
+  firstName: Ladder
+  lastName: Test
+  email: ladder-nootp@example.test
+  groups:
+    - admins
+  requiredActions: []
+  credentials:
+    - type: password
+      temporary: false
+      valueSecretRef:
+        name: ladder-test
+        key: ladder-nootp-password
+---
+# ladder-pwupdate: password, UPDATE_PASSWORD pending.
+apiVersion: keycloak.ogen.krateo.io/v1
+kind: KeycloakUser
+metadata:
+  name: ladder-pwupdate
+  namespace: krateo-system
+  labels:
+    app.kubernetes.io/part-of: stepup-ladder-e2e
+spec:
+  configurationRef:
+    name: keycloak-admin
+    namespace: krateo-system
+  realm: krateo
+  username: ladder-pwupdate
+  enabled: true
+  emailVerified: true
+  firstName: Ladder
+  lastName: Test
+  email: ladder-pwupdate@example.test
+  groups:
+    - admins
+  requiredActions:
+    - UPDATE_PASSWORD
+  credentials:
+    - type: password
+      temporary: false
+      valueSecretRef:
+        name: ladder-test
+        key: ladder-pwupdate-password
+---
+# ladder-reset: password, used to start a reset-credentials flow.
+apiVersion: keycloak.ogen.krateo.io/v1
+kind: KeycloakUser
+metadata:
+  name: ladder-reset
+  namespace: krateo-system
+  labels:
+    app.kubernetes.io/part-of: stepup-ladder-e2e
+spec:
+  configurationRef:
+    name: keycloak-admin
+    namespace: krateo-system
+  realm: krateo
+  username: ladder-reset
+  enabled: true
+  emailVerified: true
+  firstName: Ladder
+  lastName: Test
+  email: ladder-reset@example.test
+  groups:
+    - admins
+  requiredActions: []
+  credentials:
+    - type: password
+      temporary: false
+      valueSecretRef:
+        name: ladder-test
+        key: ladder-reset-password
+---
+# A GitHub identity provider with a dummy client: a kc_idp_hint login must redirect to GitHub's authorize endpoint
+# (the test never follows the redirect).
+apiVersion: keycloak.ogen.krateo.io/v1
+kind: KeycloakIdentityProvider
+metadata:
+  name: ladder-idp
+  namespace: krateo-system
+  labels:
+    app.kubernetes.io/part-of: stepup-ladder-e2e
+spec:
+  configurationRef:
+    name: keycloak-admin
+    namespace: krateo-system
+  realm: krateo
+  alias: ladder-idp
+  providerId: github
+  displayName: Ladder test IdP
+  enabled: true
+  clientSecretRef:
+    name: ladder-test
+    key: idp-client-secret
+  config:
+    clientId: ladder-dummy-client

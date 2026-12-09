@@ -196,6 +196,24 @@ parentClient:
   postLogoutRedirectUris: "+"
   groupsClaim: groups
 
+# An OPT-IN step-up authentication ladder for the portal client (parentClient), so authn's step-up
+# (oidcConfig.stepUp, acr_values=gold) reaches a second factor. It renders a browser flow bound to the portal client
+# ONLY (a realm-wide browser flow would change every client's sign-in), built from keycloak-config-kog custom resources:
+#   level 1 ("silver" in realm.attributes["acr.loa.map"]): cookie, or username + password; no OTP prompt. Exactly
+#                      a normal sign-in.
+#   level 2 ("gold"):  the OTP form on top. A user without an authenticator who steps up is sent to CONFIGURE_TOTP
+#                      (enabled by this chart's KeycloakRequiredAction; NOT a default action for all users).
+# The flow keeps Keycloak's default browser flow's Identity Provider Redirector (a kc_idp_hint login still redirects).
+# Needs keycloak-config-kog >= 0.19.0 (KeycloakClientFlowBinding): the render fails where that kind is not served
+# (offline renders pass `--api-versions <resourceGroup>/v1alpha1/KeycloakClientFlowBindingConfiguration`).
+# When enabled the render also requires realm.attributes["acr.loa.map"] to hold a level 1 and a level 2 acr,
+# parentClient.enabled, and (when oidcConfig.stepUp is set) every oidcConfig.stepUp.acrValues entry to map to level 2.
+stepUpLadder:
+  enabled: false
+  # The browser flow's alias; the subflows are <alias>-forms, -loa1 and -loa2. Not a Keycloak built-in flow's alias.
+  # The conditions' loa-max-age are fixed in the template, not values: level 1 36000 s (Keycloak's default), level 2 0.
+  flowAlias: krateo-portal-stepup
+
 # Confidential relying parties (e.g. Keystone), one KeycloakClient each: authorization code flow with
 # a client secret, the same `groups` claim as the portal client, and optional OIDC back-channel logout.
 # Each client's secret is generated once by External Secrets Operator into the Secret

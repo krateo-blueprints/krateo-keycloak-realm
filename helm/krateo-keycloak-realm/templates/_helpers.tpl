@@ -94,6 +94,45 @@ no step-up. The schema limits both to a simple duration (h, m, s); the seconds a
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- /* stepUpLadder: the ladder grants level 1 (password) and level 2 (OTP) and Keycloak turns a reached level into an acr
+through realm.attributes["acr.loa.map"], so the map must name both levels, and authn's step-up must ask for an acr that
+means level 2: an acr of level 1 would be satisfied by the password alone and the second factor never asked. */ -}}
+{{- if $v.stepUpLadder.enabled -}}
+{{- if not $v.parentClient.enabled -}}
+{{- fail "stepUpLadder.enabled needs parentClient.enabled: the ladder is bound to the portal client only" -}}
+{{- end -}}
+{{- /* The KeycloakAuthenticationFlow finds a flow by alias and adopts it, so an alias of one of Keycloak's built-in flows would
+rewrite a realm-wide flow. The aliases are DefaultAuthenticationFlows (26.6.3) :44-54 (registration, registration form, browser,
+direct grant, reset credentials, forms, saml ecp, clients, first broker login) and :51 (docker auth).
+The schema's pattern already rejects those with spaces; the lowercase ones are refused here by name. */ -}}
+{{- if has $v.stepUpLadder.flowAlias (list "registration" "registration form" "browser" "direct grant" "reset credentials" "forms" "saml ecp" "clients" "first broker login" "docker auth") -}}
+{{- fail (printf "stepUpLadder.flowAlias %q is the alias of a Keycloak built-in flow: the chart would adopt and rewrite that realm-wide flow. Choose another (default krateo-portal-stepup)" $v.stepUpLadder.flowAlias) -}}
+{{- end -}}
+{{- $ladderMap := index ($v.realm.attributes | default dict) "acr.loa.map" -}}
+{{- if not $ladderMap -}}
+{{- fail "stepUpLadder.enabled needs realm.attributes[\"acr.loa.map\"], the realm's acr -> level map, with a level 1 and a level 2 acr, e.g. '{\"silver\":1,\"gold\":2}'" -}}
+{{- end -}}
+{{- $lmap := $ladderMap | fromJson -}}
+{{- if hasKey $lmap "Error" -}}
+{{- fail (printf "realm.attributes[\"acr.loa.map\"] is not a JSON object: %s" $lmap.Error) -}}
+{{- end -}}
+{{- $levels := dict -}}
+{{- range $acr, $lvl := $lmap -}}
+{{- $_ := set $levels (printf "%v" $lvl) $acr -}}
+{{- end -}}
+{{- range $want := list "1" "2" -}}
+{{- if not (hasKey $levels $want) -}}
+{{- fail (printf "stepUpLadder.enabled needs realm.attributes[\"acr.loa.map\"] to map an acr to level %s (the ladder's level %s step); it has %s" $want $want (toJson $lmap)) -}}
+{{- end -}}
+{{- end -}}
+{{- with $v.oidcConfig.stepUp -}}
+{{- range .acrValues -}}
+{{- if ne (printf "%v" (index $lmap .)) "2" -}}
+{{- fail (printf "oidcConfig.stepUp.acrValues: %q must map to level 2 in realm.attributes[\"acr.loa.map\"] when stepUpLadder.enabled (it maps to %v): the ladder asks for the OTP only at level 2, so a step-up for any other acr would be satisfied by the password" . (index $lmap .)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- $ids := dict -}}
 {{- if $v.parentClient.enabled -}}{{- $_ := set $ids $v.parentClient.clientId true -}}{{- end -}}
 {{- range $v.clients -}}

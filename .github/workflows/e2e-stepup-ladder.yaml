@@ -1,0 +1,55 @@
+name: e2e-stepup-ladder
+
+# Kind end-to-end of stepUpLadder: Keycloak (keycloak-operator and keycloak charts 0.4.2), keycloak-config-kog, oasgen-provider
+# 1.11.0 and authn 0.62.0, then THIS chart from the working tree with stepUpLadder.enabled and oidcConfig.stepUp, and
+# plain-HTTP browser logins (hack/e2e/acceptance.py). keycloak-config-kog is the published chart (KOG_VERSION in hack/e2e/stepup-ladder.sh).
+# No secrets: Keycloak runs in the cluster and every credential is generated inside it.
+on:
+  pull_request:
+    paths:
+      - "helm/krateo-keycloak-realm/**"
+      - "hack/e2e/**"
+      - ".github/workflows/e2e-stepup-ladder.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      # Installs the kind binary only; the script creates its own cluster with an explicit kubeconfig.
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: End-to-end
+        timeout-minutes: 40
+        env:
+          OUT: ${{ runner.temp }}/out
+        run: hack/e2e/stepup-ladder.sh
+
+      - name: Summary (verdicts and claims only)
+        if: always()
+        env:
+          OUT: ${{ runner.temp }}/out
+        run: |
+          {
+            echo '### step-up ladder end-to-end'
+            echo '```'
+            grep -hE '^CHECK |^RESULT |id_token claims|authn step-up groups|issuer base' "$OUT/accept.log" 2>/dev/null || echo "no acceptance log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-stepup-ladder
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn
