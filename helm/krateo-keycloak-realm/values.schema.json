@@ -795,6 +795,10 @@
               "minLength": 1,
               "pattern": "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$",
               "description": "Lifetime of the step-up credential; authn defaults to 15m and refuses under 10m (checked at render). Only hours, minutes and seconds in that order, e.g. 10m, 1h, 1h30m or 90s; fractions and other units are refused."
+            },
+            "sendMaxAge": {
+              "type": "boolean",
+              "description": "Whether authn puts max_age on the step-up authorization request. Unset: authn's default. false: no max_age, so Keycloak does not re-ask the password (code-only step-up); authn still checks auth_time against maxAge. Needs authn 0.64.0 or later."
             }
           }
         },

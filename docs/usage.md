@@ -310,6 +310,13 @@ for the OTP again. authn sends `max_age=<oidcConfig.stepUp.maxAge>` (300 for `5m
 | `acr_values=gold`, `max_age=300`, signed in less than 5 minutes ago | the OTP only | the session is recent enough, and level 1 is remembered (level 1's max age) |
 | the same, signed in more than `max_age` seconds ago | the password, then the OTP | `max_age` forces a fresh sign-in; the `gold` token then has a fresh `auth_time`, which authn requires within its own `maxAge` |
 
+**Upgrade note.** The render checks `.Capabilities.APIVersions` for `KeycloakClientFlowBindingConfiguration`. On a real cluster that
+kind only appears after oasgen-provider has reconciled keycloak-config-kog 0.19.0's RestDefinitions, so enabling
+`stepUpLadder` in the same `helm upgrade` that first installs keycloak-config-kog 0.19.0 fails the render. Enable it in a later
+upgrade, once the kind is served. `CONFIGURE_TOTP` is a built-in action that Keycloak registers in every realm at creation
+(`DefaultRequiredActions.addConfigureTotpAction`); the chart's CR adopts it by alias and is always `orphan`, so removing the
+chart never unregisters it.
+
 The kind end-to-end (`.github/workflows/e2e-stepup-ladder.yaml`, `hack/e2e/`) checks, on kind with Keycloak 26.6.3 and authn
 0.62.0: the binding read back from Keycloak; a plain sign-in returns `silver` with no OTP prompt; a step-up within `max_age` asks
 only for the OTP and returns `gold`; one past `max_age` asks for the password then the OTP; authn's `/oidc/stepup` grants
