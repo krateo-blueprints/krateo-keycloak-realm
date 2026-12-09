@@ -52,6 +52,28 @@ in values.schema.json, which crdgen would turn into a CRD-level constraint on ex
 {{- if hasKey ($v.realm.attributes | default dict) "adminEventsExpiration" -}}
 {{- fail "realm.attributes.adminEventsExpiration is owned by realm.events.expiration (it sets admin-event retention when realm.adminEvents.enabled); remove it from realm.attributes and set realm.events.expiration instead" -}}
 {{- end -}}
+{{- /* oidcConfig.stepUp: authn's OIDCConfig spec.stepUp. values.schema.json holds the CRD's own constraints;
+what a schema cannot say is checked here. acrValues is the one required member. When realm.attributes sets
+acr.loa.map (the realm's acr -> level map), every acr value authn would accept must be a key of it, or
+Keycloak would never issue that acr and no step-up could succeed. Without acr.loa.map nothing is checked:
+the acr may come from elsewhere (a flow's own acr, an identity provider). */ -}}
+{{- with $v.oidcConfig.stepUp -}}
+{{- if not .acrValues -}}
+{{- fail "oidcConfig.stepUp.acrValues is required and needs at least one value (remove oidcConfig.stepUp to leave step-up off)" -}}
+{{- end -}}
+{{- $loa := index ($v.realm.attributes | default dict) "acr.loa.map" -}}
+{{- if $loa -}}
+{{- $map := $loa | fromJson -}}
+{{- if hasKey $map "Error" -}}
+{{- fail (printf "realm.attributes[\"acr.loa.map\"] is not a JSON object: %s" $map.Error) -}}
+{{- end -}}
+{{- range .acrValues -}}
+{{- if not (hasKey $map .) -}}
+{{- fail (printf "oidcConfig.stepUp.acrValues: %q is not a key of realm.attributes[\"acr.loa.map\"] (%s); Keycloak would never issue that acr. Add it to the map or remove it from acrValues" . (keys $map | sortAlpha | join ", ")) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- $ids := dict -}}
 {{- if $v.parentClient.enabled -}}{{- $_ := set $ids $v.parentClient.clientId true -}}{{- end -}}
 {{- range $v.clients -}}

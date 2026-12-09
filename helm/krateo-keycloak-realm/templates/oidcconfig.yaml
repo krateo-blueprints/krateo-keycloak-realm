@@ -26,6 +26,17 @@ spec:
   allowedGroups:
     {{- toYaml . | nindent 4 }}
   {{- end }}
+  {{- with $o.stepUp }}
+  stepUp:
+    acrValues:
+      {{- toYaml .acrValues | nindent 6 }}
+    {{- with .maxAge }}
+    maxAge: {{ . | quote }}
+    {{- end }}
+    {{- with .ttl }}
+    ttl: {{ . | quote }}
+    {{- end }}
+  {{- end }}
   graphics:
     displayName: {{ $o.graphics.displayName | quote }}
     icon: {{ $o.graphics.icon | quote }}

@@ -310,4 +310,22 @@ oidcConfig:
     icon: key
     backgroundColor: ""
     textColor: ""
+  # Step-up authentication (authn's OIDCConfig spec.stepUp). Unset (the default): no stepUp key is
+  # rendered, authn's /strategies advertises no step-up and the portal reports it as not configured.
+  # Set it to enable POST /oidc/stepup for this provider.
+  #   acrValues  REQUIRED, at least one; the ID token `acr` values that prove the higher assurance
+  #              level; each non-empty with no whitespace. A step-up whose acr is not listed is refused.
+  #   maxAge     how long ago the user may have authenticated (`auth_time`); omit for authn's default, 5m.
+  #   ttl        lifetime of the step-up credential, never renewed; omit for authn's default, 15m.
+  #              authn refuses a ttl under 10m (the Kubernetes CSR API's minimum) and the portal
+  #              frontend needs at least 10m for its step-up session, so keep it at 10m or more.
+  # Relation to realm.attributes["acr.loa.map"]: that attribute (a JSON string, e.g.
+  # '{"silver":1,"gold":2}') is the realm's acr -> level map, and Keycloak only issues the acr values
+  # in it. When it is set, every acrValues entry must be a key of it, or the render fails naming the
+  # entry. When it is not set the chart does not check: the acr may come from elsewhere.
+  # stepUp:
+  #   acrValues:
+  #     - gold
+  #   maxAge: 5m
+  #   ttl: 15m
 

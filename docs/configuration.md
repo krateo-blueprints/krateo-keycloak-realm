@@ -57,6 +57,8 @@ timestamp: 2026-11-11T00:00:00Z
 | `oidcConfig.allowedGroups[]` | `admins`, `devs`, `sre` | groups admitted at sign-in; empty = every name in `groups`. `tenants` is deliberately not admitted by default: a tenants-only user has no RBAC unless tenant onboarding is installed, so add it where onboarding exists |
 | `oidcConfig.additionalScopes` | `""` | |
 | `oidcConfig.graphics.{displayName,icon,backgroundColor,textColor}` | `Sign in with Keycloak`, `key`, `""`, `""` | the login button |
+| `oidcConfig.stepUp.acrValues[]` | unset | enables step-up: authn's OIDCConfig `spec.stepUp`. Unset renders no `stepUp` key (authn's `/strategies` advertises none). When set, `acrValues` is required: at least one ID-token `acr` value, none empty or containing whitespace. When `realm.attributes["acr.loa.map"]` is set, every entry must be a key of that JSON map, or the render fails naming the entry; without the map nothing is checked (the acr may come from elsewhere) |
+| `oidcConfig.stepUp.maxAge` / `ttl` | unset | rendered only when given; authn's defaults are `5m` and `15m`. authn refuses a `ttl` under `10m` (the Kubernetes CSR API's minimum), and the portal frontend needs `ttl` of at least `10m` for its step-up session. The chart does not parse durations, so a shorter value renders and is refused by authn at runtime |
 
 Microsoft documents `https://outlook.office365.com/.default` as the SMTP client-credentials scope;
 the Keycloak server admin guide's example shows `https://outlook.office.com/.default`. The token URL

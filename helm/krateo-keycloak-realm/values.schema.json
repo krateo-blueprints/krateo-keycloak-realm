@@ -770,6 +770,30 @@
         "additionalScopes": {
           "type": "string"
         },
+        "stepUp": {
+          "type": "object",
+          "description": "authn OIDCConfig spec.stepUp (authn-crds 0.63.0). Unset: no stepUp key is rendered.",
+          "additionalProperties": false,
+          "properties": {
+            "acrValues": {
+              "type": "array",
+              "minItems": 1,
+              "description": "ID token acr values that prove the higher assurance level; each non-empty, no whitespace.",
+              "items": {
+                "type": "string",
+                "pattern": "^\\S+$"
+              }
+            },
+            "maxAge": {
+              "type": "string",
+              "description": "How long ago the user may have authenticated; authn defaults to 5m."
+            },
+            "ttl": {
+              "type": "string",
+              "description": "Lifetime of the step-up credential; authn defaults to 15m and refuses under 10m."
+            }
+          }
+        },
         "graphics": {
           "type": "object",
           "additionalProperties": false,
