@@ -279,6 +279,31 @@ def check_d():
         verdict("d", False, "step-up past max_age: %s" % e)
 
 
+def check_k():
+    """INFO: what Keycloak does with auth_time (and amr) on an OTP-only step-up. Asserts only k3: prompts ['otp'], acr gold."""
+    try:
+        sess = Session()
+        _, c0 = signin(sess, "ladder-otp")
+        t0 = c0.get("auth_time")
+        t_signin = int(time.time())
+        time.sleep(20)
+        r3, c3 = signin(sess, "ladder-otp", "gold")
+        t3 = int(time.time())
+        r5, c5 = signin(sess, "ladder-otp", "gold", 3600)
+        t5 = int(time.time())
+        print("    INFO k1 plain sign-in: auth_time T0=%s (signed in at %s) amr=%s acr=%s" % (t0, t_signin, c0.get("amr"), c0.get("acr")))
+        print("    INFO k3 gold, no max_age: prompts=%s acr=%s auth_time T1=%s amr=%s; T1-T0=%s; step-up completed at %s (T1-that=%s)"
+              % (r3["prompts"], c3.get("acr"), c3.get("auth_time"), c3.get("amr"), c3.get("auth_time", 0) - t0, t3, c3.get("auth_time", 0) - t3))
+        print("    INFO k4 auth_time %s by the OTP step" % ("KEPT from the password sign-in (T1 == T0)" if c3.get("auth_time") == t0 else "REFRESHED (T1 != T0)"))
+        print("    INFO k5 gold, max_age=3600: prompts=%s acr=%s auth_time=%s amr=%s; minus T0=%s; completed at %s" % (
+            r5["prompts"], c5.get("acr"), c5.get("auth_time"), c5.get("amr"), c5.get("auth_time", 0) - t0, t5))
+        print("    INFO realm emits amr in the id_token today: %s" % any("amr" in c for c in (c0, c3, c5)))
+        verdict("k", r3["prompts"] == ["otp"] and c3.get("acr") == "gold",
+                "step-up without max_age 20 s after sign-in: prompts=%s acr=%s (want ['otp'], gold)" % (r3["prompts"], c3.get("acr")))
+    except Exception as e:
+        verdict("k", False, "auth_time measurement: %s" % e)
+
+
 def check_e():
     try:
         s, _, b = call(urllib.request.build_opener(), "GET", AUTHN + "/strategies")
@@ -389,6 +414,7 @@ def main():
     check_b()
     check_c()
     check_d()
+    check_k()
     check_e()
     check_f()
     check_g()
