@@ -296,14 +296,20 @@ krateo-portal-stepup
   redirector 25, forms 30; `DefaultAuthenticationFlows.browserFlow`), so a `kc_idp_hint` login keeps redirecting. Kerberos,
   disabled by default, and the realm's other flows are untouched. Forgot Password and required actions such as
   `UPDATE_PASSWORD` work as in the default flow.
+- `stepUpLadder.flowAlias` must not be a Keycloak built-in flow's alias (`browser`, `registration`, `clients`, `forms`, ...): the chart's flow would adopt and rewrite it; the render refuses it.
 - The render requires `realm.attributes["acr.loa.map"]` to map an acr to level 1 and one to level 2, `parentClient.enabled`,
   and, when `oidcConfig.stepUp` is set, every `acrValues` entry to map to level 2: an acr of level 1 would be satisfied by the
   password and the second factor would never be asked.
 
 **Max ages.** The conditions' `loa-max-age` are fixed, not values: level 1 is 36000 seconds (Keycloak's own default), level 2 is 0.
-It says how long a reached level counts for a later request of the same SSO session; 0 means never, so every level 2 request asks
+Each says how long a reached level counts for a later request of the same SSO session; 0 means never, so every level 2 request asks
 for the OTP again. authn sends `max_age=<oidcConfig.stepUp.maxAge>` (300 for `5m`) on the step-up request, which is the OIDC
 `max_age` parameter and a different clock: Keycloak compares it with the SSO session's `auth_time`.
+
+The level-2 (gold) max age is 0 on purpose: Keycloak then asks for a fresh OTP on every gold request and issues a fresh
+`auth_time`, which authn's step-up freshness check (`spec.stepUp.maxAge`) relies on. A level-2 max age above authn's `maxAge`
+would let Keycloak answer from the SSO session with an old `auth_time`, and authn refuses those step-ups
+(`StaleAuthentication`): that is fail-closed, but it breaks step-up. That is why it is not a values key.
 
 | Step-up request | What Keycloak asks | Why |
 |---|---|---|

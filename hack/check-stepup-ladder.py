@@ -163,7 +163,10 @@ refused("map not JSON", merge(LADDER, {"realm": {"attributes": {"acr.loa.map": "
 refused("stepUp acr at level 1", merge(LADDER, {"oidcConfig": {"stepUp": {"acrValues": ["silver"]}}}), "silver", "level 2")
 refused("stepUp acr not in map", merge(LADDER, {"oidcConfig": {"stepUp": {"acrValues": ["platinum"]}}}), "platinum", "acr.loa.map")
 refused("portal client off", merge(LADDER, {"parentClient": {"enabled": False}}), "parentClient.enabled")
-refused("built-in alias", merge(LADDER, {"stepUpLadder": {"flowAlias": "browser"}}), "built-in")
+for _a in ("registration", "browser", "forms", "clients"):
+    refused(f"built-in alias {_a}", merge(LADDER, {"stepUpLadder": {"flowAlias": _a}}), "built-in flow")
+for _a in ("registration form", "direct grant", "reset credentials", "saml ecp", "first broker login", "docker auth", "http challenge"):
+    refused(f"built-in alias {_a!r} (schema pattern)", merge(LADDER, {"stepUpLadder": {"flowAlias": _a}}), "flowAlias")
 refused("kind not served", LADDER, "keycloak-config-kog >= 0.19.0", apis=())
 refused("unknown stepUpLadder key", merge(LADDER, {"stepUpLadder": {"level": 3}}), "stepUpLadder")
 refused("max age is not a value", merge(LADDER, {"stepUpLadder": {"level2MaxAge": 30}}), "stepUpLadder")

@@ -36,9 +36,6 @@ spec:
     {{- with .ttl }}
     ttl: {{ . | quote }}
     {{- end }}
-    {{- if kindIs "bool" .sendMaxAge }}
-    sendMaxAge: {{ .sendMaxAge }}
-    {{- end }}
   {{- end }}
   graphics:
     displayName: {{ $o.graphics.displayName | quote }}

@@ -110,19 +110,6 @@ try:
 except jsonschema.ValidationError:
     pass
 
-# sendMaxAge (authn 0.64.0): absent unless set, rendered for true and for false. The pinned 0.41.0 snapshot predates it, so
-# the closed schema gets the one boolean member for these renders; any other undeclared member is still refused.
-smx = copy.deepcopy(strict)
-smx["properties"]["spec"]["properties"]["stepUp"]["properties"]["sendMaxAge"] = {"type": "boolean"}
-for val in (True, False):
-    o = oidc(step(acrValues=["gold"], sendMaxAge=val))
-    if o["spec"]["stepUp"].get("sendMaxAge") is not val:
-        errors.append(f"sendMaxAge {val} was not rendered: {o['spec']['stepUp']}")
-    jsonschema.validate(o, smx)
-if "sendMaxAge" in oidc(step(acrValues=["gold"]))["spec"]["stepUp"]:
-    errors.append("sendMaxAge rendered although unset")
-refused("non-boolean sendMaxAge", step(acrValues=["gold"], sendMaxAge="no"), "sendMaxAge")
-
 for good in ("10m", "1h", "600s", "1h30m"):
     if oidc(step(acrValues=["gold"], ttl=good))["spec"]["stepUp"]["ttl"] != good:
         errors.append(f"ttl {good} was not rendered")

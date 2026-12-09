@@ -101,8 +101,12 @@ means level 2: an acr of level 1 would be satisfied by the password alone and th
 {{- if not $v.parentClient.enabled -}}
 {{- fail "stepUpLadder.enabled needs parentClient.enabled: the ladder is bound to the portal client only" -}}
 {{- end -}}
-{{- if has $v.stepUpLadder.flowAlias (list "browser" "direct grant" "registration" "reset credentials" "clients" "first broker login" "docker auth" "http challenge") -}}
-{{- fail (printf "stepUpLadder.flowAlias %q is a Keycloak built-in flow's alias: choose another (default krateo-portal-stepup)" $v.stepUpLadder.flowAlias) -}}
+{{- /* The KeycloakAuthenticationFlow finds a flow by alias and adopts it, so an alias of one of Keycloak's built-in flows would
+rewrite a realm-wide flow. The aliases are DefaultAuthenticationFlows (26.6.3) :44-54 (registration, registration form, browser,
+direct grant, reset credentials, forms, saml ecp, clients, first broker login), :766 (docker auth) and the "http challenge" flow.
+The schema's pattern already rejects those with spaces; the lowercase ones are refused here by name. */ -}}
+{{- if has $v.stepUpLadder.flowAlias (list "registration" "registration form" "browser" "direct grant" "reset credentials" "forms" "saml ecp" "clients" "first broker login" "docker auth" "http challenge") -}}
+{{- fail (printf "stepUpLadder.flowAlias %q is the alias of a Keycloak built-in flow: the chart would adopt and rewrite that realm-wide flow. Choose another (default krateo-portal-stepup)" $v.stepUpLadder.flowAlias) -}}
 {{- end -}}
 {{- $ladderMap := index ($v.realm.attributes | default dict) "acr.loa.map" -}}
 {{- if not $ladderMap -}}
