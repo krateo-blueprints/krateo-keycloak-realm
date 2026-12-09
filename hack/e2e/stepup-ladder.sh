@@ -23,11 +23,8 @@ FAILS=0
 pass() { echo "PASS  $*"; }
 fail() { echo "FAIL  $*"; FAILS=$((FAILS+1)); }
 
-# keycloak-config-kog 0.19.0 (KeycloakClientFlowBinding) is not published yet: it is built from a git checkout of
-# krateo-blueprints/keycloak-provider-kog at this ref, the head of its PR #115 when this was written.
-# switch to the published 0.19.0 before merge (then drop KOG_REPO/KOG_REF and pull the chart like the others)
-KOG_REF=773a991dcd592a56ffbe64ade0aa21f190c595e3
-KOG_REPO=https://github.com/krateo-blueprints/keycloak-provider-kog.git
+# keycloak-config-kog: the published chart, by version (KeycloakClientFlowBinding arrived in 0.19.0).
+KOGV=${KOG_VERSION:-0.19.0}
 OASGENV=${OASGEN_VERSION:-1.11.0} AUTHNV=${AUTHN_VERSION:-0.62.0} SNOWV=${SNOWPLOW_VERSION:-1.12.90} KCCHARTV=${KC_CHART_VERSION:-0.4.2}
 ESOV=${ESO_VERSION:-2.15.0}
 NS=krateo-system
@@ -86,7 +83,7 @@ kind get clusters 2>&1 | grep -qx "$NAME" && { echo "cluster $NAME exists, refus
 kind create cluster --name $NAME --kubeconfig "$KCFG" --wait 180s || exit 1
 [ "$(kc config current-context)" = "kind-$NAME" ] || { echo "wrong context"; exit 2; }
 
-step "pull charts; package keycloak-config-kog from $KOG_REF; stamp this chart"
+step "pull charts (keycloak-config-kog $KOGV); stamp this chart"
 mkdir -p $WK/pull && cd $WK/pull
 : > $OUT/versions.txt
 pull() { hm pull "$1" --version "$2" > $WK/pull.log 2>&1 || { fail "pull $1 $2"; cat $WK/pull.log; exit 1; }; echo "$1 $2 $(grep -i '^Digest' $WK/pull.log)" | tee -a $OUT/versions.txt; }
@@ -97,10 +94,7 @@ pull $P/snowplow-crds $SNOWV; pull $P/snowplow $SNOWV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak-operator $KCCHARTV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak $KCCHARTV
 pull oci://ghcr.io/external-secrets/charts/external-secrets $ESOV
-mkdir -p $WK/kogsrc && git -C $WK/kogsrc init -q && git -C $WK/kogsrc fetch -q --depth 1 "$KOG_REPO" "$KOG_REF" \
-  && git -C $WK/kogsrc checkout -q FETCH_HEAD && [ "$(git -C $WK/kogsrc rev-parse HEAD)" = "$KOG_REF" ] \
-  && stamp_chart $WK/kogsrc/helm/keycloak-config-kog $WK/kogchart 0.19.0-ci && helm package $WK/kogchart -d $WK/pull > $WK/pkg.log 2>&1 \
-  && echo "keycloak-config-kog 0.19.0-ci packaged from $KOG_REPO at $KOG_REF" | tee -a $OUT/versions.txt || { fail "package keycloak-config-kog at $KOG_REF"; cat $WK/pkg.log; exit 1; }
+pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOGV
 stamp_chart "$CHART" $WK/chart-on 0.8.0-ci
 
 step "namespaces, ESO"
@@ -156,10 +150,10 @@ YAML
 hm install oasgen-provider-crds ./oasgen-provider-crds-$OASGENV.tgz -n $NS --wait > $WK/o1.log 2>&1 && pass "oasgen-provider-crds" || { fail "oasgen crds"; tail $WK/o1.log; exit 1; }
 hm install oasgen-provider ./oasgen-provider-$OASGENV.tgz -n $NS -f $WK/oasgen-values.yaml --wait --timeout 10m > $WK/o2.log 2>&1 && pass "oasgen-provider" || { fail "oasgen"; tail $WK/o2.log; exit 1; }
 
-step "keycloak-config-kog (0.19.0-ci from $KOG_REF)"
-hm install keycloak-config-kog ./keycloak-config-kog-0.19.0-ci.tgz -n $NS \
+step "keycloak-config-kog $KOGV"
+hm install keycloak-config-kog ./keycloak-config-kog-$KOGV.tgz -n $NS \
   --set keycloak.baseUrl=$KC_SVC --set auth.bootstrap.enabled=true --set auth.bootstrap.namespace=keycloak-system > $WK/k1.log 2>&1 \
-  && pass "keycloak-config-kog 0.19.0-ci" || { fail "KOG chart"; tail -20 $WK/k1.log; exit 1; }
+  && pass "keycloak-config-kog $KOGV" || { fail "KOG chart"; tail -20 $WK/k1.log; exit 1; }
 waitfor 120 kc -n $NS get secret keycloak-admin-token && pass "admin token Secret exists (ESO)" || { fail "ESO did not mint keycloak-admin-token"; kc -n $NS get externalsecret,secretstore; exit 1; }
 waitfor 180 kc -n $NS wait --for=condition=Ready restdefinition --all --timeout=5s && pass "every RestDefinition Ready" || { fail "RDs not Ready"; kc -n $NS get restdefinitions; }
 waitfor 60 kc -n $NS wait --for=condition=Ready pods --all --timeout=5s || kc -n $NS get pods

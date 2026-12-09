@@ -2,8 +2,7 @@ name: e2e-stepup-ladder
 
 # Kind end-to-end of stepUpLadder: Keycloak (keycloak-operator and keycloak charts 0.4.2), keycloak-config-kog, oasgen-provider
 # 1.11.0 and authn 0.62.0, then THIS chart from the working tree with stepUpLadder.enabled and oidcConfig.stepUp, and
-# plain-HTTP browser logins (hack/e2e/acceptance.py). keycloak-config-kog 0.19.0 is not published yet: the script builds it
-# from a pinned git ref of krateo-blueprints/keycloak-provider-kog (KOG_REF in hack/e2e/stepup-ladder.sh).
+# plain-HTTP browser logins (hack/e2e/acceptance.py). keycloak-config-kog is the published chart (KOG_VERSION in hack/e2e/stepup-ladder.sh).
 # No secrets: Keycloak runs in the cluster and every credential is generated inside it.
 on:
   pull_request:
