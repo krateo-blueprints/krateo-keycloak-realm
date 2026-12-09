@@ -231,7 +231,7 @@ endpoint over **TLS** (OIDC Core 3.1.3.7). Keep that exchange on https:
 
 ### Step-up
 
-`oidcConfig.stepUp` (needs authn 0.63.0 or later, whose OIDCConfig declares `spec.stepUp`) lets this provider serve
+`oidcConfig.stepUp` (needs authn-crds 0.31.0 or later, the first release whose OIDCConfig declares `spec.stepUp` with the constraints used here) lets this provider serve
 `POST /oidc/stepup`. Unset, no `stepUp` key is rendered and authn advertises no step-up. Example:
 
 ```yaml
@@ -246,8 +246,8 @@ oidcConfig:
     ttl: 15m
 ```
 
-`acrValues` is required and `maxAge`/`ttl` are optional (authn defaults: 5m, 15m). Keep `ttl` at 10m or more: authn
-refuses less, and the portal frontend needs 10m for its step-up session. `realm.attributes["acr.loa.map"]` is the
+`acrValues` is required and `maxAge`/`ttl` are optional (authn defaults: 5m, 15m). `ttl` must be 10m or more (authn refuses less, so the render fails; the portal frontend also needs 10m for its
+step-up session), and `maxAge` above zero; both are hours, minutes and seconds only. `realm.attributes["acr.loa.map"]` is the
 realm's acr-to-level map, and Keycloak only issues the acr values in it; when it is set the chart refuses an
 `acrValues` entry that is not one of its keys. When it is not set the chart does not check.
 

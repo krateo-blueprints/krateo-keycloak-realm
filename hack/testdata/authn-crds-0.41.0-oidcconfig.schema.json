@@ -32,7 +32,7 @@
           "type": "string"
         },
         "clientSecret": {
-          "description": "ClientSecret is the client's secret at the provider. Omit it for a\npublic client: authn then sends no client_secret. Every login, public\nor confidential, must carry a PKCE verifier (400 MissingCodeVerifier\notherwise). When set, the Secret and its key must exist.",
+          "description": "ClientSecret is the client's secret at the provider. Omit it for a\npublic client: authn then sends no client_secret, and refuses a login\nthat carries no PKCE verifier (400 MissingCodeVerifier). When set, the\nSecret and its key must exist.",
           "properties": {
             "key": {
               "description": "The key to select.",
@@ -88,11 +88,6 @@
         "issuer": {
           "description": "Issuer is the expected `iss` of the ID token. Required when\ndiscoveryURL is not set; otherwise it is read from the discovery\ndocument, and if set here it must equal the discovered one.\nAn OIDCConfig with neither refuses logins.",
           "type": "string"
-        },
-        "listed": {
-          "default": true,
-          "description": "Listed is whether GET /strategies advertises this OIDCConfig. false\nleaves it out, including its step-up advertisement; /oidc/login and\n/oidc/stepup still serve it by name, with allowedGroups, stepUp, the\nRESTAction and the audit record applying as ever. Unset reads as true.\nThis is not a security control: an unlisted config is only not\nadvertised, and a client that knows its name can still use it.",
-          "type": "boolean"
         },
         "redirectURI": {
           "type": "string"

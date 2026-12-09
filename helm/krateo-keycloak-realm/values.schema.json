@@ -786,11 +786,15 @@
             },
             "maxAge": {
               "type": "string",
-              "description": "How long ago the user may have authenticated; authn defaults to 5m."
+              "minLength": 1,
+              "pattern": "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$",
+              "description": "How long ago the user may have authenticated; authn defaults to 5m and refuses zero. Only hours, minutes and seconds in that order, e.g. 10m, 1h, 1h30m or 90s; fractions and other units are refused."
             },
             "ttl": {
               "type": "string",
-              "description": "Lifetime of the step-up credential; authn defaults to 15m and refuses under 10m."
+              "minLength": 1,
+              "pattern": "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$",
+              "description": "Lifetime of the step-up credential; authn defaults to 15m and refuses under 10m (checked at render). Only hours, minutes and seconds in that order, e.g. 10m, 1h, 1h30m or 90s; fractions and other units are refused."
             }
           }
         },

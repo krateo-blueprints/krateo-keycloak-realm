@@ -4,7 +4,9 @@
 WHAT.
   - unset (the default): the OIDCConfig has no stepUp key at all;
   - only acrValues: stepUp carries acrValues and neither maxAge nor ttl (authn's defaults apply);
-  - all three set: all three rendered, and the whole object is valid against authn-crds 0.63.0;
+  - all three set: all three rendered, and the whole object is valid against authn-crds 0.41.0;
+  - ttl under 10m (authn's MinStepUpTTL) and maxAge of zero fail the render; 10m, 1h, 600s pass; non-simple durations
+    (1.5h, 100ms, ...) are refused by the schema;
   - an acrValue with whitespace, empty acrValues, an unknown member, and stepUp without acrValues are refused;
   - with realm.attributes["acr.loa.map"] set, an acrValue that is not a key of it is refused, naming the value;
     in the map it passes; without the map nothing is checked.
@@ -17,7 +19,7 @@ from pathlib import Path
 import yaml, jsonschema
 
 CHART = Path("helm/krateo-keycloak-realm")
-SCHEMA = json.loads(Path("hack/testdata/authn-crds-0.63.0-oidcconfig.schema.json").read_text())
+SCHEMA = json.loads(Path("hack/testdata/authn-crds-0.41.0-oidcconfig.schema.json").read_text())
 API = "oidc.authn.krateo.io/v1alpha1/OIDCConfig"
 LOA = '{"silver":1,"gold":2}'
 BASE = ["--set", "parentClient.redirectUris[0]=https://cmp.example.com/auth?kind=oidc",
@@ -99,7 +101,7 @@ if o["spec"].get("stepUp") != {"acrValues": ["silver", "gold"], "maxAge": "2m", 
 try:
     jsonschema.validate(o, strict)
 except jsonschema.ValidationError as e:
-    errors.append(f"all three: invalid against authn-crds 0.63.0: {e.message}")
+    errors.append(f"all three: invalid against authn-crds 0.41.0: {e.message}")
 mutant = copy.deepcopy(o)
 mutant["spec"]["stepUp"]["notAField"] = "x"
 try:
@@ -108,6 +110,17 @@ try:
 except jsonschema.ValidationError:
     pass
 
+for good in ("10m", "1h", "600s", "1h30m"):
+    if oidc(step(acrValues=["gold"], ttl=good))["spec"]["stepUp"]["ttl"] != good:
+        errors.append(f"ttl {good} was not rendered")
+for short in ("9m59s", "599s", "5m", "0s"):
+    refused(f"ttl {short}", step(acrValues=["gold"], ttl=short), "oidcConfig.stepUp.ttl", "MinStepUpTTL")
+for bad in ("1.5h", "10", "PT10M", "100ms", "-10m", "1m1h", ""):
+    refused(f"non-simple ttl {bad!r}", step(acrValues=["gold"], ttl=bad), "stepUp/ttl")
+    refused(f"non-simple maxAge {bad!r}", step(acrValues=["gold"], maxAge=bad), "stepUp/maxAge")
+refused("maxAge 0s", step(acrValues=["gold"], maxAge="0s"), "maxAge")
+if oidc(step(acrValues=["gold"], maxAge="30s"))["spec"]["stepUp"]["maxAge"] != "30s":
+    errors.append("maxAge 30s was not rendered")
 refused("whitespace acrValue", step(acrValues=["gold level"]))
 refused("empty acrValue", step(acrValues=[""]))
 refused("empty acrValues", step(acrValues=[]))

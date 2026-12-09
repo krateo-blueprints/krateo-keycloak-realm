@@ -34,6 +34,15 @@ configurationRef:
 {{- . | lower | replace "_" "-" | replace " " "-" | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
+{{- /* A simple Go duration (h, m, s only, as values.schema.json restricts it) in seconds. */ -}}
+{{- define "kr.durationSeconds" -}}
+{{- $d := . -}}
+{{- $h := regexFind "[0-9]+h" $d | trimSuffix "h" | default "0" | int -}}
+{{- $m := regexFind "[0-9]+m" $d | trimSuffix "m" | default "0" | int -}}
+{{- $s := regexFind "[0-9]+s" $d | trimSuffix "s" | default "0" | int -}}
+{{- add (mul $h 3600) (mul $m 60) $s -}}
+{{- end -}}
+
 {{- define "kr.check" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
 {{- /* Keycloak stores the realm's event types and listeners as sets, and the KOG compares them as
@@ -60,6 +69,17 @@ the acr may come from elsewhere (a flow's own acr, an identity provider). */ -}}
 {{- with $v.oidcConfig.stepUp -}}
 {{- if not .acrValues -}}
 {{- fail "oidcConfig.stepUp.acrValues is required and needs at least one value (remove oidcConfig.stepUp to leave step-up off)" -}}
+{{- end -}}
+{{- /* authn's resolveStepUp/validate (stepup.go): maxAge must be positive and ttl at least MinStepUpTTL = 10m
+(the Kubernetes CSR API's minimum, stepup.go:45), else authn marks the config misconfigured and advertises
+no step-up. The schema limits both to a simple duration (h, m, s); the seconds are computed here. */ -}}
+{{- $maxAge := .maxAge | default "5m" -}}
+{{- $ttl := .ttl | default "15m" -}}
+{{- if le (include "kr.durationSeconds" $maxAge | int) 0 -}}
+{{- fail (printf "oidcConfig.stepUp.maxAge %q must be greater than zero (authn refuses a step-up config with maxAge <= 0)" $maxAge) -}}
+{{- end -}}
+{{- if lt (include "kr.durationSeconds" $ttl | int) 600 -}}
+{{- fail (printf "oidcConfig.stepUp.ttl %q is under 10m: authn's MinStepUpTTL is 10m (the Kubernetes CSR API's minimum) and it refuses a shorter ttl, so no step-up would be advertised. Use 10m or more" $ttl) -}}
 {{- end -}}
 {{- $loa := index ($v.realm.attributes | default dict) "acr.loa.map" -}}
 {{- if $loa -}}

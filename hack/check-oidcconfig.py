@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CI gate: the authn OIDCConfig this chart renders is valid against authn's CRD, its fields are all
 declared there (an undeclared field would be pruned silently by the apiserver), and it agrees with
-the client and groups it is derived from. Schema snapshot: hack/testdata (authn-crds 0.63.0).
+the client and groups it is derived from. Schema snapshot: hack/testdata (authn-crds 0.41.0).
 
 Also checks the gate: without the OIDCConfig API the object is not rendered, so a cluster without
 authn can still install the realm. Self-test: a mutant with an undeclared field must be refused."""
@@ -10,7 +10,7 @@ from pathlib import Path
 import yaml, jsonschema
 
 CHART = Path("helm/krateo-keycloak-realm")
-SCHEMA = json.loads(Path("hack/testdata/authn-crds-0.63.0-oidcconfig.schema.json").read_text())
+SCHEMA = json.loads(Path("hack/testdata/authn-crds-0.41.0-oidcconfig.schema.json").read_text())
 API = "oidc.authn.krateo.io/v1alpha1/OIDCConfig"
 VALS = ["--set", "parentClient.redirectUris[0]=https://cmp.example.com/auth?kind=oidc",
         "--set", "oidcConfig.keycloakUrl=https://keycloak.example.com/"]
@@ -60,7 +60,7 @@ else:
     try:
         jsonschema.validate(o, strict)
     except jsonschema.ValidationError as e:
-        errors.append(f"OIDCConfig invalid against authn-crds 0.63.0 (or carries an undeclared field): {e.message}")
+        errors.append(f"OIDCConfig invalid against authn-crds 0.41.0 (or carries an undeclared field): {e.message}")
     s = o["spec"]
     c = client[0]["spec"]
     if o["metadata"]["namespace"] != "krateo-system":
@@ -85,7 +85,7 @@ else:
         pass
 if any(d["kind"] == "OIDCConfig" for d in render([])):
     errors.append("OIDCConfig rendered without the OIDCConfig API: a cluster without authn would fail the realm")
-print(f"Checked the OIDCConfig against authn-crds 0.63.0, its derivation from the client and groups, and the API gate.")
+print(f"Checked the OIDCConfig against authn-crds 0.41.0, its derivation from the client and groups, and the API gate.")
 for e in errors:
     print(f"::error::{e}")
 sys.exit(1 if errors else 0)
