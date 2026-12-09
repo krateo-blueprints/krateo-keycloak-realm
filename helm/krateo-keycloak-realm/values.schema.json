@@ -772,7 +772,7 @@
         },
         "stepUp": {
           "type": "object",
-          "description": "authn OIDCConfig spec.stepUp (authn-crds 0.63.0). Unset: no stepUp key is rendered.",
+          "description": "authn OIDCConfig spec.stepUp (authn-crds 0.31.0 or later). Unset: no stepUp key is rendered.",
           "additionalProperties": false,
           "properties": {
             "acrValues": {

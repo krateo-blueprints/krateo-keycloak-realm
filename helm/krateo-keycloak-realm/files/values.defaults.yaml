@@ -1,3 +1,6 @@
+# The defaults of values.yaml, as a chart file the templates can read (kr.values in _helpers.tpl).
+# `helm upgrade --reuse-values` does not apply values.yaml's defaults, and Helm does not expose
+# values.yaml through .Files. CI (hack/check-reuse-values.py) requires this file to equal values.yaml.
 # krateo-keycloak-realm
 #
 # Every object here is a keycloak-config-kog custom resource, reconciled against Keycloak by the
