@@ -193,7 +193,12 @@ parentClient:
   # at /auth, a callback at /auth lands on authn and sign-in fails. Single-sourced into the OIDCConfig.
   redirectUris: []
   webOrigins: []
-  postLogoutRedirectUris: "+"
+  # Where Keycloak may send the browser after RP-initiated logout (post_logout_redirect_uri). Empty (the default)
+  # derives it: every redirectUris entry plus <scheme>://<host[:port]>/login for each distinct origin of
+  # redirectUris, joined with "##" (the portal logs out to its /login page). Set it to override, rendered unchanged:
+  # "+" (the same as redirectUris only) or a "##"-separated list. A redirectUris entry with no derivable origin
+  # (no scheme, or a wildcard in the host) fails the render until this is set.
+  postLogoutRedirectUris: ""
   groupsClaim: groups
 
 # An OPT-IN step-up authentication ladder for the portal client (parentClient), so authn's step-up

@@ -37,7 +37,7 @@ spec:
   {{- end }}
   attributes:
     pkce.code.challenge.method: S256
-    post.logout.redirect.uris: {{ $c.postLogoutRedirectUris | quote }}
+    post.logout.redirect.uris: {{ include "kr.portalPostLogoutUris" $v | quote }}
   protocolMappers:
     - name: groups
       protocol: openid-connect

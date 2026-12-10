@@ -206,6 +206,38 @@ for args, want in (([], False), (["--set", "agentRegistration.enabled=true", "--
     if len(rm) != 1 or ("view-events" in rm[0]) is not want or any(r in rm[0] for r in ("view-clients", "manage-clients")):
         errs.append(f"identity-lifecycle roles with agentRegistration={want}: view-events exactly then, never view-/manage-clients: {rm}")
 
+# --- the portal's post-logout redirect URIs (0.8.1): unset derives "##"-joined redirectUris + <origin>/login per distinct
+# origin (never a wildcard); set is rendered unchanged.
+def portal_pl(redirects, *extra):
+    sets = ["--set", "parentClient.enabled=true"]
+    for i, r in enumerate(redirects):
+        sets += ["--set", f"parentClient.redirectUris[{i}]={r}"]
+    docs = render(sets + list(extra))
+    return [d["spec"]["attributes"]["post.logout.redirect.uris"] for d in docs
+            if d["kind"] == "KeycloakClient" and d["spec"]["clientId"] == "krateo-portal"]
+
+
+for redirects, want in (
+        (["https://cmp.example.com/auth?kind=oidc"],
+         "https://cmp.example.com/auth?kind=oidc##https://cmp.example.com/login"),
+        (["http://a.example.com:8080/auth?kind=oidc", "https://b.example.com/cb", "http://a.example.com:8080/cb"],
+         "http://a.example.com:8080/auth?kind=oidc##https://b.example.com/cb##http://a.example.com:8080/cb"
+         "##http://a.example.com:8080/login##https://b.example.com/login")):
+    got = portal_pl(redirects)
+    if got != [want]:
+        errs.append(f"portal post.logout.redirect.uris for {redirects}: want {want!r}, got {got}")
+    for entry in (got[0].split("##") if got else []):
+        if "*" in entry or entry == "+":
+            errs.append(f"the derived post-logout list must never hold a wildcard: {entry!r}")
+# Negative control: no /login on a host that is not a redirectUris origin; no query string in the derived /login.
+got = portal_pl(["https://cmp.example.com/auth?kind=oidc"])
+if got and ("https://other.example.com/login" in got[0].split("##") or any("/login?" in e for e in got[0].split("##"))):
+    errs.append(f"unexpected /login entry in {got}")
+for override in ("+", "https://cmp.example.com/bye##https://cmp.example.com/login"):
+    got = portal_pl(["https://cmp.example.com/auth?kind=oidc"], "--set", f"parentClient.postLogoutRedirectUris={override}")
+    if got != [override]:
+        errs.append(f"an explicit postLogoutRedirectUris {override!r} must be rendered unchanged: {got}")
+
 # --- refusals.
 work = Path(tempfile.mkdtemp(prefix="clients-")); dst = work / "c"; shutil.copytree(CHART, dst)
 (dst / "Chart.yaml").write_text((dst / "Chart.yaml").read_text().replace("CHART_VERSION", "0.0.0-ci"))
@@ -218,10 +250,18 @@ for args, needle in (
         (["--set", "ideClient.groupsClaim=g"], "is gone in 0.7.0"),
         (["--set", "agentRegistration.enabled=true", "--set", "mcp.audience=https://x/mcp", "--set", "realm.events.enabled=false"], "needs realm.events.enabled"),
         (["--set", "agentRegistration.enabled=true", "--set", "mcp.audience=https://x/mcp", "--set", "realm.events.expiration=604800"], "realm.events.expiration >= 1209600"),
-        (["--set", "agentRegistration.enabled=true", "--set", "mcp.audience=https://x/mcp", "--set", "realm.adminEvents.enabled=false"], "needs realm.adminEvents.enabled")):
+        (["--set", "agentRegistration.enabled=true", "--set", "mcp.audience=https://x/mcp", "--set", "realm.adminEvents.enabled=false"], "needs realm.adminEvents.enabled"),
+        (["--set", "parentClient.enabled=true", "--set", "parentClient.redirectUris[0]=https://*.example.com/auth"], "set parentClient.postLogoutRedirectUris explicitly"),
+        (["--set", "parentClient.enabled=true", "--set", "parentClient.redirectUris[0]=http://localhost:*/auth"], "set parentClient.postLogoutRedirectUris explicitly"),
+        (["--set", "parentClient.enabled=true", "--set", "parentClient.redirectUris[0]=/auth"], "set parentClient.postLogoutRedirectUris explicitly")):
     p = subprocess.run(["helm", "template", "r", str(dst), "-f", EXAMPLE, *args], capture_output=True, text=True)
     if p.returncode == 0 or needle not in p.stderr:
         errs.append(f"{' '.join(args)} must refuse to render with '{needle}'")
+# ... and the same redirectUris render once postLogoutRedirectUris is set explicitly.
+p = subprocess.run(["helm", "template", "r", str(dst), "-f", EXAMPLE, "--set", "parentClient.enabled=true", "--set", "parentClient.redirectUris[0]=https://*.example.com/auth",
+                    "--set", "parentClient.postLogoutRedirectUris=+"], capture_output=True, text=True)
+if p.returncode != 0:
+    errs.append(f"a wildcard redirect with an explicit postLogoutRedirectUris must render: {p.stderr.strip()[:200]}")
 # What an upgrade from 0.6.x carries must pass: the old default groupsClaim, and the audience once mcp.audience agrees.
 for args in (["--set", "ideClient.groupsClaim=groups"], ["--set", "ideClient.enabled=true", "--set", "ideClient.groupsClaim=groups", "--set", "ideClient.audience=https://x/mcp", "--set", "mcp.audience=https://x/mcp"]):
     p = subprocess.run(["helm", "template", "r", str(dst), "-f", EXAMPLE, *args], capture_output=True, text=True)

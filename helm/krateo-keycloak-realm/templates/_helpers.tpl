@@ -319,3 +319,37 @@ caller-chosen client-scope id (measured on 26.6.3). Arg: the effective values. *
 {{- $h := sha256sum (printf "krateo-keycloak-realm/%s/client-scope/mcp" .realm.name) -}}
 {{- printf "%s-%s-5%s-8%s-%s" (substr 0 8 $h) (substr 8 12 $h) (substr 13 16 $h) (substr 17 20 $h) (substr 20 32 $h) -}}
 {{- end -}}
+
+{{- /* The portal client's post.logout.redirect.uris attribute (Keycloak joins the entries with "##").
+An explicit parentClient.postLogoutRedirectUris (including "+") is rendered unchanged. When it is unset, the
+list is every parentClient.redirectUris entry (what "+" meant) plus <scheme>://<host[:port]>/login for each distinct
+origin of those entries: the portal's RP-initiated logout returns the browser to its /login page. Never a wildcard:
+an entry whose origin cannot be derived (no scheme, or a wildcard in the host or port) fails the render. */ -}}
+{{- define "kr.portalPostLogoutUris" -}}
+{{- $c := .parentClient -}}
+{{- if $c.postLogoutRedirectUris -}}
+{{- $c.postLogoutRedirectUris -}}
+{{- else -}}
+{{- $out := list -}}
+{{- $origins := list -}}
+{{- range $u := $c.redirectUris -}}
+{{- $origin := regexFind "^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]+" (toString $u) -}}
+{{- if or (not $origin) (contains "*" $origin) -}}
+{{- fail (printf "parentClient.redirectUris entry %q has no derivable origin (it needs a scheme and a host without a wildcard); set parentClient.postLogoutRedirectUris explicitly (\"+\" or a \"##\"-separated list)" $u) -}}
+{{- end -}}
+{{- if not (has $origin $origins) -}}
+{{- $origins = append $origins $origin -}}
+{{- end -}}
+{{- if not (has $u $out) -}}
+{{- $out = append $out $u -}}
+{{- end -}}
+{{- end -}}
+{{- range $o := $origins -}}
+{{- $login := printf "%s/login" $o -}}
+{{- if not (has $login $out) -}}
+{{- $out = append $out $login -}}
+{{- end -}}
+{{- end -}}
+{{- join "##" $out -}}
+{{- end -}}
+{{- end -}}

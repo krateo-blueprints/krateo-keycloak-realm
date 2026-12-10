@@ -43,7 +43,7 @@ jobs:
           {
             echo '### step-up ladder end-to-end'
             echo '```'
-            grep -hE '^CHECK |^RESULT |id_token claims|authn step-up groups|issuer base' "$OUT/accept.log" 2>/dev/null || echo "no acceptance log"
+            grep -hE '^CHECK |^RESULT |^    l[1-9] |post.logout.redirect.uris|id_token claims|authn step-up groups|issuer base' "$OUT/accept.log" 2>/dev/null || echo "no acceptance log"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
