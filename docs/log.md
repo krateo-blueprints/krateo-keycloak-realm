@@ -9,6 +9,21 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-10 — 0.8.1: the portal client accepts `<origin>/login` as a post-logout redirect
+
+**Why.** The portal's RP-initiated logout sends the browser to Keycloak's `end_session_endpoint` with
+`post_logout_redirect_uri=<portal origin>/login`. The portal client's `post.logout.redirect.uris` defaulted to `"+"` (the same as
+`redirectUris`, which holds only the `/auth?kind=oidc` callback), so Keycloak refused `/login` on a stock install.
+
+**What.** `parentClient.postLogoutRedirectUris` now defaults to empty, which renders an explicit `##`-joined list: every
+`redirectUris` entry plus `<scheme>://<host[:port]>/login` for each distinct origin of them (query strings and paths dropped, never a
+wildcard). A value set by the user, including `"+"`, is rendered unchanged. A `redirectUris` entry with no derivable origin fails the
+render and names the key to set. The kind end-to-end asks Keycloak 26.6.3 for the logout page with `/login` and the callback
+(accepted) and with `/not-allowed` and another host's `/login` (refused).
+
+**Upgrading.** A release that never set `postLogoutRedirectUris` now also accepts `<origin>/login`; nothing else changes. One whose
+`redirectUris` holds a wildcard host or port (no derivable origin) must set `postLogoutRedirectUris` (for example `"+"`, the old value).
+
 ## 2026-12-09 — 0.8.0: opt-in step-up ladder for the portal client (`stepUpLadder`)
 
 **Why.** `oidcConfig.stepUp` (0.7.6) makes authn ask for `acr_values=gold`, but Keycloak's default browser flow has no second

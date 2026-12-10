@@ -203,6 +203,8 @@ hm install krateo-keycloak-realm $WK/chart-on -n $NS -f $WK/realm-values.yaml > 
   && pass "krateo-keycloak-realm (working tree)" || { fail "realm chart"; tail -20 $WK/r1.log; exit 1; }
 CRS="keycloakrealm.keycloak.ogen.krateo.io/krateo keycloakclient.keycloak.ogen.krateo.io/krateo-krateo-portal"
 waitfor 60 kc -n $NS wait --for=condition=Ready $CRS --timeout=5s && pass "realm and portal client Ready" || { fail "realm/portal client not Ready"; dump_crs keycloakrealm.keycloak.ogen.krateo.io keycloakclient.keycloak.ogen.krateo.io; }
+# Recorded for the logout check (l1-l4 in acceptance.py): the attribute the chart rendered with the default postLogoutRedirectUris.
+echo "post.logout.redirect.uris (rendered) = $(kc -n $NS get keycloakclient.keycloak.ogen.krateo.io krateo-krateo-portal -o jsonpath='{.spec.attributes.post\.logout\.redirect\.uris}')" | tee -a $OUT/accept.log
 for t in keycloakrequiredaction keycloakauthenticationflow keycloakauthenticationexecution keycloakclientflowbinding; do
   waitfor 60 kc -n $NS wait --for=condition=Ready $t.keycloak.ogen.krateo.io -l app.kubernetes.io/name=krateo-keycloak-realm --timeout=5s \
     && pass "$t Ready" || { fail "$t not Ready"; dump_crs $t.keycloak.ogen.krateo.io; }

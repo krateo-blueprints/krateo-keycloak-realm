@@ -16,6 +16,8 @@ checked by stepup-ladder.sh.
   g  a user with requiredActions [UPDATE_PASSWORD] is prompted to update the password after the password step
   h  a user without OTP who steps up to gold is prompted to configure TOTP
   i  a kc_idp_hint login redirects to the identity provider, and the redirector sits ALTERNATIVE between cookie and forms
+  l  RP-initiated logout against the realm rendered with the chart's defaults (parentClient.postLogoutRedirectUris unset):
+     post_logout_redirect_uri <origin>/login and the callback are accepted; <origin>/not-allowed and another host's /login are not
 """
 import base64
 import hashlib
@@ -406,6 +408,35 @@ def check_i(executions):
         verdict("i", False, "kc_idp_hint: %s" % e)
 
 
+def check_l():
+    """Keycloak's end_session_endpoint with client_id and post_logout_redirect_uri and no id_token_hint: a valid URI is
+    answered with the logout confirmation page, an unlisted one with Keycloak's own "Invalid redirect uri" error page.
+    The status and the distinguishing page text are printed so the answers are on record."""
+    try:
+        s, _, b = call(urllib.request.build_opener(), "GET", "%s/realms/%s/.well-known/openid-configuration" % (KC, REALM))
+        end_session = json.loads(b)["end_session_endpoint"]
+        u = urllib.parse.urlsplit(REDIRECT)
+        origin = "%s://%s" % (u.scheme, u.netloc)
+        opener = urllib.request.build_opener(NoRedirect)
+        cases = (("l1", origin + "/login", True, "<origin>/login (derived from the callback's origin)"),
+                 ("l2", REDIRECT, True, "the callback URI (positive control: redirectUris still accepted)"),
+                 ("l3", origin + "/not-allowed", False, "<origin>/not-allowed (negative control)"),
+                 ("l4", "https://other.example.com/login", False, "another host's /login (negative control)"))
+        for n, uri, accepted, what in cases:
+            url = "%s?%s" % (to_kc(end_session), urllib.parse.urlencode({"client_id": CLIENT_ID, "post_logout_redirect_uri": uri}))
+            s, h, body = call(opener, "GET", url)
+            text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", body))).strip()
+            invalid = "invalid redirect uri" in text.lower()
+            confirm = s == 200 and not invalid and bool(re.search(r"log\s*out", text, re.I))
+            print("    %s %s: HTTP %s, Location %r, page text %r" % (n, uri, s, h.get("Location"), text[:160]), flush=True)
+            if accepted:
+                verdict(n, confirm, "post_logout_redirect_uri %s is accepted (HTTP 200, logout confirmation, no 'Invalid redirect uri')" % what)
+            else:
+                verdict(n, invalid and s >= 400, "post_logout_redirect_uri %s is rejected (HTTP >= 400, 'Invalid redirect uri')" % what)
+    except Exception as e:
+        verdict("l", False, "RP-initiated logout: %s" % e)
+
+
 def main():
     global PUBLIC
     PUBLIC = discover_public_base()
@@ -420,6 +451,7 @@ def main():
     check_g()
     check_h()
     check_i(ex or [])
+    check_l()
     print("RESULT %s" % ("FAIL (%s)" % ",".join(failures) if failures else "PASS"), flush=True)
     sys.exit(1 if failures else 0)
 

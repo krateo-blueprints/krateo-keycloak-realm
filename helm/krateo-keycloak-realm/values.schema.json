@@ -725,6 +725,7 @@
           }
         },
         "postLogoutRedirectUris": {
+          "description": "Post-logout redirect URIs, \"##\"-separated. Empty (default): derived from redirectUris (every entry plus <origin>/login for each distinct origin; the render fails for an entry with no derivable origin). Set: rendered unchanged (\"+\" or a list).",
           "type": "string"
         },
         "groupsClaim": {
