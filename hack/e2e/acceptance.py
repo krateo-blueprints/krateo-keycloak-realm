@@ -410,7 +410,8 @@ def check_i(executions):
 
 def check_l():
     """Keycloak's end_session_endpoint with client_id and post_logout_redirect_uri and no id_token_hint: a valid URI is
-    answered with the logout confirmation page, an unlisted one with Keycloak's own "Invalid redirect uri" error page.
+    answered with a 302 straight to that URI (measured on Keycloak 26.6.3: no session and no id_token_hint, so there is nothing to confirm),
+    an unlisted one with HTTP 400 and Keycloak's own "Invalid redirect uri" error page.
     The status and the distinguishing page text are printed so the answers are on record."""
     try:
         s, _, b = call(urllib.request.build_opener(), "GET", "%s/realms/%s/.well-known/openid-configuration" % (KC, REALM))
@@ -427,12 +428,13 @@ def check_l():
             s, h, body = call(opener, "GET", url)
             text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", body))).strip()
             invalid = "invalid redirect uri" in text.lower()
-            confirm = s == 200 and not invalid and bool(re.search(r"log\s*out", text, re.I))
-            print("    %s %s: HTTP %s, Location %r, page text %r" % (n, uri, s, h.get("Location"), text[:160]), flush=True)
+            redirected = s in (302, 303) and h.get("Location") == uri and not invalid
+            at = text.lower().find("invalid redirect uri")
+            print("    %s %s: HTTP %s, Location %r, error text %r" % (n, uri, s, h.get("Location"), text[max(at, 0):at + 40] if invalid else ""), flush=True)
             if accepted:
-                verdict(n, confirm, "post_logout_redirect_uri %s is accepted (HTTP 200, logout confirmation, no 'Invalid redirect uri')" % what)
+                verdict(n, redirected, "post_logout_redirect_uri %s is accepted (HTTP 302 to that URI, no 'Invalid redirect uri')" % what)
             else:
-                verdict(n, invalid and s >= 400, "post_logout_redirect_uri %s is rejected (HTTP >= 400, 'Invalid redirect uri')" % what)
+                verdict(n, invalid and s == 400, "post_logout_redirect_uri %s is rejected (HTTP 400, 'Invalid redirect uri')" % what)
     except Exception as e:
         verdict("l", False, "RP-initiated logout: %s" % e)
 
