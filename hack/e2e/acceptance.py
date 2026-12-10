@@ -16,7 +16,8 @@ checked by stepup-ladder.sh.
   g  a user with requiredActions [UPDATE_PASSWORD] is prompted to update the password after the password step
   h  a user without OTP who steps up to gold is prompted to configure TOTP
   i  a kc_idp_hint login redirects to the identity provider, and the redirector sits ALTERNATIVE between cookie and forms
-  l  RP-initiated logout against the realm rendered with the chart's defaults (parentClient.postLogoutRedirectUris unset):
+  l  (l5-l7: with an active SSO session, only client_id + post_logout_redirect_uri: confirmation page, submit, redirect, session gone)
+     RP-initiated logout against the realm rendered with the chart's defaults (parentClient.postLogoutRedirectUris unset):
      post_logout_redirect_uri <origin>/login and the callback are accepted; <origin>/not-allowed and another host's /login are not
 """
 import base64
@@ -435,8 +436,49 @@ def check_l():
                 verdict(n, redirected, "post_logout_redirect_uri %s is accepted (HTTP 302 to that URI, no 'Invalid redirect uri')" % what)
             else:
                 verdict(n, invalid and s == 400, "post_logout_redirect_uri %s is rejected (HTTP 400, 'Invalid redirect uri')" % what)
+        check_l_session(end_session)
     except Exception as e:
         verdict("l", False, "RP-initiated logout: %s" % e)
+
+
+def check_l_session(end_session):
+    """The portal sends only client_id and post_logout_redirect_uri (no id_token_hint: the browser never holds the ID token).
+    With an active SSO session Keycloak asks for confirmation; the form is then submitted as a browser would (same cookie
+    jar, the form's action and every input it carries). Without a session (l1) it redirects straight away."""
+    try:
+        sess = Session()
+        signin(sess, "ladder-nootp")
+        u = urllib.parse.urlsplit(REDIRECT)
+        uri = "%s://%s/login" % (u.scheme, u.netloc)
+        url = "%s?%s" % (to_kc(end_session), urllib.parse.urlencode({"client_id": CLIENT_ID, "post_logout_redirect_uri": uri}))
+        s, h, body = call(sess.op, "GET", url)
+        text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", body))).strip()
+        form = re.search(r"<form[^>]*action=\"([^\"]+)\"[^>]*>(.*?)</form>", body, re.S)
+        action = html.unescape(form.group(1)) if form else None
+        fields = {}
+        for tag in re.findall(r"<(?:input|button)\b[^>]*>", form.group(2) if form else ""):
+            nm = re.search(r'name="([^"]*)"', tag)
+            if nm:
+                fields[nm.group(1)] = html.unescape((re.search(r'value="([^"]*)"', tag) or [None, ""])[1])
+        question = re.search(r"Do you want to log out\??", text, re.I)
+        print("    l5 with an SSO session: HTTP %s, Location %r, question %r, form action %r, form fields %s" % (
+            s, h.get("Location"), question.group(0) if question else None,
+            urllib.parse.urlsplit(action).path if action else None, sorted(fields)), flush=True)
+        verdict("l5", s == 200 and bool(question) and bool(form),
+                "with an SSO session and no id_token_hint, the logout request is answered with the 'Do you want to log out?' confirmation form (HTTP 200)")
+        if not (s == 200 and form):
+            verdict("l6", False, "no confirmation form to submit")
+            return
+        s2, h2, b2 = call(sess.op, "POST", to_kc(action), urllib.parse.urlencode(fields).encode(),
+                          {"Content-Type": "application/x-www-form-urlencoded"})
+        print("    l6 confirmation submitted: HTTP %s, Location %r" % (s2, h2.get("Location")), flush=True)
+        verdict("l6", s2 in (302, 303) and h2.get("Location") == uri,
+                "submitting the confirmation redirects (302) to the post_logout_redirect_uri %s" % uri)
+        # The session is gone: the next authorization request asks for the password again.
+        s3, _, b3 = sess.authorize()
+        verdict("l7", s3 == 200 and classify(b3) == "password", "after the confirmed logout the SSO session is gone (sign-in asks for the password)")
+    except Exception as e:
+        verdict("l5", False, "RP-initiated logout with a session: %s" % e)
 
 
 def main():
