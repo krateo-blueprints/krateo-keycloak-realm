@@ -528,9 +528,8 @@ def form_of(body):
 
 
 def login_page(realm):
-    """(status, html, resource URLs) of the realm's login page for the built-in account console client."""
-    q = {"client_id": "account-console", "response_type": "code", "scope": "openid", "state": "st",
-         "redirect_uri": "%s/realms/%s/account/" % (PUBLIC, realm)}
+    """(status, html, resource URLs) of the realm's login page for its portal client."""
+    q = {"client_id": CLIENT_ID, "response_type": "code", "scope": "openid", "state": "st", "redirect_uri": REDIRECT}
     sess = Session()
     s, h, b = call(sess.op, "GET", "%s/realms/%s/protocol/openid-connect/auth?%s" % (KC, realm, urllib.parse.urlencode(q)))
     for _ in range(5):  # redirects carry Keycloak's public hostname: follow them through the port-forward
@@ -568,7 +567,7 @@ def check_t():
         sk = [r for r in resc if "/login/keycloak.v2/" in r]
         print("    t4 control realm %s login page: HTTP %s, %d resource URLs (keycloak.v2 %d, krateo %d), username field %s, data-krateo in HTML %s" % (
             CONTROL_REALM, sc, len(resc), len(sk), len(tc), 'name="username"' in bc, "data-krateo" in bc), flush=True)
-        s2, b2, _ = call(urllib.request.build_opener(), "GET", KC + "/admin/realms/" + CONTROL_REALM,
+        s2, _, b2 = call(urllib.request.build_opener(), "GET", KC + "/admin/realms/" + CONTROL_REALM,
                          headers={"Authorization": "Bearer " + secret("keycloak-admin-token", "token")})
         cstored = {k: json.loads(b2).get(k) for k in ("loginTheme", "emailTheme")} if s2 == 200 else None
         print("    t4 control realm stored: %s" % json.dumps(cstored, sort_keys=True), flush=True)

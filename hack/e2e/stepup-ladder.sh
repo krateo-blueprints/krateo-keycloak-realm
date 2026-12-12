@@ -212,15 +212,15 @@ waitfor 60 kc -n $NS wait --for=condition=Ready $CRS --timeout=5s && pass "realm
 echo "post.logout.redirect.uris (rendered) = $(kc -n $NS get keycloakclient.keycloak.ogen.krateo.io krateo-krateo-portal -o jsonpath='{.spec.attributes.post\.logout\.redirect\.uris}')" | tee -a $OUT/accept.log
 # Recorded for check m: the email-actions client as rendered (the chart's defaults: derived <origin>/login, restrictive flags).
 echo "email-actions client (rendered) = $(kc -n $NS get keycloakclient.keycloak.ogen.krateo.io krateo-krateo-email-actions -o jsonpath='{.spec}')" | tee -a $OUT/accept.log
-# Theme realms, two more releases of the same chart, each with its own Configurations and nothing else (no clients, no OIDCConfig,
-# no user profile, no groups). The krateo theme draws its login pages in the browser (React), and the ladder checks above read
+# Theme realms, two more releases of the same chart, each with its own Configurations and nothing else (the portal client for the
+# login request, no OIDCConfig, no user profile, no groups). The krateo theme draws its login pages in the browser (React), and the ladder checks above read
 # Keycloak's server-rendered forms, so THE LADDER REALM KEEPS KEYCLOAK'S LOGIN THEME and takes only emailTheme=krateo (emails are
 # server-rendered, and m9 reads one). The login theme is asserted on $THEMED_REALM (loginTheme and emailTheme krateo) against
 # $CONTROL_REALM (neither).
 theme_realm() { # release realm [extra helm args]
   local rel=$1 rn=$2; shift 2
   hm install $rel $WK/chart-on -n $NS --set realm.name=$rn --set configuration.name=$rel-admin \
-    --set parentClient.enabled=false --set emailActionsClient.enabled=false --set oidcConfig.enabled=false --set userProfile.enabled=false \
+    --set "parentClient.redirectUris[0]=$PORTAL_REDIRECT" --set emailActionsClient.enabled=false --set oidcConfig.enabled=false --set userProfile.enabled=false \
     --set-json 'groups=[]' "$@" > $WK/$rel.log 2>&1 \
     && pass "krateo-keycloak-realm release $rel (realm $rn)" || { fail "chart release $rel"; tail -20 $WK/$rel.log; exit 1; }
   waitfor 60 kc -n $NS wait --for=condition=Ready keycloakrealm.keycloak.ogen.krateo.io/$rn --timeout=5s && pass "realm $rn Ready" \
