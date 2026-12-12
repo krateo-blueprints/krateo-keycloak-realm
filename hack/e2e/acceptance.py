@@ -648,6 +648,12 @@ def check_m():
                 landing = ("link", back[0][0], back[0][1])
                 print("    m9 info page links: %s" % json.dumps([(html.unescape(hr), page_text(t)) for hr, t in anchors]), flush=True)
                 break
+            proceed = [html.unescape(hr) for hr, t in anchors if re.search(r"proceed", page_text(t), re.I) and html.unescape(hr) != login]
+            if proceed and not action:
+                print("    m9 'proceed' link: text %r, href path %r" % (next(page_text(t) for hr, t in anchors if html.unescape(hr) == proceed[0]),
+                                                                   urllib.parse.urlsplit(proceed[0]).path), flush=True)
+                s, h, b = call(sess.op, "GET", to_kc(proceed[0]))
+                continue
             if action and not fields.get("password-new"):
                 s, h, b = call(sess.op, "POST", to_kc(action), urllib.parse.urlencode(fields).encode(), hdr)
                 continue
