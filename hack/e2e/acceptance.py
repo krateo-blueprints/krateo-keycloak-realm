@@ -531,7 +531,12 @@ def login_page(realm):
     """(status, html, resource URLs) of the realm's login page for the built-in account console client."""
     q = {"client_id": "account-console", "response_type": "code", "scope": "openid", "state": "st",
          "redirect_uri": "%s/realms/%s/account/" % (PUBLIC, realm)}
-    s, _, b = call(urllib.request.build_opener(), "GET", "%s/realms/%s/protocol/openid-connect/auth?%s" % (KC, realm, urllib.parse.urlencode(q)))
+    sess = Session()
+    s, h, b = call(sess.op, "GET", "%s/realms/%s/protocol/openid-connect/auth?%s" % (KC, realm, urllib.parse.urlencode(q)))
+    for _ in range(5):  # redirects carry Keycloak's public hostname: follow them through the port-forward
+        if s not in (302, 303):
+            break
+        s, h, b = call(sess.op, "GET", to_kc(h.get("Location", "")))
     return s, b, sorted(set(html.unescape(x) for x in re.findall(r'(?:src|href)="([^"]*/resources/[^"]*)"', b)))
 
 
