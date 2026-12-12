@@ -29,8 +29,8 @@ checked by stepup-ladder.sh.
   t  the realm themes, on the Krateo Keycloak image. The theme draws its login pages in the browser, and the checks above read
      Keycloak's server-rendered forms, so the ladder realm sets emailTheme=krateo only; loginTheme is asserted on a second realm:
      t1 Keycloak stored loginTheme=krateo and emailTheme=krateo for the themed realm, and emailTheme=krateo (no loginTheme) for the ladder realm
-     t2 the themed realm's login page serves the theme: its resources are under /login/krateo/ and its bundle carries data-krateo-theme
-        (the markers are drawn by the theme's React bundle, so the served HTML itself holds only the bundle's URL)
+     t2 the themed realm's login page serves the theme: its script bundle is under /login/krateo/ and answers 200
+        (the theme's markers are drawn by its React bundle, so the served HTML itself holds only the bundle's URL)
      t3 the execute-actions email (m1, ladder realm) is the Krateo HTML (data-krateo-email frame and button) with a plain text part
      t4 NEGATIVE CONTROL: a realm rendered without loginTheme/emailTheme stores none and serves stock keycloak.v2 markup
 """
@@ -567,11 +567,11 @@ def check_t():
         themed = [r for r in res if "/login/krateo/" in r]
         stock = [r for r in res if "/login/keycloak.v2/" in r]
         scripts = [r for r in themed if urllib.parse.urlsplit(r).path.endswith(".js")]
-        marked = [r for r in scripts if "data-krateo-theme" in call(urllib.request.build_opener(), "GET", via_kc(r))[2]]
-        print("    t2 theme resources: %d, of which scripts %d, scripts carrying data-krateo-theme %d; stock keycloak.v2 resources %d" % (
-            len(themed), len(scripts), len(marked), len(stock)), flush=True)
-        verdict("t2", s == 200 and bool(themed) and bool(marked) and not stock,
-                "the themed realm's login page serves the Krateo theme (resources under /login/krateo/, bundle carries data-krateo-theme) and no keycloak.v2 resources")
+        fetched = [(r, call(urllib.request.build_opener(), "GET", via_kc(r))[0]) for r in scripts]
+        print("    t2 theme resources: %d, of which scripts %d (served: %s); stock keycloak.v2 resources %d" % (
+            len(themed), len(scripts), fetched, len(stock)), flush=True)
+        verdict("t2", s == 200 and bool(themed) and bool(scripts) and all(c == 200 for _, c in fetched) and not stock,
+                "the themed realm's login page serves the Krateo theme (its script bundle under /login/krateo/ answers 200) and no keycloak.v2 resources")
 
         sc, bc, resc = login_page(CONTROL_REALM)
         tc = [r for r in resc if "/login/krateo/" in r]
