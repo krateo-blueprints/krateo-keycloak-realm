@@ -9,6 +9,25 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-12 — 0.10.0: `emailActionsClient`, the landing page of emailed account-action links
+
+**Why.** After an access request is approved, identity-lifecycle calls Keycloak's `PUT /users/{id}/execute-actions-email`
+(`VERIFY_EMAIL`, `UPDATE_PASSWORD`) with `client_id` and `redirect_uri` so the user ends at the portal's `/login` page. Keycloak
+accepts the `redirect_uri` only if it is one of that client's redirect URIs. Adding `/login` to the portal client would make it a
+valid destination for authorization codes, so it is not added.
+
+**What.** A new client, `krateo-email-actions`, whose only purpose is to hold `<origin>/login`. Its redirect URIs are derived like the
+portal's post-logout list (one `/login` per distinct origin of `parentClient.redirectUris`, by one shared helper, with the same failure
+on an origin that cannot be derived) or set explicitly with `emailActionsClient.redirectUris`. It is public (no secret) with the
+standard, implicit and direct-grant flows, service accounts, the OAuth2 device grant, CIBA and token exchange off, no client scopes, no
+protocol mappers, no web origins and no post-logout URIs. The kind end-to-end asks Keycloak 26.6.3 what it stored, and shows that
+`execute-actions-email` accepts `<origin>/login` for it and refuses `<origin>/not-allowed` and the portal client with `/login`, that
+no code or token can be obtained for it, and where the emailed link ends (the observed answers are in the pull request).
+
+**Upgrading.** On by default whenever the portal client is. A release whose `parentClient.redirectUris` holds a wildcard host or port
+(no derivable origin) must set `emailActionsClient.redirectUris` or `emailActionsClient.enabled: false`. The clientId must not equal
+another client's. `parentClient.redirectUris` is unchanged.
+
 ## 2026-12-10 — 0.8.1: the portal client accepts `<origin>/login` as a post-logout redirect
 
 **Why.** The portal's RP-initiated logout sends the browser to Keycloak's `end_session_endpoint` with

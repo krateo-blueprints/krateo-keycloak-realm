@@ -901,6 +901,38 @@
       },
       "additionalProperties": false
     },
+    "emailActionsClient": {
+      "type": "object",
+      "title": "Email actions client",
+      "description": "Names the landing page (<portal origin>/login) of Keycloak's emailed account-action links, so the portal client needs no /login redirect URI. Public, no flow that returns a code or token. redirectUris empty derives <origin>/login for each distinct origin of parentClient.redirectUris.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "Enabled",
+          "default": true
+        },
+        "clientId": {
+          "type": "string",
+          "title": "Client ID",
+          "default": "krateo-email-actions"
+        },
+        "name": {
+          "type": "string",
+          "title": "Name",
+          "default": "Krateo email actions"
+        },
+        "redirectUris": {
+          "type": "array",
+          "title": "Redirect URIs",
+          "description": "Exact landing-page URIs (no wildcard). Empty (default): derived from parentClient.redirectUris.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "agentRegistration": {
       "type": "object",
       "title": "Agent registration",

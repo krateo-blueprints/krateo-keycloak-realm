@@ -16,7 +16,8 @@ The chart renders, in the release namespace:
 - a `KeycloakRealm`, a `KeycloakGroup` per entry of `groups`, and a `KeycloakClient` for the portal;
 - optionally, confidential clients for relying parties (`clients[]`), identity-lifecycle's service-account
   client with its exact realm-management roles (`identityLifecycle`), the IDE and Hermes clients for MCP sign-in
-  (`ideClient`, `hermesClient`), and anonymous registration for personal agents (`agentRegistration`).
+  (`ideClient`, `hermesClient`), and anonymous registration for personal agents (`agentRegistration`), plus a code-less client that names the
+  landing page of emailed account-action links (`emailActionsClient`, on by default with the portal client).
 
 Users and group memberships are deliberately **not** declared here: they belong to whoever runs the
 joiner flow. Two writers on one user or membership fight forever.

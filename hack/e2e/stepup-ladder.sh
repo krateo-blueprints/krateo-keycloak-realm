@@ -95,7 +95,7 @@ pull oci://ghcr.io/krateo-blueprints/charts/keycloak-operator $KCCHARTV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak $KCCHARTV
 pull oci://ghcr.io/external-secrets/charts/external-secrets $ESOV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOGV
-stamp_chart "$CHART" $WK/chart-on 0.8.0-ci
+stamp_chart "$CHART" $WK/chart-on 0.10.0-ci
 
 step "namespaces, ESO"
 kc create ns $NS >/dev/null; kc create ns keycloak-system >/dev/null
@@ -171,7 +171,7 @@ SEED=$(openssl rand -hex 20)
 } | kc -n $NS create secret generic ladder-test --from-env-file=/dev/stdin >/dev/null && pass "test Secret created" || { fail "test Secret"; exit 1; }
 unset SEED
 
-step "this chart (working tree, 0.8.0-ci): stepUpLadder.enabled, oidcConfig.stepUp {gold, 5m, 15m}"
+step "this chart (working tree, 0.10.0-ci): stepUpLadder.enabled, oidcConfig.stepUp {gold, 5m, 15m}"
 cat > $WK/realm-values.yaml <<YAML
 parentClient:
   redirectUris:
@@ -201,10 +201,12 @@ stepUpLadder:
 YAML
 hm install krateo-keycloak-realm $WK/chart-on -n $NS -f $WK/realm-values.yaml > $WK/r1.log 2>&1 \
   && pass "krateo-keycloak-realm (working tree)" || { fail "realm chart"; tail -20 $WK/r1.log; exit 1; }
-CRS="keycloakrealm.keycloak.ogen.krateo.io/krateo keycloakclient.keycloak.ogen.krateo.io/krateo-krateo-portal"
-waitfor 60 kc -n $NS wait --for=condition=Ready $CRS --timeout=5s && pass "realm and portal client Ready" || { fail "realm/portal client not Ready"; dump_crs keycloakrealm.keycloak.ogen.krateo.io keycloakclient.keycloak.ogen.krateo.io; }
+CRS="keycloakrealm.keycloak.ogen.krateo.io/krateo keycloakclient.keycloak.ogen.krateo.io/krateo-krateo-portal keycloakclient.keycloak.ogen.krateo.io/krateo-krateo-email-actions"
+waitfor 60 kc -n $NS wait --for=condition=Ready $CRS --timeout=5s && pass "realm, portal client and email-actions client Ready" || { fail "realm/portal/email-actions client not Ready"; dump_crs keycloakrealm.keycloak.ogen.krateo.io keycloakclient.keycloak.ogen.krateo.io; }
 # Recorded for the logout check (l1-l4 in acceptance.py): the attribute the chart rendered with the default postLogoutRedirectUris.
 echo "post.logout.redirect.uris (rendered) = $(kc -n $NS get keycloakclient.keycloak.ogen.krateo.io krateo-krateo-portal -o jsonpath='{.spec.attributes.post\.logout\.redirect\.uris}')" | tee -a $OUT/accept.log
+# Recorded for check m: the email-actions client as rendered (the chart's defaults: derived <origin>/login, restrictive flags).
+echo "email-actions client (rendered) = $(kc -n $NS get keycloakclient.keycloak.ogen.krateo.io krateo-krateo-email-actions -o jsonpath='{.spec}')" | tee -a $OUT/accept.log
 for t in keycloakrequiredaction keycloakauthenticationflow keycloakauthenticationexecution keycloakclientflowbinding; do
   waitfor 60 kc -n $NS wait --for=condition=Ready $t.keycloak.ogen.krateo.io -l app.kubernetes.io/name=krateo-keycloak-realm --timeout=5s \
     && pass "$t Ready" || { fail "$t not Ready"; dump_crs $t.keycloak.ogen.krateo.io; }

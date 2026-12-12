@@ -140,6 +140,30 @@ spec:
         name: ladder-test
         key: ladder-reset-password
 ---
+# ladder-actions: no credential and an unverified address, the target of identity-lifecycle's execute-actions-email
+# (VERIFY_EMAIL, UPDATE_PASSWORD) in check m of acceptance.py.
+apiVersion: keycloak.ogen.krateo.io/v1
+kind: KeycloakUser
+metadata:
+  name: ladder-actions
+  namespace: krateo-system
+  labels:
+    app.kubernetes.io/part-of: stepup-ladder-e2e
+spec:
+  configurationRef:
+    name: keycloak-admin
+    namespace: krateo-system
+  realm: krateo
+  username: ladder-actions
+  enabled: true
+  emailVerified: false
+  firstName: Ladder
+  lastName: Actions
+  email: ladder-actions@example.test
+  groups:
+    - admins
+  requiredActions: []
+---
 # A GitHub identity provider with a dummy client: a kc_idp_hint login must redirect to GitHub's authorize endpoint
 # (the test never follows the redirect).
 apiVersion: keycloak.ogen.krateo.io/v1

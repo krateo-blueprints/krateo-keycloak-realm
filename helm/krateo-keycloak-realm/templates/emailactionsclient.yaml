@@ -1,0 +1,48 @@
+{{- $v := include "kr.values" . | fromYaml }}
+{{- include "kr.check" . }}
+{{- $a := $v.emailActionsClient }}
+{{- $redirects := include "kr.emailActionsRedirects" $v | fromJsonArray }}
+{{- if and $a.enabled $redirects }}
+{{- $obj := printf "%s-%s" (include "kr.objName" $v.realm.name) (include "kr.objName" $a.clientId) | trunc 63 | trimSuffix "-" }}
+---
+# The client that names the landing page of Keycloak's emailed account-action links. identity-lifecycle calls
+# PUT /users/{id}/execute-actions-email with this client_id and a redirect_uri of <portal origin>/login, and Keycloak
+# accepts the redirect_uri only if it is one of the client's redirect URIs. The portal client's own redirect URIs stay
+# the authorization-code callback alone: /login must never be a valid destination for an authorization code.
+# So this client can do nothing else: it is public (no secret), has no flow that returns a code or a token (no
+# authorization code, implicit, direct grant, service account, device or CIBA grant, no token exchange), keeps no client
+# scopes or mappers, and has no web origins and no post-logout redirect URIs.
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakClient
+metadata:
+  name: {{ $obj }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kr.labels" . | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" . | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" . | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  clientId: {{ $a.clientId | quote }}
+  name: {{ $a.name | default $a.clientId | quote }}
+  enabled: true
+  protocol: openid-connect
+  publicClient: true
+  bearerOnly: false
+  standardFlowEnabled: false
+  implicitFlowEnabled: false
+  directAccessGrantsEnabled: false
+  serviceAccountsEnabled: false
+  frontchannelLogout: false
+  fullScopeAllowed: false
+  defaultClientScopes: []
+  optionalClientScopes: []
+  redirectUris:
+    {{- toYaml $redirects | nindent 4 }}
+  webOrigins: []
+  attributes:
+    oauth2.device.authorization.grant.enabled: "false"
+    oidc.ciba.grant.enabled: "false"
+    standard.token.exchange.enabled: "false"
+{{- end }}
