@@ -225,6 +225,8 @@ theme_realm() { # release realm [extra helm args]
     && pass "krateo-keycloak-realm release $rel (realm $rn)" || { fail "chart release $rel"; tail -20 $WK/$rel.log; exit 1; }
   waitfor 60 kc -n $NS wait --for=condition=Ready keycloakrealm.keycloak.ogen.krateo.io/$rn --timeout=5s && pass "realm $rn Ready" \
     || { fail "realm $rn not Ready"; dump_crs keycloakrealm.keycloak.ogen.krateo.io; }
+  waitfor 60 kc -n $NS wait --for=condition=Ready keycloakclient.keycloak.ogen.krateo.io/$rn-krateo-portal --timeout=5s && pass "portal client of realm $rn Ready" \
+    || { fail "portal client of realm $rn not Ready"; dump_crs keycloakclient.keycloak.ogen.krateo.io; }
 }
 theme_realm theme-on $THEMED_REALM --set realm.loginTheme=krateo --set realm.emailTheme=krateo
 theme_realm theme-control $CONTROL_REALM

@@ -527,6 +527,12 @@ def form_of(body):
     return html.unescape(form.group(1)), fields
 
 
+def via_kc(url):
+    """Any absolute URL (whatever host Keycloak wrote into it) reached through this runner's port-forward."""
+    u = urllib.parse.urlsplit(html.unescape(url))
+    return KC + u.path + ("?" + u.query if u.query else "")
+
+
 def login_page(realm):
     """(status, html, resource URLs) of the realm's login page for its portal client."""
     q = {"client_id": CLIENT_ID, "response_type": "code", "scope": "openid", "state": "st", "redirect_uri": REDIRECT}
@@ -535,7 +541,11 @@ def login_page(realm):
     for _ in range(5):  # redirects carry Keycloak's public hostname: follow them through the port-forward
         if s not in (302, 303):
             break
-        s, h, b = call(sess.op, "GET", to_kc(h.get("Location", "")))
+        loc = h.get("Location", "")
+        print("    t login redirect (%s): HTTP %s Location %r" % (realm, s, loc), flush=True)
+        if not (loc.startswith("/") or loc.startswith(PUBLIC + "/")):
+            break  # left Keycloak (e.g. the client's redirect_uri with an error): the caller's assertions will fail on it
+        s, h, b = call(sess.op, "GET", via_kc(loc))
     return s, b, sorted(set(html.unescape(x) for x in re.findall(r'(?:src|href)="([^"]*/resources/[^"]*)"', b)))
 
 
@@ -556,7 +566,7 @@ def check_t():
         themed = [r for r in res if "/login/krateo/" in r]
         stock = [r for r in res if "/login/keycloak.v2/" in r]
         scripts = [r for r in themed if urllib.parse.urlsplit(r).path.endswith(".js")]
-        marked = [r for r in scripts if "data-krateo-theme" in call(urllib.request.build_opener(), "GET", to_kc(r))[2]]
+        marked = [r for r in scripts if "data-krateo-theme" in call(urllib.request.build_opener(), "GET", via_kc(r))[2]]
         print("    t2 theme resources: %d, of which scripts %d, scripts carrying data-krateo-theme %d; stock keycloak.v2 resources %d" % (
             len(themed), len(scripts), len(marked), len(stock)), flush=True)
         verdict("t2", s == 200 and bool(themed) and bool(marked) and not stock,
