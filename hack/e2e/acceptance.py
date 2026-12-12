@@ -19,7 +19,15 @@ checked by stepup-ladder.sh.
   l  (l5-l7: with an active SSO session, only client_id + post_logout_redirect_uri: confirmation page, submit, redirect, session gone)
      RP-initiated logout against the realm rendered with the chart's defaults (parentClient.postLogoutRedirectUris unset):
      post_logout_redirect_uri <origin>/login and the callback are accepted; <origin>/not-allowed and another host's /login are not
+  m  the email-actions client (emailActionsClient, default): identity-lifecycle's execute-actions-email names it with
+     redirect_uri <origin>/login. Measured against Keycloak 26.6.3 and recorded verbatim:
+     m1-m3 execute-actions-email: <origin>/login with the actions client is accepted (204), <origin>/not-allowed is refused (400),
+           and <origin>/login with the PORTAL client is refused (400: the portal client was not widened)
+     m4    what Keycloak stored for the client (flags, attributes, scopes, mappers, web origins, redirect URIs) and the portal's redirect URIs
+     m5-m8 the client cannot get a code or token: authorization request (response_type=code), password grant, client credentials, device grant
+     m9    the emailed link, followed with a cookie jar: VERIFY_EMAIL and UPDATE_PASSWORD completed, and where the user lands
 """
+
 import base64
 import hashlib
 import hmac
@@ -481,6 +489,182 @@ def check_l_session(end_session):
         verdict("l5", False, "RP-initiated logout with a session: %s" % e)
 
 
+def admin_call(method, path, body=None, query=None):
+    """(status, body text) of an admin REST call with the admin token; never raises on an HTTP status."""
+    url = KC + "/admin/realms/" + REALM + path + ("?" + urllib.parse.urlencode(query) if query else "")
+    headers = {"Authorization": "Bearer " + secret("keycloak-admin-token", "token")}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    s, _, b = call(urllib.request.build_opener(), method, url, data, headers)
+    return s, b
+
+
+def page_text(body):
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"(?s)<(script|style).*?</\1>", " ", body)))).strip()
+
+
+def form_of(body):
+    """(action, fields) of the page's first form: every named input and button with its value."""
+    form = re.search(r"<form[^>]*action=\"([^\"]+)\"[^>]*>(.*?)</form>", body, re.S)
+    if not form:
+        return None, {}
+    fields = {}
+    for tag in re.findall(r"<(?:input|button)\b[^>]*>", form.group(2)):
+        nm = re.search(r'name="([^"]*)"', tag)
+        if nm:
+            fields[nm.group(1)] = html.unescape((re.search(r'value="([^"]*)"', tag) or [None, ""])[1])
+    return html.unescape(form.group(1)), fields
+
+
+def check_m():
+    """The email-actions client (see the module docstring, m). Prints each answer verbatim; never prints the new password."""
+    try:
+        actions_id = "krateo-email-actions"
+        u = urllib.parse.urlsplit(REDIRECT)
+        origin = "%s://%s" % (u.scheme, u.netloc)
+        login = origin + "/login"
+        s, us = admin_get("/users?exact=true&username=ladder-actions")
+        if s != 200 or not us:
+            verdict("m1", False, "user ladder-actions not readable (HTTP %s)" % s)
+            return
+        uid = us[0]["id"]
+        print("    ladder-actions before: emailVerified=%s requiredActions=%s" % (us[0].get("emailVerified"), us[0].get("requiredActions")), flush=True)
+
+        def mails():
+            ms = json.loads(call(urllib.request.build_opener(), "GET", MAIL + "/api/v1/messages")[2] or "{}").get("messages") or []
+            return [m for m in ms if any(t.get("Address") == "ladder-actions@example.test" for t in m.get("To") or [])]
+
+        def send(client_id, redirect_uri):
+            return admin_call("PUT", "/users/%s/execute-actions-email" % uid, ["VERIFY_EMAIL", "UPDATE_PASSWORD"],
+                              {"client_id": client_id, "redirect_uri": redirect_uri})
+
+        # The refusals first: they must send no mail, so the single mail that arrives afterwards is the accepted one.
+        s2, b2 = send(actions_id, origin + "/not-allowed")
+        print("    m2 client_id=%s redirect_uri=%s: HTTP %s body %r" % (actions_id, origin + "/not-allowed", s2, b2.strip()[:160]), flush=True)
+        verdict("m2", s2 == 400, "execute-actions-email with the actions client and <origin>/not-allowed is refused (HTTP 400)")
+        s3, b3 = send(CLIENT_ID, login)
+        print("    m3 client_id=%s redirect_uri=%s: HTTP %s body %r" % (CLIENT_ID, login, s3, b3.strip()[:160]), flush=True)
+        verdict("m3", s3 == 400, "execute-actions-email with the PORTAL client and <origin>/login is refused (HTTP 400): the portal client was not widened")
+        time.sleep(3)
+        verdict("m3-mail", len(mails()) == 0, "the two refusals sent no mail (mails for the user: %d)" % len(mails()))
+        s1, b1 = send(actions_id, login)
+        print("    m1 client_id=%s redirect_uri=%s: HTTP %s body %r" % (actions_id, login, s1, b1.strip()[:160]), flush=True)
+        verdict("m1", s1 == 204, "execute-actions-email with the actions client and <origin>/login is accepted (HTTP 204)")
+
+        # m4: what Keycloak stored.
+        s, cl = admin_get("/clients?clientId=" + urllib.parse.quote(actions_id))
+        c = (cl or [{}])[0]
+        a = c.get("attributes") or {}
+        shown = {k: c.get(k) for k in ("enabled", "publicClient", "bearerOnly", "standardFlowEnabled", "implicitFlowEnabled",
+                                       "directAccessGrantsEnabled", "serviceAccountsEnabled", "frontchannelLogout", "fullScopeAllowed",
+                                       "redirectUris", "webOrigins", "defaultClientScopes", "optionalClientScopes")}
+        shown["protocolMappers"] = [m.get("name") for m in c.get("protocolMappers") or []]
+        for k in ("oauth2.device.authorization.grant.enabled", "oidc.ciba.grant.enabled", "standard.token.exchange.enabled",
+                  "post.logout.redirect.uris"):
+            shown["attr " + k] = a.get(k)
+        print("    m4 stored client: " + json.dumps(shown, sort_keys=True), flush=True)
+        want = {"enabled": True, "publicClient": True, "bearerOnly": False, "standardFlowEnabled": False, "implicitFlowEnabled": False,
+                "directAccessGrantsEnabled": False, "serviceAccountsEnabled": False, "webOrigins": [], "redirectUris": [login],
+                "protocolMappers": [], "defaultClientScopes": [], "optionalClientScopes": [],
+                "attr oauth2.device.authorization.grant.enabled": "false", "attr oidc.ciba.grant.enabled": "false",
+                "attr standard.token.exchange.enabled": "false", "attr post.logout.redirect.uris": None}
+        bad = {k: shown.get(k) for k, v in want.items() if shown.get(k) != v}
+        verdict("m4", s == 200 and bool(cl) and not bad, "Keycloak stored the client as rendered (differences: %s)" % (json.dumps(bad, sort_keys=True) or "none"))
+        s, pc = admin_get("/clients?clientId=" + urllib.parse.quote(CLIENT_ID))
+        pred = (pc or [{}])[0].get("redirectUris")
+        print("    m4 portal client redirectUris: %s" % json.dumps(pred), flush=True)
+        verdict("m4-portal", pred == [REDIRECT], "the portal client's redirect URIs are exactly the callback %s" % REDIRECT)
+
+        # m5-m8: no code and no token for this client.
+        sess = Session()
+        q = {"client_id": actions_id, "response_type": "code", "scope": "openid", "redirect_uri": login, "state": "st"}
+        s, h, b = call(sess.op, "GET", "%s/realms/%s/protocol/openid-connect/auth?%s" % (KC, REALM, urllib.parse.urlencode(q)))
+        loc = h.get("Location", "")
+        print("    m5 authorization request (response_type=code): HTTP %s, Location %r, page text %r" % (s, loc, page_text(b)[:200]), flush=True)
+        got_code = "code=" in urllib.parse.urlsplit(loc).query
+        asked = classify(b) in ("password", "otp") or 'name="username"' in b
+        refused = "unauthorized_client" in loc or "unauthorized_client" in b or "not allowed" in page_text(b).lower() or s >= 400
+        verdict("m5", not got_code and not asked and refused, "an authorization request with response_type=code is refused: no code, no login form")
+        tok = "%s/realms/%s/protocol/openid-connect/token" % (KC, REALM)
+        hdr = {"Content-Type": "application/x-www-form-urlencoded"}
+        for n, form, what in (
+                ("m6", {"grant_type": "password", "client_id": actions_id, "username": "ladder-actions", "password": "x", "scope": "openid"}, "password grant"),
+                ("m7", {"grant_type": "client_credentials", "client_id": actions_id}, "client credentials grant"),
+                ("m8", {"grant_type": "urn:ietf:params:oauth:grant-type:device_code", "client_id": actions_id, "device_code": "x"}, "device code grant")):
+            s, _, b = call(urllib.request.build_opener(), "POST", tok, urllib.parse.urlencode(form).encode(), hdr)
+            j = json.loads(b) if b.startswith("{") else {}
+            print("    %s %s: HTTP %s, error %r, error_description %r" % (n, what, s, j.get("error"), j.get("error_description")), flush=True)
+            verdict(n, s >= 400 and "access_token" not in j, "%s for the actions client returns no token (HTTP %s, %s)" % (what, s, j.get("error")))
+        s, _, b = call(urllib.request.build_opener(), "POST", "%s/realms/%s/protocol/openid-connect/auth/device" % (KC, REALM),
+                       urllib.parse.urlencode({"client_id": actions_id, "scope": "openid"}).encode(), hdr)
+        j = json.loads(b) if b.startswith("{") else {}
+        print("    m8 device authorization request: HTTP %s, error %r, error_description %r" % (s, j.get("error"), j.get("error_description")), flush=True)
+        verdict("m8-device", s >= 400 and "device_code" not in j, "the device authorization endpoint issues the actions client no device code (HTTP %s, %s)" % (s, j.get("error")))
+
+        # m9: the emailed link.
+        sent = []
+        for _ in range(30):
+            sent = mails()
+            if sent:
+                break
+            time.sleep(2)
+        verdict("m9-mail", len(sent) == 1, "exactly one mail reached the user (the accepted request); mails: %d" % len(sent))
+        if not sent:
+            return
+        msg = json.loads(call(urllib.request.build_opener(), "GET", MAIL + "/api/v1/message/" + sent[0]["ID"])[2])
+        print("    m9 mail subject %r" % msg.get("Subject"), flush=True)
+        links = [html.unescape(x) for x in re.findall(r'href="([^"]*action-token[^"]*)"', msg.get("HTML") or "")] \
+            or re.findall(r"https?://\S*action-token\S*", msg.get("Text") or "")
+        if not links:
+            verdict("m9", False, "no action-token link in the mail")
+            return
+        newpw = base64.b32encode(os.urandom(15)).decode().lower() + "A1"
+        sess = Session()
+        s, h, b = call(sess.op, "GET", to_kc(links[0]))
+        steps = []
+        landing = None
+        for _ in range(8):
+            loc = h.get("Location", "") if s in (302, 303) else ""
+            text = page_text(b)
+            action, fields = form_of(b)
+            print("    m9 step %d: HTTP %s, Location %r, form action %r, form fields %s, page text %r" % (
+                len(steps) + 1, s, loc, urllib.parse.urlsplit(action).path if action else None, sorted(fields), text[:240]), flush=True)
+            steps.append((s, loc))
+            if s in (302, 303):
+                if loc.startswith("/") or (PUBLIC and loc.startswith(PUBLIC)):
+                    s, h, b = call(sess.op, "GET", to_kc(loc))
+                    continue
+                landing = ("redirect", loc)
+                break
+            if "password-new" in fields:
+                fields.update({"password-new": newpw, "password-confirm": newpw})
+                s, h, b = call(sess.op, "POST", to_kc(action), urllib.parse.urlencode(fields).encode(), hdr)
+                continue
+            anchors = re.findall(r'<a[^>]*href="([^"]*)"[^>]*>\s*(.*?)\s*</a>', b, re.S)
+            back = [(html.unescape(hr), page_text(t)) for hr, t in anchors if html.unescape(hr).startswith(login)]
+            if back:
+                landing = ("link", back[0][0], back[0][1])
+                print("    m9 info page links: %s" % json.dumps([(html.unescape(hr), page_text(t)) for hr, t in anchors]), flush=True)
+                break
+            if action and not fields.get("password-new"):
+                s, h, b = call(sess.op, "POST", to_kc(action), urllib.parse.urlencode(fields).encode(), hdr)
+                continue
+            print("    m9 stopped: no further form, no link to %s" % login, flush=True)
+            break
+        print("    m9 landing: %s" % json.dumps(landing), flush=True)
+        dest = landing[1] if landing else None
+        verdict("m9", bool(landing) and dest == login and "code=" not in (dest or ""),
+                "after VERIFY_EMAIL and UPDATE_PASSWORD the user is sent to %s (%s) and no authorization code is issued" % (login, landing[0] if landing else "nowhere"))
+        s, us = admin_get("/users?exact=true&username=ladder-actions")
+        print("    ladder-actions after: emailVerified=%s requiredActions=%s" % ((us or [{}])[0].get("emailVerified"), (us or [{}])[0].get("requiredActions")), flush=True)
+        verdict("m9-state", bool(us) and us[0].get("emailVerified") is True and not us[0].get("requiredActions"),
+                "the user's email is verified and no required action remains")
+    except Exception as e:
+        verdict("m", False, "email-actions client: %s" % e)
+
+
 def main():
     global PUBLIC
     PUBLIC = discover_public_base()
@@ -496,6 +680,7 @@ def main():
     check_h()
     check_i(ex or [])
     check_l()
+    check_m()
     print("RESULT %s" % ("FAIL (%s)" % ",".join(failures) if failures else "PASS"), flush=True)
     sys.exit(1 if failures else 0)
 

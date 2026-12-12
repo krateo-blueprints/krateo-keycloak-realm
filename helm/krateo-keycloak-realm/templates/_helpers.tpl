@@ -147,8 +147,8 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- fail (printf "clients[%s].redirectUris is required: the relying party's exact redirect URI (e.g. Keystone's OIDCRedirectURI)" .clientId) -}}
 {{- end -}}
 {{- end -}}
-{{- range $name, $c := dict "identityLifecycle" $v.identityLifecycle "ideClient" $v.ideClient "hermesClient" $v.hermesClient -}}
-{{- if $c.enabled -}}
+{{- range $name, $c := dict "identityLifecycle" $v.identityLifecycle "ideClient" $v.ideClient "hermesClient" $v.hermesClient "emailActionsClient" $v.emailActionsClient -}}
+{{- if and $c.enabled (or (ne $name "emailActionsClient") (include "kr.emailActionsRedirects" $v | fromJsonArray)) -}}
 {{- if not $c.clientId -}}
 {{- fail (printf "%s.clientId is required when %s.enabled" $name $name) -}}
 {{- end -}}
@@ -231,6 +231,11 @@ disabled (an admin UPDATE on clients/<id>, measured on 26.6.3), which must never
 {{- range $v.groups -}}
 {{- if or (hasPrefix "/" .name) (hasPrefix "system:" .name) (hasPrefix "krateo:" .name) -}}
 {{- fail (printf "group %q: a group name must not start with \"/\" (a group path), \"system:\" (reserved for Kubernetes) or \"krateo:\" (reserved for authn, e.g. krateo:loa:2)" .name) -}}
+{{- end -}}
+{{- end -}}
+{{- range $v.emailActionsClient.redirectUris -}}
+{{- if contains "*" . -}}
+{{- fail (printf "emailActionsClient.redirectUris: %q holds a wildcard; the client names the landing page, so each entry must be one exact URI" .) -}}
 {{- end -}}
 {{- end -}}
 {{- if $v.userProfile.enabled -}}
@@ -320,36 +325,64 @@ caller-chosen client-scope id (measured on 26.6.3). Arg: the effective values. *
 {{- printf "%s-%s-5%s-8%s-%s" (substr 0 8 $h) (substr 8 12 $h) (substr 13 16 $h) (substr 17 20 $h) (substr 20 32 $h) -}}
 {{- end -}}
 
+{{- /* The distinct origins (<scheme>://<host[:port]>, in order of first appearance) of a list of URIs, as a JSON list.
+Args: uris (the list), key (the values key the list came from, named in the error), fix (what to set instead). Never
+a wildcard: a URI whose origin cannot be derived (no scheme, or a wildcard in the host or port) fails the render. */ -}}
+{{- define "kr.originsOf" -}}
+{{- $origins := list -}}
+{{- range $u := .uris -}}
+{{- $origin := regexFind "^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]+" (toString $u) -}}
+{{- if or (not $origin) (contains "*" $origin) -}}
+{{- fail (printf "%s entry %q has no derivable origin (it needs a scheme and a host without a wildcard); %s" $.key $u $.fix) -}}
+{{- end -}}
+{{- if not (has $origin $origins) -}}
+{{- $origins = append $origins $origin -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $origins -}}
+{{- end -}}
+
 {{- /* The portal client's post.logout.redirect.uris attribute (Keycloak joins the entries with "##").
 An explicit parentClient.postLogoutRedirectUris (including "+") is rendered unchanged. When it is unset, the
 list is every parentClient.redirectUris entry (what "+" meant) plus <scheme>://<host[:port]>/login for each distinct
-origin of those entries: the portal's RP-initiated logout returns the browser to its /login page. Never a wildcard:
-an entry whose origin cannot be derived (no scheme, or a wildcard in the host or port) fails the render. */ -}}
+origin of those entries (kr.originsOf): the portal's RP-initiated logout returns the browser to its /login page. */ -}}
 {{- define "kr.portalPostLogoutUris" -}}
 {{- $c := .parentClient -}}
 {{- if $c.postLogoutRedirectUris -}}
 {{- $c.postLogoutRedirectUris -}}
 {{- else -}}
 {{- $out := list -}}
-{{- $origins := list -}}
 {{- range $u := $c.redirectUris -}}
-{{- $origin := regexFind "^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]+" (toString $u) -}}
-{{- if or (not $origin) (contains "*" $origin) -}}
-{{- fail (printf "parentClient.redirectUris entry %q has no derivable origin (it needs a scheme and a host without a wildcard); set parentClient.postLogoutRedirectUris explicitly (\"+\" or a \"##\"-separated list)" $u) -}}
-{{- end -}}
-{{- if not (has $origin $origins) -}}
-{{- $origins = append $origins $origin -}}
-{{- end -}}
 {{- if not (has $u $out) -}}
 {{- $out = append $out $u -}}
 {{- end -}}
 {{- end -}}
-{{- range $o := $origins -}}
+{{- range $o := include "kr.originsOf" (dict "uris" $c.redirectUris "key" "parentClient.redirectUris" "fix" "set parentClient.postLogoutRedirectUris explicitly (\"+\" or a \"##\"-separated list)") | fromJsonArray -}}
 {{- $login := printf "%s/login" $o -}}
 {{- if not (has $login $out) -}}
 {{- $out = append $out $login -}}
 {{- end -}}
 {{- end -}}
 {{- join "##" $out -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* The email-actions client's redirect URIs, as a JSON list (empty: the client is not rendered). An explicit
+emailActionsClient.redirectUris is used unchanged. Otherwise <scheme>://<host[:port]>/login for each distinct origin of
+parentClient.redirectUris (kr.originsOf), when the portal client is enabled. */ -}}
+{{- define "kr.emailActionsRedirects" -}}
+{{- $a := .emailActionsClient -}}
+{{- if not $a.enabled -}}
+[]
+{{- else if $a.redirectUris -}}
+{{- toJson $a.redirectUris -}}
+{{- else if .parentClient.enabled -}}
+{{- $out := list -}}
+{{- range $o := include "kr.originsOf" (dict "uris" .parentClient.redirectUris "key" "parentClient.redirectUris" "fix" "set emailActionsClient.redirectUris explicitly or disable emailActionsClient") | fromJsonArray -}}
+{{- $out = append $out (printf "%s/login" $o) -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- else -}}
+[]
 {{- end -}}
 {{- end -}}

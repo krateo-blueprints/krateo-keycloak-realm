@@ -238,6 +238,63 @@ for override in ("+", "https://cmp.example.com/bye##https://cmp.example.com/logi
     if got != [override]:
         errs.append(f"an explicit postLogoutRedirectUris {override!r} must be rendered unchanged: {got}")
 
+# --- the email-actions client (0.10.0): names <origin>/login for Keycloak's emailed action links and can do nothing else.
+# Derived redirect URIs (one /login per distinct origin of parentClient.redirectUris), an explicit override, disabled, the
+# restrictive flags, and the portal client's own redirectUris UNCHANGED (negative control: /login must not become a valid
+# destination for authorization codes).
+def actions(redirects, *extra, cid="krateo-email-actions"):
+    sets = ["--set", "parentClient.enabled=true"]
+    for i, r in enumerate(redirects):
+        sets += ["--set", f"parentClient.redirectUris[{i}]={r}"]
+    docs = render(sets + list(extra))
+    by = {d["spec"]["clientId"]: d["spec"] for d in docs if d["kind"] == "KeycloakClient"}
+    return by.get(cid), by.get("krateo-portal")
+
+
+for redirects, want in (
+        (["https://cmp.example.com/auth?kind=oidc"], ["https://cmp.example.com/login"]),
+        (["http://a.example.com:8080/auth?kind=oidc", "https://b.example.com/cb", "http://a.example.com:8080/cb"],
+         ["http://a.example.com:8080/login", "https://b.example.com/login"])):
+    ea, portal = actions(redirects)
+    if ea is None:
+        errs.append(f"email-actions client not rendered for {redirects}")
+        continue
+    if ea.get("redirectUris") != want:
+        errs.append(f"email-actions redirectUris for {redirects}: want {want}, got {ea.get('redirectUris')}")
+    if portal.get("redirectUris") != redirects:
+        errs.append(f"the portal client's redirectUris must stay {redirects}: {portal.get('redirectUris')}")
+    if any(u.endswith("/login") for u in portal.get("redirectUris", [])):
+        errs.append("the portal client must not list a /login redirect URI")
+    a = ea.get("attributes", {})
+    flags = {"publicClient": True, "bearerOnly": False, "standardFlowEnabled": False, "implicitFlowEnabled": False,
+             "directAccessGrantsEnabled": False, "serviceAccountsEnabled": False, "frontchannelLogout": False,
+             "fullScopeAllowed": False, "enabled": True, "defaultClientScopes": [], "optionalClientScopes": [], "webOrigins": []}
+    errs += [f"email-actions: {k} must be {v!r}, got {ea.get(k)!r}" for k, v in flags.items() if ea.get(k) != v]
+    for k in ("oauth2.device.authorization.grant.enabled", "oidc.ciba.grant.enabled", "standard.token.exchange.enabled"):
+        if a.get(k) != "false":
+            errs.append(f"email-actions: attribute {k} must be \"false\", got {a.get(k)!r}")
+    for k in ("protocolMappers", "clientSecretRef", "secret", "rootUrl", "baseUrl", "adminUrl"):
+        if k in ea:
+            errs.append(f"email-actions: must not set {k}")
+    if "post.logout.redirect.uris" in a or "pkce.code.challenge.method" in a:
+        errs.append(f"email-actions: needs no post-logout URIs or PKCE attribute: {a}")
+# Override replaces the derived list; disabled and a portal-less render produce no client.
+ea, portal = actions(["https://cmp.example.com/auth?kind=oidc"], "--set", "emailActionsClient.redirectUris[0]=https://cmp.example.com/welcome")
+if not ea or ea.get("redirectUris") != ["https://cmp.example.com/welcome"] or portal.get("redirectUris") != ["https://cmp.example.com/auth?kind=oidc"]:
+    errs.append(f"an explicit emailActionsClient.redirectUris must replace the derived list and leave the portal alone: {ea and ea.get('redirectUris')}")
+ea, _ = actions(["https://cmp.example.com/auth?kind=oidc"], "--set", "emailActionsClient.enabled=false")
+if ea is not None:
+    errs.append("emailActionsClient.enabled=false must render no email-actions client")
+ea, _ = actions(["https://cmp.example.com/auth?kind=oidc"], "--set", "emailActionsClient.clientId=mail", "--set", "emailActionsClient.name=", cid="mail")
+if not ea or ea["clientId"] != "mail" or ea["name"] != "mail":
+    errs.append(f"emailActionsClient.clientId/name must be honoured (name defaults to the clientId): {ea}")
+if any(d["spec"]["clientId"] == "krateo-email-actions" for d in render(["--set", "parentClient.enabled=false"]) if d["kind"] == "KeycloakClient"):
+    errs.append("without parentClient.enabled and without redirectUris no email-actions client may render")
+ea = [d["spec"] for d in render(["--set", "parentClient.enabled=false", "--set", "emailActionsClient.redirectUris[0]=https://cmp.example.com/login"])
+      if d["kind"] == "KeycloakClient" and d["spec"]["clientId"] == "krateo-email-actions"]
+if len(ea) != 1:
+    errs.append("an explicit emailActionsClient.redirectUris renders the client even without the portal client")
+
 # --- refusals.
 work = Path(tempfile.mkdtemp(prefix="clients-")); dst = work / "c"; shutil.copytree(CHART, dst)
 (dst / "Chart.yaml").write_text((dst / "Chart.yaml").read_text().replace("CHART_VERSION", "0.0.0-ci"))
@@ -251,17 +308,22 @@ for args, needle in (
         (["--set", "agentRegistration.enabled=true", "--set", "mcp.audience=https://x/mcp", "--set", "realm.events.enabled=false"], "needs realm.events.enabled"),
         (["--set", "agentRegistration.enabled=true", "--set", "mcp.audience=https://x/mcp", "--set", "realm.events.expiration=604800"], "realm.events.expiration >= 1209600"),
         (["--set", "agentRegistration.enabled=true", "--set", "mcp.audience=https://x/mcp", "--set", "realm.adminEvents.enabled=false"], "needs realm.adminEvents.enabled"),
-        (["--set", "parentClient.enabled=true", "--set", "parentClient.redirectUris[0]=https://*.example.com/auth"], "set parentClient.postLogoutRedirectUris explicitly"),
-        (["--set", "parentClient.enabled=true", "--set", "parentClient.redirectUris[0]=http://localhost:*/auth"], "set parentClient.postLogoutRedirectUris explicitly"),
-        (["--set", "parentClient.enabled=true", "--set", "parentClient.redirectUris[0]=/auth"], "set parentClient.postLogoutRedirectUris explicitly")):
+        (["--set", "emailActionsClient.enabled=false", "--set", "parentClient.enabled=true", "--set", "parentClient.redirectUris[0]=https://*.example.com/auth"], "set parentClient.postLogoutRedirectUris explicitly"),
+        (["--set", "emailActionsClient.enabled=false", "--set", "parentClient.enabled=true", "--set", "parentClient.redirectUris[0]=http://localhost:*/auth"], "set parentClient.postLogoutRedirectUris explicitly"),
+        (["--set", "emailActionsClient.enabled=false", "--set", "parentClient.enabled=true", "--set", "parentClient.redirectUris[0]=/auth"], "set parentClient.postLogoutRedirectUris explicitly"),
+        (["--set", "parentClient.enabled=true", "--set", "parentClient.postLogoutRedirectUris=+", "--set", "parentClient.redirectUris[0]=https://*.example.com/auth"], "set emailActionsClient.redirectUris explicitly or disable emailActionsClient"),
+        (["--set", "parentClient.enabled=true", "--set", "parentClient.redirectUris[0]=https://cmp.example.com/auth", "--set", "emailActionsClient.clientId=krateo-portal"], "already used by another client"),
+        (["--set", "parentClient.enabled=true", "--set", "parentClient.redirectUris[0]=https://cmp.example.com/auth", "--set", "emailActionsClient.clientId=hermes", "--set", "hermesClient.enabled=true", "--set", "mcp.audience=https://x/mcp"], "already used by another client"),
+        (["--set", "parentClient.enabled=true", "--set", "parentClient.redirectUris[0]=https://cmp.example.com/auth", "--set", "clients[0].clientId=krateo-email-actions", "--set", "clients[0].redirectUris[0]=https://k.example.com/cb"], "already used by another client"),
+        (["--set", "emailActionsClient.redirectUris[0]=https://*.example.com/login"], "holds a wildcard")):
     p = subprocess.run(["helm", "template", "r", str(dst), "-f", EXAMPLE, *args], capture_output=True, text=True)
     if p.returncode == 0 or needle not in p.stderr:
         errs.append(f"{' '.join(args)} must refuse to render with '{needle}'")
 # ... and the same redirectUris render once postLogoutRedirectUris is set explicitly.
 p = subprocess.run(["helm", "template", "r", str(dst), "-f", EXAMPLE, "--set", "parentClient.enabled=true", "--set", "parentClient.redirectUris[0]=https://*.example.com/auth",
-                    "--set", "parentClient.postLogoutRedirectUris=+"], capture_output=True, text=True)
+                    "--set", "parentClient.postLogoutRedirectUris=+", "--set", "emailActionsClient.redirectUris[0]=https://cmp.example.com/login"], capture_output=True, text=True)
 if p.returncode != 0:
-    errs.append(f"a wildcard redirect with an explicit postLogoutRedirectUris must render: {p.stderr.strip()[:200]}")
+    errs.append(f"a wildcard redirect with explicit postLogoutRedirectUris and emailActionsClient.redirectUris must render: {p.stderr.strip()[:200]}")
 # What an upgrade from 0.6.x carries must pass: the old default groupsClaim, and the audience once mcp.audience agrees.
 for args in (["--set", "ideClient.groupsClaim=groups"], ["--set", "ideClient.enabled=true", "--set", "ideClient.groupsClaim=groups", "--set", "ideClient.audience=https://x/mcp", "--set", "mcp.audience=https://x/mcp"]):
     p = subprocess.run(["helm", "template", "r", str(dst), "-f", EXAMPLE, *args], capture_output=True, text=True)
@@ -274,4 +336,5 @@ if errs:
     sys.exit(1)
 print("Checked confidential clients: shared generated secret, generate-once + keep, Configuration, back-channel logout; "
       "identity-lifecycle (service account only, exact role mapping), krateo-ide and hermes (public PKCE, loopback, audience), "
-      "agent registration (mcp scope + mappers, registration policies, agent-dcr policy, CLIENT_REGISTER) and the refusals.")
+      "agent registration (mcp scope + mappers, registration policies, agent-dcr policy, CLIENT_REGISTER), the email-actions client "
+      "(derived and explicit /login landing pages, restrictive flags, portal redirectUris unchanged) and the refusals.")

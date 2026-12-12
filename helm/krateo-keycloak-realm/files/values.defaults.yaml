@@ -222,6 +222,22 @@ stepUpLadder:
   # The conditions' loa-max-age are fixed in the template, not values: level 1 36000 s (Keycloak's default), level 2 0.
   flowAlias: krateo-portal-stepup
 
+# The client that names the landing page of Keycloak's emailed account-action links (identity-lifecycle's
+# PUT /users/{id}/execute-actions-email with client_id + redirect_uri, after an access request is approved).
+# Keycloak accepts that redirect_uri only if it is one of the client's redirect URIs, and the portal client must not
+# list <portal origin>/login (it would become a valid destination for authorization codes). This client holds it
+# instead, and can do nothing else: public (no secret), no authorization code, implicit, direct grant, service
+# account, device or CIBA grant, no token exchange, no client scopes or mappers, no web origins, no post-logout URIs.
+# redirectUris empty (the default) derives <scheme>://<host[:port]>/login for each distinct origin of
+# parentClient.redirectUris, so it renders only with parentClient.enabled; a redirectUris entry with no derivable
+# origin (no scheme, or a wildcard in the host or port) fails the render until redirectUris is set or this is disabled.
+# Set redirectUris to name the landing pages explicitly (exact URIs, no wildcard); it replaces the derived list.
+emailActionsClient:
+  enabled: true
+  clientId: krateo-email-actions
+  name: Krateo email actions
+  redirectUris: []
+
 # Confidential relying parties (e.g. Keystone), one KeycloakClient each: authorization code flow with
 # a client secret, the same `groups` claim as the portal client, and optional OIDC back-channel logout.
 # Each client's secret is generated once by External Secrets Operator into the Secret
