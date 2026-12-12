@@ -44,6 +44,12 @@
         "displayName": {
           "type": "string"
         },
+        "loginTheme": {
+          "type": "string"
+        },
+        "emailTheme": {
+          "type": "string"
+        },
         "enabled": {
           "type": "boolean"
         },

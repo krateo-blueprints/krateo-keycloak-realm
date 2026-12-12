@@ -1,0 +1,337 @@
+{
+ "properties": {
+  "accessTokenLifespan": {
+   "type": "integer"
+  },
+  "actionTokenGeneratedByAdminLifespan": {
+   "description": "Lifetime in seconds of action links an administrator sends (execute-actions email, e.g. the set-password link of a new account). Keycloak's default is 43200 (12 hours).",
+   "format": "int32",
+   "minimum": 1,
+   "type": "integer"
+  },
+  "actionTokenGeneratedByUserLifespan": {
+   "description": "Lifetime in seconds of action links a user triggers (e.g. forgot password).",
+   "format": "int32",
+   "minimum": 1,
+   "type": "integer"
+  },
+  "adminEventsDetailsEnabled": {
+   "type": "boolean"
+  },
+  "adminEventsEnabled": {
+   "type": "boolean"
+  },
+  "attributes": {
+   "additionalProperties": {
+    "type": "string"
+   },
+   "type": "object"
+  },
+  "browserFlow": {
+   "description": "Alias of the realm browser flow (e.g. a managed step-up flow).",
+   "type": "string"
+  },
+  "defaultLocale": {
+   "type": "string"
+  },
+  "directGrantFlow": {
+   "description": "Alias of the realm direct-grant flow.",
+   "type": "string"
+  },
+  "displayName": {
+   "type": "string"
+  },
+  "displayNameHtml": {
+   "type": "string"
+  },
+  "emailTheme": {
+   "description": "Theme for the emails Keycloak sends from this realm (set-password, verify-email, forgot-password).",
+   "type": "string"
+  },
+  "enabled": {
+   "type": "boolean"
+  },
+  "enabledEventTypes": {
+   "description": "The user event types to store: Keycloak EventType names, e.g. LOGIN, LOGIN_ERROR, UPDATE_CREDENTIAL\n(the Admin API's /admin/serverinfo lists them under enums.eventType). Keycloak accepts an unknown\nname without complaint and records nothing for it.\n",
+   "items": {
+    "type": "string"
+   },
+   "type": "array",
+   "uniqueItems": true
+  },
+  "eventsEnabled": {
+   "description": "Store user events (LOGIN, LOGIN_ERROR, UPDATE_CREDENTIAL, ...).",
+   "type": "boolean"
+  },
+  "eventsExpiration": {
+   "description": "How long stored user events are kept, in seconds.",
+   "format": "int64",
+   "minimum": 1,
+   "type": "integer"
+  },
+  "eventsListeners": {
+   "description": "Event listener providers, e.g. jboss-logging (events in the server log).",
+   "items": {
+    "type": "string"
+   },
+   "type": "array",
+   "uniqueItems": true
+  },
+  "id": {
+   "description": "Server-generated identifier (read-only).",
+   "readOnly": true,
+   "type": "string"
+  },
+  "internationalizationEnabled": {
+   "type": "boolean"
+  },
+  "loginTheme": {
+   "type": "string"
+  },
+  "loginWithEmailAllowed": {
+   "type": "boolean"
+  },
+  "offlineSessionIdleTimeout": {
+   "description": "Offline session idle timeout (seconds); an offline token unused for longer is invalid. Keycloak's default is 2592000 (30 days).",
+   "format": "int32",
+   "type": "integer"
+  },
+  "offlineSessionMaxLifespan": {
+   "description": "Maximum lifespan (seconds) of an offline session, from its creation, when offlineSessionMaxLifespanEnabled is true. Keycloak's default is 5184000 (60 days).",
+   "format": "int32",
+   "type": "integer"
+  },
+  "offlineSessionMaxLifespanEnabled": {
+   "description": "Whether offline sessions have a maximum lifespan (offlineSessionMaxLifespan). Keycloak's default is false, so an offline session that keeps being used never expires.",
+   "type": "boolean"
+  },
+  "otpPolicyAlgorithm": {
+   "description": "e.g. HmacSHA1, HmacSHA256, HmacSHA512.",
+   "type": "string"
+  },
+  "otpPolicyCodeReusable": {
+   "type": "boolean"
+  },
+  "otpPolicyDigits": {
+   "description": "Number of digits in the OTP (6 or 8).",
+   "type": "integer"
+  },
+  "otpPolicyInitialCounter": {
+   "description": "HOTP initial counter.",
+   "type": "integer"
+  },
+  "otpPolicyLookAheadWindow": {
+   "type": "integer"
+  },
+  "otpPolicyPeriod": {
+   "description": "TOTP time step in seconds (e.g. 30).",
+   "type": "integer"
+  },
+  "otpPolicyType": {
+   "description": "totp or hotp.",
+   "type": "string"
+  },
+  "realm": {
+   "description": "Realm name. Immutable natural key.",
+   "type": "string",
+   "x-kubernetes-validations": [
+    {
+     "message": "realm is immutable after create, changing it would create a second realm and orphan the original",
+     "rule": "self == oldSelf"
+    }
+   ]
+  },
+  "registrationAllowed": {
+   "type": "boolean"
+  },
+  "rememberMe": {
+   "type": "boolean"
+  },
+  "resetPasswordAllowed": {
+   "type": "boolean"
+  },
+  "smtpCredentialsRef": {
+   "$ref": "#/components/schemas/SmtpCredentialsRef"
+  },
+  "smtpServer": {
+   "additionalProperties": false,
+   "description": "Outgoing mail server for this realm (set-password, verify-email and forgot-password emails). All values are strings, as Keycloak stores them. The SMTP user and password are NOT set here; reference them with smtpCredentialsRef so they never sit in the custom resource.",
+   "properties": {
+    "auth": {
+     "description": "\"true\" to authenticate (both authType modes need it).",
+     "enum": [
+      "true",
+      "false"
+     ],
+     "type": "string"
+    },
+    "authTokenClientId": {
+     "description": "OAuth2 client id for authType token (not secret).",
+     "type": "string"
+    },
+    "authTokenScope": {
+     "description": "OAuth2 scope for authType token, e.g. https://outlook.office365.com/.default",
+     "type": "string"
+    },
+    "authTokenUrl": {
+     "description": "Token endpoint for authType token, e.g. https://login.microsoftonline.com/<tenant-id>/oauth2/v2.0/token",
+     "type": "string"
+    },
+    "authType": {
+     "description": "basic (default): SMTP AUTH with the password from smtpCredentialsRef.passwordKey. token: XOAUTH2 (Keycloak >= 26.2) with an OAuth2 client-credentials access token fetched from authTokenUrl, the client secret from smtpCredentialsRef.clientSecretKey. Required by providers that disable password SMTP AUTH (e.g. Microsoft 365).",
+     "enum": [
+      "basic",
+      "token"
+     ],
+     "type": "string"
+    },
+    "envelopeFrom": {
+     "type": "string"
+    },
+    "from": {
+     "description": "Envelope and header From address.",
+     "minLength": 3,
+     "type": "string"
+    },
+    "fromDisplayName": {
+     "type": "string"
+    },
+    "host": {
+     "minLength": 1,
+     "type": "string"
+    },
+    "port": {
+     "pattern": "^[0-9]{1,5}$",
+     "type": "string"
+    },
+    "replyTo": {
+     "type": "string"
+    },
+    "replyToDisplayName": {
+     "type": "string"
+    },
+    "ssl": {
+     "enum": [
+      "true",
+      "false"
+     ],
+     "type": "string"
+    },
+    "starttls": {
+     "enum": [
+      "true",
+      "false"
+     ],
+     "type": "string"
+    }
+   },
+   "type": "object"
+  },
+  "sslRequired": {
+   "description": "one of: all, external, none",
+   "type": "string"
+  },
+  "ssoSessionIdleTimeout": {
+   "description": "Shared-SSO idle timeout (seconds).",
+   "type": "integer"
+  },
+  "ssoSessionIdleTimeoutRememberMe": {
+   "description": "SSO idle timeout (seconds) for a session the user signed in to with Remember me ticked; 0 = use ssoSessionIdleTimeout.",
+   "format": "int32",
+   "type": "integer"
+  },
+  "ssoSessionMaxLifespan": {
+   "description": "Shared-SSO max session lifespan (seconds).",
+   "type": "integer"
+  },
+  "ssoSessionMaxLifespanRememberMe": {
+   "description": "SSO max lifespan (seconds) for a Remember me session; 0 = use ssoSessionMaxLifespan.",
+   "format": "int32",
+   "type": "integer"
+  },
+  "verifyEmail": {
+   "description": "Require users to verify their email address (the VERIFY_EMAIL required action at first login).",
+   "type": "boolean"
+  },
+  "webAuthnPolicyAcceptableAaguids": {
+   "items": {
+    "type": "string"
+   },
+   "type": "array"
+  },
+  "webAuthnPolicyAttestationConveyancePreference": {
+   "description": "none, indirect or direct.",
+   "type": "string"
+  },
+  "webAuthnPolicyAuthenticatorAttachment": {
+   "description": "platform or cross-platform.",
+   "type": "string"
+  },
+  "webAuthnPolicyAvoidSameAuthenticatorRegister": {
+   "type": "boolean"
+  },
+  "webAuthnPolicyCreateTimeout": {
+   "type": "integer"
+  },
+  "webAuthnPolicyPasswordlessAcceptableAaguids": {
+   "items": {
+    "type": "string"
+   },
+   "type": "array"
+  },
+  "webAuthnPolicyPasswordlessAttestationConveyancePreference": {
+   "type": "string"
+  },
+  "webAuthnPolicyPasswordlessAuthenticatorAttachment": {
+   "type": "string"
+  },
+  "webAuthnPolicyPasswordlessAvoidSameAuthenticatorRegister": {
+   "type": "boolean"
+  },
+  "webAuthnPolicyPasswordlessCreateTimeout": {
+   "type": "integer"
+  },
+  "webAuthnPolicyPasswordlessRequireResidentKey": {
+   "type": "string"
+  },
+  "webAuthnPolicyPasswordlessRpEntityName": {
+   "type": "string"
+  },
+  "webAuthnPolicyPasswordlessRpId": {
+   "type": "string"
+  },
+  "webAuthnPolicyPasswordlessSignatureAlgorithms": {
+   "items": {
+    "type": "string"
+   },
+   "type": "array"
+  },
+  "webAuthnPolicyPasswordlessUserVerificationRequirement": {
+   "type": "string"
+  },
+  "webAuthnPolicyRequireResidentKey": {
+   "description": "Yes/No/not specified.",
+   "type": "string"
+  },
+  "webAuthnPolicyRpEntityName": {
+   "type": "string"
+  },
+  "webAuthnPolicyRpId": {
+   "type": "string"
+  },
+  "webAuthnPolicySignatureAlgorithms": {
+   "items": {
+    "type": "string"
+   },
+   "type": "array"
+  },
+  "webAuthnPolicyUserVerificationRequirement": {
+   "description": "required, preferred or discouraged.",
+   "type": "string"
+  }
+ },
+ "required": [
+  "realm"
+ ],
+ "type": "object"
+}

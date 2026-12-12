@@ -1,7 +1,7 @@
 name: e2e-stepup-ladder
 
 # Kind end-to-end of stepUpLadder: Keycloak (keycloak-operator and keycloak charts 0.4.2), keycloak-config-kog, oasgen-provider
-# 1.11.0 and authn 0.62.0, then THIS chart from the working tree with stepUpLadder.enabled and oidcConfig.stepUp, and
+# 1.11.0 and authn 0.62.0, Keycloak as the Krateo image (theme `krateo`, realm loginTheme/emailTheme asserted), then THIS chart from the working tree with stepUpLadder.enabled and oidcConfig.stepUp, and
 # plain-HTTP browser logins (hack/e2e/acceptance.py). keycloak-config-kog is the published chart (KOG_VERSION in hack/e2e/stepup-ladder.sh).
 # No secrets: Keycloak runs in the cluster and every credential is generated inside it.
 on:
@@ -43,7 +43,7 @@ jobs:
           {
             echo '### step-up ladder end-to-end'
             echo '```'
-            grep -hE '^CHECK |^RESULT |^    l[1-9] |^    m[0-9]|^    ladder-actions |email-actions client|post.logout.redirect.uris|id_token claims|authn step-up groups|issuer base' "$OUT/accept.log" 2>/dev/null || echo "no acceptance log"
+            grep -hE '^CHECK |^RESULT |^    l[1-9] |^    m[0-9]|^    t[0-9]|realm CR themes|^    ladder-actions |email-actions client|post.logout.redirect.uris|id_token claims|authn step-up groups|issuer base' "$OUT/accept.log" 2>/dev/null || echo "no acceptance log"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
