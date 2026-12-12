@@ -9,6 +9,22 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-12 — 0.11.0: `realm.loginTheme` and `realm.emailTheme`
+
+**Why.** The Krateo Keycloak image ships a `krateo` login and email theme; a realm only uses it when its `loginTheme` and `emailTheme`
+are set, and the chart had no way to set them.
+
+**What.** Two string values, `""` by default, rendered into the KeycloakRealm as `spec.loginTheme` / `spec.emailTheme` only when
+non-empty, so Keycloak keeps its own value otherwise. `emailTheme` needs keycloak-config-kog >= 0.20.0 (an older KeycloakRealm CRD
+has no such field and prunes it). `hack/check-realm-themes.py` renders the values and requires both fields, and every other key the
+realm renders, in the KeycloakRealm schema of the released 0.20.0 chart (`hack/testdata`). The Krateo theme shows `realm.displayName`
+as the installation name when it is set and differs from the realm name (documented in configuration.md).
+
+**End-to-end.** The kind workflow now runs the Krateo Keycloak image and keycloak-config-kog 0.20.0. The theme draws its login pages
+in the browser, while the ladder checks read server-rendered forms, so the ladder realm sets `emailTheme: krateo` only (its emailed
+link is asserted to be the Krateo HTML with a text part) and `loginTheme` is asserted on two extra realms: one with both themes (stored,
+and its login page serves the theme's bundle) and one with neither (stock keycloak.v2 markup).
+
 ## 2026-12-12 — 0.10.0: `emailActionsClient`, the landing page of emailed account-action links
 
 **Why.** After an access request is approved, identity-lifecycle calls Keycloak's `PUT /users/{id}/execute-actions-email`

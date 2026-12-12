@@ -35,5 +35,7 @@ annotations:
   # the user findby would keep reading only Keycloak's first page of 100 users). Measured on 0.11.0 with oasgen 0.80.0.
   # stepUpLadder.enabled (0.8.0, off by default) needs keycloak-config-kog >= 0.19.0 (KeycloakClientFlowBinding); the render
   # fails, naming it, where that kind is not served. The minimum below stays 0.16.0 for everything that is on by default.
+  # realm.emailTheme (0.11.0, off by default) needs keycloak-config-kog >= 0.20.0, whose KeycloakRealm CRD declares emailTheme;
+  # realm.loginTheme has long been declared. Checked against hack/testdata by hack/check-realm-themes.py.
   krateo.io/requires-keycloak-config-kog: ">= 0.16.0"
   krateo.io/requires-oasgen-provider: ">= 0.67.0"

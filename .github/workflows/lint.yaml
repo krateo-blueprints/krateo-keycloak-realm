@@ -78,6 +78,8 @@ jobs:
           python3 hack/check-realm-attributes.py
           # userProfile attributes: exactly the shape the KOG's KeycloakUserProfile declares (its CRD prunes the rest)
           python3 hack/check-userprofile.py
+          # realm.loginTheme / emailTheme: rendered only when set, and declared by the released KOG 0.20.0 KeycloakRealm schema
+          python3 hack/check-realm-themes.py
 
   lint:
     runs-on: ubuntu-latest

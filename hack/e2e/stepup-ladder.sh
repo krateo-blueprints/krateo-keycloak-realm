@@ -23,11 +23,15 @@ FAILS=0
 pass() { echo "PASS  $*"; }
 fail() { echo "FAIL  $*"; FAILS=$((FAILS+1)); }
 
-# keycloak-config-kog: the published chart, by version (KeycloakClientFlowBinding arrived in 0.19.0).
-KOGV=${KOG_VERSION:-0.19.0}
+# keycloak-config-kog: the published chart, by version (KeycloakClientFlowBinding arrived in 0.19.0, KeycloakRealm emailTheme in 0.20.0).
+KOGV=${KOG_VERSION:-0.20.0}
+# Keycloak: the Krateo image (official Keycloak 26.6.3 plus the `krateo` login and email theme, pre-built for postgres, health and
+# metrics at the root path), pinned by digest. The operator treats a custom image as already built and starts it with --optimized.
+KC_IMAGE=${KC_IMAGE:-ghcr.io/krateo-blueprints/krateo-keycloak:26.6.3-0.1.0@sha256:9fd9eb78e2433757397a202d98e7ca4340f2a6b9e5f75144a33b964763ba6845}
 OASGENV=${OASGEN_VERSION:-1.11.0} AUTHNV=${AUTHN_VERSION:-0.62.0} SNOWV=${SNOWPLOW_VERSION:-1.12.90} KCCHARTV=${KC_CHART_VERSION:-0.4.2}
 ESOV=${ESO_VERSION:-2.15.0}
 NS=krateo-system
+THEMED_REALM=themed CONTROL_REALM=themecontrol REALM_CR=krateo
 # The public hostname is an https URL (the keycloak chart's schema requires it); nothing serves it here. Keycloak runs
 # with hostname-backchannel-dynamic, so the discovery document read through the in-cluster Service names in-cluster
 # token and userinfo endpoints while the issuer and the browser-facing endpoints stay on the public hostname.
@@ -95,14 +99,14 @@ pull oci://ghcr.io/krateo-blueprints/charts/keycloak-operator $KCCHARTV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak $KCCHARTV
 pull oci://ghcr.io/external-secrets/charts/external-secrets $ESOV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOGV
-stamp_chart "$CHART" $WK/chart-on 0.10.0-ci
+stamp_chart "$CHART" $WK/chart-on 0.11.0-ci
 
 step "namespaces, ESO"
 kc create ns $NS >/dev/null; kc create ns keycloak-system >/dev/null
 hm install external-secrets ./external-secrets-$ESOV.tgz -n external-secrets --create-namespace --set installCRDs=true --wait --timeout 8m > $WK/eso.log 2>&1 \
   && pass "external-secrets $ESOV" || { fail "ESO"; tail -20 $WK/eso.log; exit 1; }
 
-step "Postgres + Keycloak $KCCHARTV"
+step "Postgres + Keycloak $KCCHARTV (image $KC_IMAGE)"
 openssl rand -hex 16 | tr -d '\n' | kc -n keycloak-system create secret generic keycloak-db --from-literal=username=keycloak --from-file=password=/dev/stdin >/dev/null
 kc -n keycloak-system apply -f $HERE/fixtures/postgres.yaml >/dev/null
 kc -n keycloak-system rollout status deploy/keycloak-postgres --timeout=300s >/dev/null && pass "postgres" || { fail "postgres"; exit 1; }
@@ -111,7 +115,7 @@ KCIMG=$(hm show values ./keycloak-operator-$KCCHARTV.tgz | grep -E '^keycloakIma
 echo "Keycloak default image of chart keycloak-operator $KCCHARTV: $KCIMG" | tee -a $OUT/versions.txt
 kc -n keycloak-system rollout status deploy/keycloak-operator --timeout=600s >/dev/null && pass "keycloak operator Ready" || { fail "operator not Ready"; kc -n keycloak-system get pods; exit 1; }
 hm install keycloak ./keycloak-$KCCHARTV.tgz -n keycloak-system \
-  --set keycloak.hostname=$KC_PUBLIC_URL --set keycloak.ingress.enabled=false \
+  --set keycloak.image=$KC_IMAGE --set keycloak.hostname=$KC_PUBLIC_URL --set keycloak.ingress.enabled=false \
   --set-json 'keycloak.additionalOptions=[{"name":"hostname-backchannel-dynamic","value":"true"}]' \
   --set db.provider=external --set db.host=keycloak-postgres --set db.secret.create=false --set db.secret.name=keycloak-db > $WK/kc.log 2>&1 \
   && pass "keycloak chart $KCCHARTV" || { fail "keycloak chart"; tail -20 $WK/kc.log; exit 1; }
@@ -171,7 +175,7 @@ SEED=$(openssl rand -hex 20)
 } | kc -n $NS create secret generic ladder-test --from-env-file=/dev/stdin >/dev/null && pass "test Secret created" || { fail "test Secret"; exit 1; }
 unset SEED
 
-step "this chart (working tree, 0.10.0-ci): stepUpLadder.enabled, oidcConfig.stepUp {gold, 5m, 15m}"
+step "this chart (working tree, 0.11.0-ci): stepUpLadder.enabled, oidcConfig.stepUp {gold, 5m, 15m}"
 cat > $WK/realm-values.yaml <<YAML
 parentClient:
   redirectUris:
@@ -185,6 +189,7 @@ oidcConfig:
     maxAge: 5m
     ttl: 15m
 realm:
+  emailTheme: krateo
   resetPasswordAllowed: true
   attributes:
     acr.loa.map: '{"silver":1,"gold":2}'
@@ -207,6 +212,27 @@ waitfor 60 kc -n $NS wait --for=condition=Ready $CRS --timeout=5s && pass "realm
 echo "post.logout.redirect.uris (rendered) = $(kc -n $NS get keycloakclient.keycloak.ogen.krateo.io krateo-krateo-portal -o jsonpath='{.spec.attributes.post\.logout\.redirect\.uris}')" | tee -a $OUT/accept.log
 # Recorded for check m: the email-actions client as rendered (the chart's defaults: derived <origin>/login, restrictive flags).
 echo "email-actions client (rendered) = $(kc -n $NS get keycloakclient.keycloak.ogen.krateo.io krateo-krateo-email-actions -o jsonpath='{.spec}')" | tee -a $OUT/accept.log
+# Theme realms, two more releases of the same chart, each with its own Configurations and nothing else (the portal client for the
+# login request, no OIDCConfig, no user profile, no groups). The krateo theme draws its login pages in the browser (React), and the ladder checks above read
+# Keycloak's server-rendered forms, so THE LADDER REALM KEEPS KEYCLOAK'S LOGIN THEME and takes only emailTheme=krateo (emails are
+# server-rendered, and m9 reads one). The login theme is asserted on $THEMED_REALM (loginTheme and emailTheme krateo) against
+# $CONTROL_REALM (neither).
+theme_realm() { # release realm [extra helm args]
+  local rel=$1 rn=$2; shift 2
+  hm install $rel $WK/chart-on -n $NS --set realm.name=$rn --set configuration.name=$rel-admin \
+    --set "parentClient.redirectUris[0]=$PORTAL_REDIRECT" --set emailActionsClient.enabled=false --set oidcConfig.enabled=false --set userProfile.enabled=false \
+    --set-json 'groups=[]' "$@" > $WK/$rel.log 2>&1 \
+    && pass "krateo-keycloak-realm release $rel (realm $rn)" || { fail "chart release $rel"; tail -20 $WK/$rel.log; exit 1; }
+  waitfor 60 kc -n $NS wait --for=condition=Ready keycloakrealm.keycloak.ogen.krateo.io/$rn --timeout=5s && pass "realm $rn Ready" \
+    || { fail "realm $rn not Ready"; dump_crs keycloakrealm.keycloak.ogen.krateo.io; }
+  waitfor 60 kc -n $NS wait --for=condition=Ready keycloakclient.keycloak.ogen.krateo.io/$rn-krateo-portal --timeout=5s && pass "portal client of realm $rn Ready" \
+    || { fail "portal client of realm $rn not Ready"; dump_crs keycloakclient.keycloak.ogen.krateo.io; }
+}
+theme_realm theme-on $THEMED_REALM --set realm.loginTheme=krateo --set realm.emailTheme=krateo
+theme_realm theme-control $CONTROL_REALM
+for r in $REALM_CR $THEMED_REALM $CONTROL_REALM; do
+  echo "realm CR themes (rendered) $r = $(kc -n $NS get keycloakrealm.keycloak.ogen.krateo.io $r -o jsonpath='loginTheme={.spec.loginTheme} emailTheme={.spec.emailTheme}')" | tee -a $OUT/accept.log
+done
 for t in keycloakrequiredaction keycloakauthenticationflow keycloakauthenticationexecution keycloakclientflowbinding; do
   waitfor 60 kc -n $NS wait --for=condition=Ready $t.keycloak.ogen.krateo.io -l app.kubernetes.io/name=krateo-keycloak-realm --timeout=5s \
     && pass "$t Ready" || { fail "$t not Ready"; dump_crs $t.keycloak.ogen.krateo.io; }
@@ -230,7 +256,7 @@ pf -n $NS svc/mailpit 18025:8025 &
 waitfor 30 curl -sf http://127.0.0.1:18080/realms/krateo/.well-known/openid-configuration && pass "Keycloak reachable through the port-forward" || fail "Keycloak not reachable"
 waitfor 30 curl -sf http://127.0.0.1:18082/strategies && pass "authn reachable through the port-forward" || fail "authn not reachable"
 export KUBECONFIG=$KCFG NS KC_URL=http://127.0.0.1:18080 AUTHN_URL=http://127.0.0.1:18082 MAIL_URL=http://127.0.0.1:18025 \
-       REALM=krateo CLIENT_ID=krateo-portal REDIRECT_URI="$PORTAL_REDIRECT" FLOW_ALIAS=$FLOW_ALIAS OIDC_CONFIG=keycloak
+       REALM=krateo THEMED_REALM=$THEMED_REALM CONTROL_REALM=$CONTROL_REALM CLIENT_ID=krateo-portal REDIRECT_URI="$PORTAL_REDIRECT" FLOW_ALIAS=$FLOW_ALIAS OIDC_CONFIG=keycloak
 timeout 1200 python3 -I -u $HERE/acceptance.py 2>&1 | tee $OUT/accept.log
 [ "${PIPESTATUS[0]}" = 0 ] && pass "acceptance" || fail "acceptance"
 echo "SUMMARY FAILS=$FAILS $(now)"

@@ -26,6 +26,13 @@ checked by stepup-ladder.sh.
      m4    what Keycloak stored for the client (flags, attributes, scopes, mappers, web origins, redirect URIs) and the portal's redirect URIs
      m5-m8 the client cannot get a code or token: authorization request (response_type=code), password grant, client credentials, device grant
      m9    the emailed link, followed with a cookie jar: VERIFY_EMAIL and UPDATE_PASSWORD completed, and where the user lands
+  t  the realm themes, on the Krateo Keycloak image. The theme draws its login pages in the browser, and the checks above read
+     Keycloak's server-rendered forms, so the ladder realm sets emailTheme=krateo only; loginTheme is asserted on a second realm:
+     t1 Keycloak stored loginTheme=krateo and emailTheme=krateo for the themed realm, and emailTheme=krateo (no loginTheme) for the ladder realm
+     t2 the themed realm's login page serves the theme: its script bundle is under /login/krateo/ and answers 200
+        (the theme's markers are drawn by its React bundle, so the served HTML itself holds only the bundle's URL)
+     t3 the execute-actions email (m1, ladder realm) is the Krateo HTML (data-krateo-email frame and button) with a plain text part
+     t4 NEGATIVE CONTROL: a realm rendered without loginTheme/emailTheme stores none and serves stock keycloak.v2 markup
 """
 
 import base64
@@ -49,6 +56,8 @@ KC = E["KC_URL"].rstrip("/")
 AUTHN = E["AUTHN_URL"].rstrip("/")
 MAIL = E["MAIL_URL"].rstrip("/")
 REALM = E["REALM"]
+THEMED_REALM = E["THEMED_REALM"]
+CONTROL_REALM = E["CONTROL_REALM"]
 CLIENT_ID = E["CLIENT_ID"]
 REDIRECT = E["REDIRECT_URI"]
 FLOW_ALIAS = E["FLOW_ALIAS"]
@@ -89,8 +98,8 @@ def call(opener, method, url, data=None, headers=None):
         return e.code, e.headers, e.read().decode("utf-8", "replace")
 
 
-def admin_get(path):
-    s, _, b = call(urllib.request.build_opener(), "GET", KC + "/admin/realms/" + REALM + path,
+def admin_get(path, realm=None):
+    s, _, b = call(urllib.request.build_opener(), "GET", KC + "/admin/realms/" + (realm or REALM) + path,
                    headers={"Authorization": "Bearer " + secret("keycloak-admin-token", "token")})
     return s, (json.loads(b) if s == 200 else None)
 
@@ -518,6 +527,68 @@ def form_of(body):
     return html.unescape(form.group(1)), fields
 
 
+def via_kc(url):
+    """Any absolute URL (whatever host Keycloak wrote into it) reached through this runner's port-forward."""
+    u = urllib.parse.urlsplit(html.unescape(url))
+    return KC + u.path + ("?" + u.query if u.query else "")
+
+
+def login_page(realm):
+    """(status, html, resource URLs) of the realm's login page for its portal client."""
+    q = {"client_id": CLIENT_ID, "response_type": "code", "scope": "openid", "state": "st", "redirect_uri": REDIRECT,
+         "code_challenge": base64.urlsafe_b64encode(hashlib.sha256(b"theme-probe").digest()).decode().rstrip("="), "code_challenge_method": "S256"}
+    sess = Session()
+    s, h, b = call(sess.op, "GET", "%s/realms/%s/protocol/openid-connect/auth?%s" % (KC, realm, urllib.parse.urlencode(q)))
+    for _ in range(5):  # redirects carry Keycloak's public hostname: follow them through the port-forward
+        if s not in (302, 303):
+            break
+        loc = h.get("Location", "")
+        print("    t login redirect (%s): HTTP %s Location %r" % (realm, s, loc), flush=True)
+        if not (loc.startswith("/") or loc.startswith(PUBLIC + "/")):
+            break  # left Keycloak (e.g. the client's redirect_uri with an error): the caller's assertions will fail on it
+        s, h, b = call(sess.op, "GET", via_kc(loc))
+    return s, b, sorted(set(html.unescape(x) for x in re.findall(r'(?:src|href)="([^"]*/resources/[^"]*)"', b)))
+
+
+def check_t():
+    """The realm themes (see the module docstring, t). Never prints a secret."""
+    try:
+        s, realm = admin_get("", THEMED_REALM)
+        stored = {k: (realm or {}).get(k) for k in ("loginTheme", "emailTheme")}
+        s0, ladder = admin_get("")
+        lstored = {k: (ladder or {}).get(k) for k in ("loginTheme", "emailTheme")}
+        print("    t1 stored by Keycloak: realm %s %s; realm %s %s" % (THEMED_REALM, json.dumps(stored, sort_keys=True), REALM, json.dumps(lstored, sort_keys=True)), flush=True)
+        verdict("t1", s == 200 and s0 == 200 and stored == {"loginTheme": "krateo", "emailTheme": "krateo"}
+                and lstored == {"loginTheme": None, "emailTheme": "krateo"},
+                "Keycloak stored loginTheme=krateo and emailTheme=krateo for the themed realm, and emailTheme=krateo with no loginTheme for the ladder realm")
+
+        s, b, res = login_page(THEMED_REALM)
+        print("    t2 login page: HTTP %s, %d resource URLs, e.g. %s" % (s, len(res), [urllib.parse.urlsplit(r).path for r in res[:3]]), flush=True)
+        themed = [r for r in res if "/login/krateo/" in r]
+        stock = [r for r in res if "/login/keycloak.v2/" in r]
+        scripts = [r for r in themed if urllib.parse.urlsplit(r).path.endswith(".js")]
+        fetched = [(r, call(urllib.request.build_opener(), "GET", via_kc(r))[0]) for r in scripts]
+        print("    t2 theme resources: %d, of which scripts %d (served: %s); stock keycloak.v2 resources %d" % (
+            len(themed), len(scripts), fetched, len(stock)), flush=True)
+        verdict("t2", s == 200 and bool(themed) and bool(scripts) and all(c == 200 for _, c in fetched) and not stock,
+                "the themed realm's login page serves the Krateo theme (its script bundle under /login/krateo/ answers 200) and no keycloak.v2 resources")
+
+        sc, bc, resc = login_page(CONTROL_REALM)
+        tc = [r for r in resc if "/login/krateo/" in r]
+        sk = [r for r in resc if "/login/keycloak.v2/" in r]
+        print("    t4 control realm %s login page: HTTP %s, %d resource URLs (keycloak.v2 %d, krateo %d), username field %s, data-krateo in HTML %s" % (
+            CONTROL_REALM, sc, len(resc), len(sk), len(tc), 'name="username"' in bc, "data-krateo" in bc), flush=True)
+        s2, _, b2 = call(urllib.request.build_opener(), "GET", KC + "/admin/realms/" + CONTROL_REALM,
+                         headers={"Authorization": "Bearer " + secret("keycloak-admin-token", "token")})
+        cstored = {k: json.loads(b2).get(k) for k in ("loginTheme", "emailTheme")} if s2 == 200 else None
+        print("    t4 control realm stored: %s" % json.dumps(cstored, sort_keys=True), flush=True)
+        verdict("t4", sc == 200 and bool(sk) and not tc and 'name="username"' in bc and "data-krateo" not in bc and cstored is not None
+                and not cstored["loginTheme"] and not cstored["emailTheme"],
+                "a realm without loginTheme/emailTheme stores none and serves the stock keycloak.v2 login page, not the Krateo theme")
+    except Exception as e:
+        verdict("t", False, "realm themes: %s" % e)
+
+
 def check_m():
     """The email-actions client (see the module docstring, m). Prints each answer verbatim; never prints the new password."""
     try:
@@ -615,6 +686,12 @@ def check_m():
             return
         msg = json.loads(call(urllib.request.build_opener(), "GET", MAIL + "/api/v1/message/" + sent[0]["ID"])[2])
         print("    m9 mail subject %r" % msg.get("Subject"), flush=True)
+        mhtml, mtext = msg.get("HTML") or "", msg.get("Text") or ""
+        print("    t3 mail: html %d bytes (frame %s, band %s, button %s), text %d bytes" % (
+            len(mhtml), 'data-krateo-email="frame"' in mhtml, 'data-krateo-email="band"' in mhtml, 'data-krateo-email="button"' in mhtml, len(mtext)), flush=True)
+        verdict("t3", 'data-krateo-email="frame"' in mhtml and 'data-krateo-email="button"' in mhtml and len(mtext.strip()) > 0
+                and "data-krateo-email" not in mtext and "<html" not in mtext.lower(),
+                "the execute-actions email is the Krateo HTML (frame and button markers) with a plain text part")
         links = [html.unescape(x) for x in re.findall(r'href="([^"]*action-token[^"]*)"', msg.get("HTML") or "")] \
             or re.findall(r"https?://\S*action-token\S*", msg.get("Text") or "")
         if not links:
@@ -687,6 +764,7 @@ def main():
     check_i(ex or [])
     check_l()
     check_m()
+    check_t()
     print("RESULT %s" % ("FAIL (%s)" % ",".join(failures) if failures else "PASS"), flush=True)
     sys.exit(1 if failures else 0)
 

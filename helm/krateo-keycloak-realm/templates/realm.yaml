@@ -17,6 +17,13 @@ spec:
   {{- with $r.displayName }}
   displayName: {{ . | quote }}
   {{- end }}
+  {{- /* Only when set: "" would make the KOG write an empty theme, while unset leaves Keycloak's own value. */}}
+  {{- with $r.loginTheme }}
+  loginTheme: {{ . | quote }}
+  {{- end }}
+  {{- with $r.emailTheme }}
+  emailTheme: {{ . | quote }}
+  {{- end }}
   registrationAllowed: {{ $r.registrationAllowed }}
   resetPasswordAllowed: {{ $r.resetPasswordAllowed }}
   verifyEmail: {{ $r.verifyEmail }}

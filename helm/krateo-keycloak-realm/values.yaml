@@ -27,6 +27,11 @@ configuration:
 realm:
   name: krateo
   displayName: Krateo
+  # Keycloak themes of the realm. "" (default) renders nothing, so Keycloak keeps its own value (keycloak.v2 /
+  # base for a new realm). The theme must be installed in the Keycloak image, e.g. `krateo`. emailTheme needs
+  # keycloak-config-kog >= 0.20.0, whose KeycloakRealm CRD declares it (an older one prunes it silently).
+  loginTheme: ""
+  emailTheme: ""
   enabled: true
   # Accounts are created only through an administrator-approved joiner flow, never by self-registration.
   registrationAllowed: false

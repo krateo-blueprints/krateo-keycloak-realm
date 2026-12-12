@@ -15,7 +15,8 @@ timestamp: 2026-11-11T00:00:00Z
 | `resourceGroup` | `keycloak.ogen.krateo.io` | the KOG's API group (match keycloak-config-kog's `resourceGroup`) |
 | `configuration.name` | `keycloak-admin` | name of the per-kind Configurations |
 | `configuration.tokenSecret.{name,key}` | `keycloak-admin-token` / `token` | the KOG's token Secret, in the release namespace |
-| `realm.name` / `displayName` / `enabled` | `krateo` / `Krateo` / `true` | |
+| `realm.name` / `displayName` / `enabled` | `krateo` / `Krateo` / `true` | the Krateo Keycloak theme shows `displayName` as the installation name ("to Krateo PlatformOps · <name>") when it is set and differs from the realm name |
+| `realm.loginTheme` / `emailTheme` | `""` / `""` | the Keycloak theme of the login pages / of the emails (e.g. `krateo`; the theme must be in the Keycloak image). `""` renders nothing, so Keycloak keeps its own value. `emailTheme` needs keycloak-config-kog >= 0.20.0: an older KeycloakRealm CRD has no such field and prunes it silently (CI checks both fields against the released 0.20.0 schema in `hack/testdata`) |
 | `realm.registrationAllowed` | `false` | accounts only through an administrator-approved joiner flow |
 | `realm.resetPasswordAllowed` / `verifyEmail` / `loginWithEmailAllowed` | `true` | |
 | `realm.actionTokenGeneratedByAdminLifespan` | `259200` | set-password link lifetime, seconds (72 h) |
