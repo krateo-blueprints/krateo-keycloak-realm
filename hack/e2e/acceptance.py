@@ -535,7 +535,8 @@ def via_kc(url):
 
 def login_page(realm):
     """(status, html, resource URLs) of the realm's login page for its portal client."""
-    q = {"client_id": CLIENT_ID, "response_type": "code", "scope": "openid", "state": "st", "redirect_uri": REDIRECT}
+    q = {"client_id": CLIENT_ID, "response_type": "code", "scope": "openid", "state": "st", "redirect_uri": REDIRECT,
+         "code_challenge": base64.urlsafe_b64encode(hashlib.sha256(b"theme-probe").digest()).decode().rstrip("="), "code_challenge_method": "S256"}
     sess = Session()
     s, h, b = call(sess.op, "GET", "%s/realms/%s/protocol/openid-connect/auth?%s" % (KC, realm, urllib.parse.urlencode(q)))
     for _ in range(5):  # redirects carry Keycloak's public hostname: follow them through the port-forward
