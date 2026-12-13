@@ -62,7 +62,7 @@ naming the key: a skipped membership would leave a persona without the group and
 one user declares a group, so a release without any renders exactly as before. */ -}}
 {{- $declared := dict -}}
 {{- range $v.groups -}}{{- $_ := set $declared .name true -}}{{- end -}}
-{{- /* A user with NO `groups` key can never sign in where sign-in is restricted by group: with oidcConfig.enabled (and the
+{{- /* A user with NO `groups` key, or with groups none of which is admitted, can never sign in where sign-in is restricted by group: with oidcConfig.enabled (and the
 portal client it is bound to) authn admits only members of oidcConfig.allowedGroups, or of every name in groups[] when that is
 empty (the rule oidcconfig.yaml renders). Refuse it at render rather than at the first refused login. `groups: []` is the explicit
 opt-out for a user whose membership is managed elsewhere (e.g. by identity-lifecycle's joiner flow). */ -}}
@@ -72,7 +72,15 @@ opt-out for a user whose membership is managed elsewhere (e.g. by identity-lifec
 {{- $withGroups := list -}}
 {{- range $v.users -}}
 {{- if and $restricts (not (hasKey . "groups")) -}}
-{{- fail (printf "users[%s] declares no groups, so it can't sign in to %s (admitted groups: %s). Fix: add groups (e.g. tenants), or set groups: [] if its membership is managed elsewhere" .username $v.realm.name (join ", " $admitted)) -}}
+{{- fail (printf "users[%s] declares no groups, so it can't sign in to %s (admitted groups: %s). Fix: add one of the admitted groups (%s), or set groups: [] if its membership is managed elsewhere" .username $v.realm.name (join ", " $admitted) (join ", " $admitted)) -}}
+{{- end -}}
+{{- /* A non-empty list that holds no admitted group is as unable to sign in as a missing key. `groups: []` is exempt. */ -}}
+{{- if and $restricts .groups -}}
+{{- $any := false -}}
+{{- range .groups -}}{{- if has . $admitted -}}{{- $any = true -}}{{- end -}}{{- end -}}
+{{- if not $any -}}
+{{- fail (printf "users[%s].groups [%s] contains no group admitted to sign in to %s (admitted: %s). Add one of them, or set groups: [] if its membership is managed elsewhere" .username (join ", " .groups) $v.realm.name (join ", " $admitted)) -}}
+{{- end -}}
 {{- end -}}
 {{- if .groups -}}
 {{- $withGroups = append $withGroups . -}}

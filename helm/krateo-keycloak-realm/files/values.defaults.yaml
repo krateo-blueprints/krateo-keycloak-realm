@@ -159,8 +159,9 @@ groups:
 # the group in Keycloak (so does an uninstall). It needs identityLifecycle.enabled, identityLifecycle.baseURL and the
 # GroupMembership kind served (identity-lifecycle's CRDs); the render fails, naming the key, when any is missing or a
 # group is undeclared, empty or listed twice.
-# A user with NO `groups` key is refused at render while sign-in is restricted by group (oidcConfig.enabled with the portal
-# client, admitting oidcConfig.allowedGroups, or every name in groups[] when that is empty): such a user could never sign in.
+# While sign-in is restricted by group (oidcConfig.enabled with the portal client, admitting oidcConfig.allowedGroups, or every
+# name in groups[] when that is empty) a user with NO `groups` key, or whose groups include none of the admitted ones, is refused at
+# render: it could never sign in.
 # `groups: []` is the explicit opt-out for a user whose membership is managed elsewhere (the joiner flow); it renders no
 # GroupMembership and none of the identityLifecycle preconditions apply. Do not also give a users[] user a GroupMembership of your own.
 # identity-lifecycle's controller must be allowed to read the identity-lifecycle Secret in this release's namespace,

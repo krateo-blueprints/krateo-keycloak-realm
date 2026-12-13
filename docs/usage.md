@@ -91,10 +91,11 @@ that membership is deleted, which removes the user from the group (the user itse
 `helm upgrade`; the membership of a changed group is a different object, created and deleted by Helm. Users who join through
 identity-lifecycle's joiner flow get their memberships from it, not from here.
 
-**A user must say which groups it is in.** While sign-in is restricted by group (`oidcConfig.enabled` with the portal client, admitting
-`oidcConfig.allowedGroups`, or every name in `groups[]` when that is empty), a `users[]` entry with no `groups` key fails the render,
-naming the user and the admitted groups: it would be refused at its first sign-in. Add `groups` (e.g. `tenants`), or write
-`groups: []` when the user's membership is managed elsewhere. `groups: []` renders no GroupMembership and needs neither
+**A user must be in an admitted group.** While sign-in is restricted by group (`oidcConfig.enabled` with the portal client, admitting
+`oidcConfig.allowedGroups`, or every name in `groups[]` when that is empty), a `users[]` entry with no `groups` key, or with groups
+of which none is admitted, fails the render, naming the user and the admitted groups: it would be refused at its first sign-in
+(`tenants` alone is not admitted by default). Add one of the admitted groups, or write `groups: []` when the user's membership is
+managed elsewhere (no admission check applies to it). `groups: []` renders no GroupMembership and needs neither
 `identityLifecycle` nor `baseURL`. With `oidcConfig.enabled: false` (or no portal client, or no admitted group) the key stays optional.
 
 identity-lifecycle's controller must be allowed to read the Secret `identityLifecycle.secret.name` in this release's namespace,

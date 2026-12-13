@@ -23,7 +23,11 @@ import yaml, jsonschema
 CHART = Path("helm/krateo-keycloak-realm")
 GM_API = "identity.krateo.io/v1alpha1/GroupMembership"
 BASE = ["--set", "parentClient.redirectUris[0]=https://x/auth", "--set", "oidcConfig.keycloakUrl=https://kc.example.com",
-        "--set", "identityLifecycle.enabled=true", "--set", "identityLifecycle.baseURL=http://keycloak.example.svc:8080"]
+        "--set", "identityLifecycle.enabled=true",
+ "--set", "identityLifecycle.baseURL=http://keycloak.example.svc:8080"]
+BASE0 = BASE  # the chart's own admitted list: oidcConfig.allowedGroups default admins, devs, sre
+# the tests that use tenants freely would be refused by that default (tenants is not admitted), so they admit all four
+BASE = BASE0 + ["--set-json", 'oidcConfig.allowedGroups=["admins","devs","sre","tenants"]']
 errors = []
 work = Path(tempfile.mkdtemp(prefix="usergroups-"))
 
@@ -101,7 +105,8 @@ try:
         errors.append(f"users without groups must render with none of the preconditions: rc={rc} {err[:200]}")
 
     # negative: (label, users, extra, api, base, text the failure must contain)
-    nobase = ["--set", "parentClient.redirectUris[0]=https://x/auth", "--set", "identityLifecycle.baseURL=http://x:8080"]
+    nobase = ["--set", "parentClient.redirectUris[0]=https://x/auth", "--set", "identityLifecycle.baseURL=http://x:8080",
+              "--set-json", 'oidcConfig.allowedGroups=["admins","devs","sre","tenants"]']
     neg = [
         ("identityLifecycle.enabled false", [U("tenants")], [], True, nobase, "identityLifecycle.enabled"),
         ("empty baseURL", [U("tenants")], ["--set", "identityLifecycle.baseURL="], True, BASE, "identityLifecycle.baseURL"),
@@ -132,7 +137,7 @@ try:
     # explicit KeycloakUser names: two long usernames truncate to one default object name, which the chart refuses on its own
     users = [{"username": u, "name": f"user-{i}", "groups": gs} for i, (u, gs) in enumerate(byuser.items())]
     for realm in ("krateo", long):
-        rc, docs, err = render(cur, users, ["--set-json", "groups=" + json.dumps(groups), "--set", "realm.name=" + realm])
+        rc, docs, err = render(cur, users, ["--set-json", "groups=" + json.dumps(groups), "--set", "realm.name=" + realm, "--set", "oidcConfig.enabled=false"])
         names = [d["metadata"]["name"] for d in gms(docs)]
         if rc or len(names) != len(cases):
             errors.append(f"names (realm {realm}): rc={rc} rendered {len(names)} of {len(cases)}: {err[:200]}")
@@ -143,7 +148,7 @@ try:
         else:
             print(f"names (realm {realm[:12]}...): {len(names)} unique, longest {max(map(len, names))}")
         # the same input names the same objects on every render (a name that moved would delete and recreate)
-        _, docs2, _ = render(cur, users, ["--set-json", "groups=" + json.dumps(groups), "--set", "realm.name=" + realm])
+        _, docs2, _ = render(cur, users, ["--set-json", "groups=" + json.dumps(groups), "--set", "realm.name=" + realm, "--set", "oidcConfig.enabled=false"])
         if [d["metadata"]["name"] for d in gms(docs2)] != names:
             errors.append(f"names (realm {realm}): not deterministic")
 
@@ -162,25 +167,46 @@ try:
 
     # requirement (0.13.0): a user with NO groups key cannot sign in where sign-in is group-restricted, so the render refuses it
     nokey = {"username": "ada", "email": "ada@example.com"}
-    rc, _, err = render(cur, [nokey])
-    want = "users[ada] declares no groups, so it can't sign in to krateo (admitted groups: admins, devs, sre). Fix: add groups (e.g. tenants), or set groups: [] if its membership is managed elsewhere"
+    rc, _, err = render(cur, [nokey], base=BASE0)
+    want = "users[ada] declares no groups, so it can't sign in to krateo (admitted groups: admins, devs, sre). Fix: add one of the admitted groups (admins, devs, sre), or set groups: [] if its membership is managed elsewhere"
     if rc == 0 or want not in err:
         errors.append(f"requirement: a user without a groups key must fail with the message; rc={rc} {err.strip()[:300]}")
     else:
         print("requirement: no groups key + oidcConfig on -> fails:", want[:90])
-    rc, _, err = render(cur, [nokey], ["--set-json", 'oidcConfig.allowedGroups=["admins"]'])
+    rc, _, err = render(cur, [nokey], base=BASE0 + ["--set-json", 'oidcConfig.allowedGroups=["admins"]'])
     if rc == 0 or "(admitted groups: admins)" not in err:
         errors.append(f"requirement: the message must name oidcConfig.allowedGroups when set; rc={rc} {err.strip()[:300]}")
-    rc, docs, err = render(cur, [dict(nokey, groups=[])])
+    rc, docs, err = render(cur, [dict(nokey, groups=[])], base=BASE0)
     if rc or gms(docs) or len(users_of(docs)) != 1:
         errors.append(f"requirement: groups: [] must pass and render no GroupMembership: rc={rc} {err[:200]}")
     # the key stays optional where nothing restricts sign-in: oidcConfig off or no portal client
     for label, extra in (("oidcConfig off", ["--set", "oidcConfig.enabled=false"]),
                          ("portal client off", ["--set", "parentClient.enabled=false"])):
-        rc, docs, err = render(cur, [nokey], extra)
+        rc, docs, err = render(cur, [nokey], extra, base=BASE0)
         if rc or len(users_of(docs)) != 1:
             errors.append(f"requirement: no groups key + {label} must pass: rc={rc} {err.strip()[:300]}")
     print("requirement: groups: [] passes; the key stays optional with oidcConfig off or no portal client")
+
+    # admission (0.13.0): a non-empty groups list needs at least one ADMITTED group (default admitted: admins, devs, sre)
+    def admit(label, groups, extra, ok, msg=None):
+        user = {"username": "ada", "email": "ada@example.com", "groups": groups}
+        rc, docs, err = render(cur, [user], extra, base=BASE0)
+        n = len(gms(docs)) if rc == 0 else None
+        if ok and (rc != 0 or len(users_of(docs)) != 1 or n != len(groups)):
+            errors.append(f"admission '{label}': must pass with {len(groups)} GroupMemberships: rc={rc} n={n} {err.strip()[:300]}")
+        elif not ok and (rc == 0 or msg not in err):
+            errors.append(f"admission '{label}': must fail with {msg!r}: rc={rc} {err.strip()[:300]}")
+        else:
+            print(f"admission '{label}':", "passes" if ok else "fails -> " + msg[:110])
+    admit("[devs], default admitted", ["devs"], [], True)
+    admit("[tenants], default admitted", ["tenants"], [],
+          False, "users[ada].groups [tenants] contains no group admitted to sign in to krateo (admitted: admins, devs, sre). Add one of them, or set groups: [] if its membership is managed elsewhere")
+    admit("[tenants], allowedGroups [tenants]", ["tenants"], ["--set-json", 'oidcConfig.allowedGroups=["tenants"]'], True)
+    admit("[tenants, devs]", ["tenants", "devs"], [], True)
+    admit("[tenants], oidcConfig off", ["tenants"], ["--set", "oidcConfig.enabled=false"], True)
+    rc, docs, err = render(cur, [{"username": "ada", "email": "ada@example.com", "groups": []}], base=BASE0)
+    if rc or gms(docs):
+        errors.append(f"admission: groups: [] is exempt from the admission check: rc={rc} {err[:200]}")
 
     # regression vs 0.12.0 (46cdcae, the release before the requirement): byte-identical renders for values that set groups, and
     # for users without the key where sign-in is not restricted
