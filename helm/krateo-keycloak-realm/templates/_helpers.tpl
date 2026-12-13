@@ -62,8 +62,18 @@ naming the key: a skipped membership would leave a persona without the group and
 one user declares a group, so a release without any renders exactly as before. */ -}}
 {{- $declared := dict -}}
 {{- range $v.groups -}}{{- $_ := set $declared .name true -}}{{- end -}}
+{{- /* A user with NO `groups` key can never sign in where sign-in is restricted by group: with oidcConfig.enabled (and the
+portal client it is bound to) authn admits only members of oidcConfig.allowedGroups, or of every name in groups[] when that is
+empty (the rule oidcconfig.yaml renders). Refuse it at render rather than at the first refused login. `groups: []` is the explicit
+opt-out for a user whose membership is managed elsewhere (e.g. by identity-lifecycle's joiner flow). */ -}}
+{{- $admitted := $v.oidcConfig.allowedGroups -}}
+{{- if not $admitted -}}{{- range $v.groups -}}{{- $admitted = append $admitted .name -}}{{- end -}}{{- end -}}
+{{- $restricts := and $v.oidcConfig.enabled $v.parentClient.enabled $admitted -}}
 {{- $withGroups := list -}}
 {{- range $v.users -}}
+{{- if and $restricts (not (hasKey . "groups")) -}}
+{{- fail (printf "users[%s] declares no groups, so it can't sign in to %s (admitted groups: %s). Fix: add groups (e.g. tenants), or set groups: [] if its membership is managed elsewhere" .username $v.realm.name (join ", " $admitted)) -}}
+{{- end -}}
 {{- if .groups -}}
 {{- $withGroups = append $withGroups . -}}
 {{- $u := . -}}

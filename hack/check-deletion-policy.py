@@ -12,7 +12,7 @@ CHART = Path("helm/krateo-keycloak-realm")
 ALL = ["--set", "identityLifecycle.enabled=true", "--set", "ideClient.enabled=true",
        "--set", "hermesClient.enabled=true", "--set", "agentRegistration.enabled=true",
        "--set", "mcp.audience=https://x/mcp", "--set", "clients[0].clientId=rp",
-       "--set", "clients[0].redirectUris[0]=https://rp/cb", "--set", "users[0].username=persona-ci",
+       "--set", "clients[0].redirectUris[0]=https://rp/cb", "--set", "users[0].username=persona-ci", "--set-json", "users[0].groups=[]",
        "--set", "stepUpLadder.enabled=true",
        "--set-json", 'realm.attributes={"acr.loa.map":"{\\"silver\\":1,\\"gold\\":2}"}',
        "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientFlowBindingConfiguration"]

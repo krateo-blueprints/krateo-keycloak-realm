@@ -10,9 +10,10 @@
              differ only by case or by where a dash falls.
   update     removing a group from values removes exactly that object from the render; the membership is NOT kept
              (no helm.sh/resource-policy), unlike its KeycloakUser.
-  regression the KeycloakUser objects of a users[] list without groups are byte-identical to the 0.11.0 render
-             (git show 95c543c: the last release before users[].groups), and a user with groups renders the same
-             KeycloakUser as without.
+  requirement (0.13.0) a users[] entry with no `groups` key fails the render while sign-in is group-restricted, with the message;
+             `groups: []` passes and renders no GroupMembership; the key stays optional with oidcConfig off.
+  regression the render is byte-identical to 0.12.0 (git show 46cdcae) for values that set groups, and a user with groups renders the
+             same KeycloakUser as without.
 Usage: hack/check-user-groups.py   (from the repo root; needs helm, git and pyyaml)
 """
 import json, re, shutil, subprocess, sys, tempfile
@@ -53,7 +54,7 @@ def users_of(docs):
 
 try:
     cur = stamp(CHART, "cur")
-    U = lambda *g, name="ada": {"username": name, "email": name + "@example.com", **({"groups": list(g)} if g else {})}
+    U = lambda *g, name="ada": {"username": name, "email": name + "@example.com", "groups": list(g)}
 
     # positive
     rc, docs, err = render(cur, [U("tenants")])
@@ -159,8 +160,31 @@ try:
     if gms(c) or len(users_of(c)) != 1:
         errors.append("update: removing every group must leave the KeycloakUser and drop every GroupMembership")
 
-    # regression vs 0.11.0
-    base_sha = "95c543c"
+    # requirement (0.13.0): a user with NO groups key cannot sign in where sign-in is group-restricted, so the render refuses it
+    nokey = {"username": "ada", "email": "ada@example.com"}
+    rc, _, err = render(cur, [nokey])
+    want = "users[ada] declares no groups, so it can't sign in to krateo (admitted groups: admins, devs, sre). Fix: add groups (e.g. tenants), or set groups: [] if its membership is managed elsewhere"
+    if rc == 0 or want not in err:
+        errors.append(f"requirement: a user without a groups key must fail with the message; rc={rc} {err.strip()[:300]}")
+    else:
+        print("requirement: no groups key + oidcConfig on -> fails:", want[:90])
+    rc, _, err = render(cur, [nokey], ["--set-json", 'oidcConfig.allowedGroups=["admins"]'])
+    if rc == 0 or "(admitted groups: admins)" not in err:
+        errors.append(f"requirement: the message must name oidcConfig.allowedGroups when set; rc={rc} {err.strip()[:300]}")
+    rc, docs, err = render(cur, [dict(nokey, groups=[])])
+    if rc or gms(docs) or len(users_of(docs)) != 1:
+        errors.append(f"requirement: groups: [] must pass and render no GroupMembership: rc={rc} {err[:200]}")
+    # the key stays optional where nothing restricts sign-in: oidcConfig off or no portal client
+    for label, extra in (("oidcConfig off", ["--set", "oidcConfig.enabled=false"]),
+                         ("portal client off", ["--set", "parentClient.enabled=false"])):
+        rc, docs, err = render(cur, [nokey], extra)
+        if rc or len(users_of(docs)) != 1:
+            errors.append(f"requirement: no groups key + {label} must pass: rc={rc} {err.strip()[:300]}")
+    print("requirement: groups: [] passes; the key stays optional with oidcConfig off or no portal client")
+
+    # regression vs 0.12.0 (46cdcae, the release before the requirement): byte-identical renders for values that set groups, and
+    # for users without the key where sign-in is not restricted
+    base_sha = "46cdcae"
     old = work / "old-src"
     old.mkdir()
     for part in ("Chart.yaml", "values.yaml", "values.schema.json"):
@@ -170,27 +194,24 @@ try:
         for f in subprocess.run(["git", "ls-tree", "--name-only", base_sha, f"{CHART}/{sub}/"], capture_output=True, text=True, check=True).stdout.split():
             (old / sub / Path(f).name).write_text(subprocess.run(["git", "show", f"{base_sha}:{f}"], capture_output=True, text=True, check=True).stdout)
     oldc = stamp(old, "old")
-    plain = [{"username": "ada", "name": "persona-a", "firstName": "A", "lastName": "P", "email": "ada@example.com", "emailVerified": True},
-             {"username": "bob", "enabled": False}]
-    obase = ["--set", "parentClient.redirectUris[0]=https://x/auth", "--set", "oidcConfig.keycloakUrl=https://kc.example.com"]
-    po = subprocess.run(["helm", "template", "r", str(oldc), *obase, "--set-json", "users=" + json.dumps(plain)], capture_output=True, text=True)
-    rc, new, err = render(cur, plain, base=obase)
-    if po.returncode or rc:
-        errors.append(f"regression render failed: old rc={po.returncode} {po.stderr[:200]}; new rc={rc} {err[:200]}")
-    else:
-        old_users = [d for d in yaml.safe_load_all(po.stdout) if d and d["kind"] == "KeycloakUser"]
-        dump = lambda ds: yaml.safe_dump(ds, sort_keys=True)
-        if len(old_users) != 2 or dump(old_users) != dump(users_of(new)):
-            errors.append("regression: KeycloakUsers for users without groups differ from the 0.11.0 render")
-        # and the whole render: only the new kind may differ (none here)
-        if dump([d for d in yaml.safe_load_all(po.stdout) if d]) != dump(new):
-            errors.append("regression: a render without groups differs from 0.11.0 (the chart version label aside)")
+    dump = lambda ds: yaml.safe_dump(ds, sort_keys=True)
+    ada = {"username": "ada", "name": "persona-a", "firstName": "A", "lastName": "P", "email": "ada@example.com", "emailVerified": True}
+    bob = {"username": "bob", "enabled": False}
+    cases = [("groups set", [dict(ada, groups=["tenants", "devs"]), dict(bob, groups=[])], []),
+             ("no key, oidcConfig off", [ada, bob], ["--set", "oidcConfig.enabled=false"])]
+    for label, users, extra in cases:
+        rc_o, old_docs, err_o = render(oldc, users, extra)
+        rc_n, new_docs, err_n = render(cur, users, extra)
+        if rc_o or rc_n:
+            errors.append(f"regression ({label}): render failed: old rc={rc_o} {err_o[:200]}; new rc={rc_n} {err_n[:200]}")
+        elif dump(old_docs) != dump(new_docs):
+            errors.append(f"regression ({label}): the render differs from 0.12.0")
         else:
-            print("regression: render without groups is identical to 0.11.0")
+            print(f"regression ({label}): render identical to 0.12.0 ({len(new_docs)} objects)")
     # a user's KeycloakUser does not change when it gains groups
-    withg = [dict(plain[0], groups=["tenants"]), plain[1]]
-    rc, g_docs, err = render(cur, withg)
-    if rc or dump(users_of(g_docs)) != dump(users_of(new)):
+    _, no_g, _ = render(cur, [dict(ada, groups=[]), dict(bob, groups=[])])
+    rc, g_docs, err = render(cur, [dict(ada, groups=["tenants"]), dict(bob, groups=[])])
+    if rc or dump(users_of(g_docs)) != dump(users_of(no_g)):
         errors.append(f"adding groups changed the KeycloakUser objects: rc={rc} {err[:200]}")
 finally:
     shutil.rmtree(work, ignore_errors=True)
