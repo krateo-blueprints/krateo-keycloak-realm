@@ -291,7 +291,7 @@ users:
 YAML
 # The same values with devs removed from the user's list: the update path.
 sed '/^      - devs$/d' $WK/ug-values.yaml > $WK/ug-values-nodevs.yaml
-grep -c '^      - devs$' $WK/ug-values-nodevs.yaml | grep -qx 0 && grep -q '^      - tenants$' $WK/ug-values-nodevs.yaml || { fail "ug values edit"; exit 1; }
+! grep -q '^      - devs$' $WK/ug-values-nodevs.yaml && grep -q '^      - tenants$' $WK/ug-values-nodevs.yaml || { fail "ug values edit"; exit 1; }
 hm install $UG_REL $WK/chart-on -n $NS -f $WK/ug-values.yaml > $WK/ug1.log 2>&1 && pass "krateo-keycloak-realm release $UG_REL (users[].groups)" || { fail "chart release $UG_REL"; tail -20 $WK/ug1.log; exit 1; }
 kc -n $NS get groupmemberships.identity.krateo.io -o name | wc -l | tr -d ' ' | grep -qx 2 && pass "chart rendered 2 GroupMemberships" || fail "chart did not create 2 GroupMemberships"
 waitfor 60 kc -n $NS wait --for=condition=Ready keycloakrealm.keycloak.ogen.krateo.io/$UG_REALM --timeout=5s && pass "realm $UG_REALM Ready" || { fail "realm $UG_REALM not Ready"; dump_crs keycloakrealm.keycloak.ogen.krateo.io; }
