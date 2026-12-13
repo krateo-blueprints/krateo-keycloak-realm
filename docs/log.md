@@ -9,6 +9,14 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-13 — `krateo.io/render-values`: core-provider can render the chart to record its images
+
+Chart.yaml names `render-values.yaml` (packaged; one placeholder `parentClient.redirectUris` on example.com) through the annotation
+`krateo.io/render-values`, which core-provider >= 2.13.172 passes as user values when it renders the chart (core-provider#906), so the
+CompositionDefinition no longer reports `ChartImagesRecorded=NotRendered` for the refused defaults. The chart renders no image, so this
+is signal hygiene only; the defaults alone stay refused. `hack/check-render-values.py` packages the chart and requires the file in the
+package, a render with it with zero images, and the defaults refused with the redirectUris message.
+
 ## 2026-12-13 — 0.12.0: `users[].groups`, declared users get their group memberships
 
 **Why.** `users[]` renders a demo's personas but could not say which groups they are in, so each persona had to be added to a group by
