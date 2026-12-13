@@ -9,7 +9,10 @@ Packages the chart as the release does and requires:
     container or initContainer anywhere in the rendered objects: the chart renders only CRs, so the recorded set is empty);
   - control: the same package WITHOUT the file is refused with the parentClient.redirectUris message (so the file is what makes the
     render pass, not an accident of the defaults), and the file's values differ from the defaults.
-No --api-versions: core-provider's render serves no extra API, and the defaults need none of the gated kinds.
+Two arms, so the result does not depend on the APIs the cluster serves: none served, and every kind the chart gates on served (OIDCConfig,
+which changes the default render; GroupMembership, KeycloakClientEnablementConfiguration, KeycloakClientFlowBindingConfiguration, whose
+gates apply only with users[].groups, agentClientRequests or stepUpLadder, all off by default). The OIDCConfig arm must really render
+the OIDCConfig, or the arm proves nothing.
 Usage: hack/check-render-values.py   (from the repo root; needs helm and pyyaml)
 """
 import shutil, subprocess, sys, tarfile, tempfile
@@ -18,6 +21,9 @@ import yaml
 
 CHART = Path("helm/krateo-keycloak-realm")
 NAME = "krateo-keycloak-realm"
+GATED = ["oidc.authn.krateo.io/v1alpha1/OIDCConfig", "identity.krateo.io/v1alpha1/GroupMembership",
+         "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientEnablementConfiguration",
+         "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientFlowBindingConfiguration"]
 errors = []
 work = Path(tempfile.mkdtemp(prefix="render-values-"))
 
@@ -67,16 +73,24 @@ try:
         defaults = yaml.safe_load((pkg / "values.yaml").read_text())
         if not isinstance(values, dict) or values == defaults or values.get("parentClient") == defaults.get("parentClient"):
             errors.append("the render-values file must be a map that differs from the defaults (it supplies parentClient.redirectUris)")
-        rc, out, err = helm("template", "r", str(pkg), "-f", str(pkg / rel))
-        docs = [d for d in yaml.safe_load_all(out) if d] if rc == 0 else []
-        if rc != 0 or not docs:
-            errors.append(f"the packaged chart does not render with {rel}: rc={rc} {err.strip()[:300]}")
-        else:
+        arms = {"no extra API served": [], "every gated API served": [x for api in GATED for x in ("--api-versions", api)]}
+        kinds = {}
+        for arm, extra in arms.items():
+            rc, out, err = helm("template", "r", str(pkg), "-f", str(pkg / rel), *extra)
+            docs = [d for d in yaml.safe_load_all(out) if d] if rc == 0 else []
+            if rc != 0 or not docs:
+                errors.append(f"[{arm}] the packaged chart does not render with {rel}: rc={rc} {err.strip()[:300]}")
+                continue
+            kinds[arm] = sorted(d["kind"] for d in docs)
             found = [f"{d['kind']}{p}" for d in docs for p in images(d)]
             if found:
-                errors.append(f"the render yields container images/containers: {found[:5]}")
+                errors.append(f"[{arm}] the render yields container images/containers: {found[:5]}")
             else:
-                print(f"render-values: {rel} is packaged; the render has {len(docs)} objects and zero images")
+                print(f"render-values: {rel} is packaged; [{arm}] {len(docs)} objects, zero images")
+        if len(kinds) == 2:
+            a, b = kinds.values()
+            if "OIDCConfig" in a or "OIDCConfig" not in b or sorted(b) != sorted(a + ["OIDCConfig"]):
+                errors.append(f"the arms must differ by exactly the OIDCConfig (served only in the second): {sorted(set(a) ^ set(b))}")
         # control: without the file the defaults alone are refused, with the specific message
         rc, _, err = helm("template", "r", str(pkg))
         if rc == 0:
