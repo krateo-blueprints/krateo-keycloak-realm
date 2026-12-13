@@ -158,7 +158,12 @@ groups:
 # is authoritative: a group removed from it deletes that GroupMembership, and identity-lifecycle removes the user from
 # the group in Keycloak (so does an uninstall). It needs identityLifecycle.enabled, identityLifecycle.baseURL and the
 # GroupMembership kind served (identity-lifecycle's CRDs); the render fails, naming the key, when any is missing or a
-# group is undeclared, empty or listed twice. Do not also give a users[] user a GroupMembership of your own.
+# group is undeclared, empty or listed twice.
+# While sign-in is restricted by group (oidcConfig.enabled with the portal client, admitting oidcConfig.allowedGroups, or every
+# name in groups[] when that is empty) a user with NO `groups` key, or whose groups include none of the admitted ones, is refused at
+# render: it could never sign in.
+# `groups: []` is the explicit opt-out for a user whose membership is managed elsewhere (the joiner flow); it renders no
+# GroupMembership and none of the identityLifecycle preconditions apply. Do not also give a users[] user a GroupMembership of your own.
 # identity-lifecycle's controller must be allowed to read the identity-lifecycle Secret in this release's namespace,
 # through its identityProvider.secretRefs (preferred: exactly that Secret) or secretNamespaces; without that the
 # memberships never become Ready ("secrets ... is forbidden").
@@ -171,7 +176,7 @@ users: []
 #    email: ada@example.com
 #    emailVerified: true          # optional
 #    enabled: true                # optional, default true
-#    groups:                      # optional; names from groups[]; authoritative (see above)
+#    groups:                      # required while sign-in is group-restricted; [] opts out (see above)
 #      - tenants
 
 # The realm's declarative user profile: which user attributes exist and who may see or change them.

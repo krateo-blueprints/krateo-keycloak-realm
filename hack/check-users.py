@@ -11,7 +11,7 @@ import yaml
 
 CHART = Path("helm/krateo-keycloak-realm")
 BASE = ["--set", "parentClient.redirectUris[0]=https://x/auth"]
-USERS = ["--set-json", 'users=[{"username":"ada","name":"persona-a","email":"ada@example.invalid","emailVerified":true},{"username":"bob","enabled":false}]']
+USERS = ["--set-json", 'users=[{"username":"ada","name":"persona-a","email":"ada@example.invalid","emailVerified":true,"groups":[]},{"username":"bob","enabled":false,"groups":[]}]']
 
 
 def render(extra):

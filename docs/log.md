@@ -9,6 +9,17 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-13 — 0.13.0: a `users[]` entry without `groups` fails the render (BREAKING)
+
+**Why.** The realm admits at sign-in only members of `oidcConfig.allowedGroups` (every name in `groups[]` when empty), so a declared user in
+no group renders fine and can never sign in; nothing said so until the first refused login.
+
+**BREAKING for `users[]` entries without a `groups` key, and for entries whose non-empty `groups` hold no admitted group (`tenants` alone under the default `allowedGroups`)**, while `oidcConfig.enabled` and `parentClient.enabled` hold and at least one
+group is admitted: the render fails, naming the user, the realm and the admitted groups (for the second case also the user's groups). `groups: []` is exempt from both. **Migrate:** add one of the admitted groups, or
+set `groups: []` for a user whose membership is managed elsewhere (it renders no GroupMembership and needs no identityLifecycle or
+baseURL). With oidcConfig off the key stays optional. No new value, no schema change; the 0.12.0 render of any `users[]` that
+still renders is byte-identical (checked in `hack/check-user-groups.py`).
+
 ## 2026-12-13 — 0.12.0: `users[].groups`, declared users get their group memberships
 
 **Why.** `users[]` renders a demo's personas but could not say which groups they are in, so each persona had to be added to a group by
