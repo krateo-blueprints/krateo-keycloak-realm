@@ -34,6 +34,18 @@ configurationRef:
 {{- . | lower | replace "_" "-" | replace " " "-" | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
+{{- /* The object name of the GroupMembership for (user, group) of users[].groups: a readable prefix (realm-user-group,
+lowercased, every character outside [a-z0-9-] folded to "-", at most 54 characters) and "-" and the first 8 hex digits of
+sha256 over the RAW realm, username and group. Always hashed, never "hashed only when truncated": the prefix cannot tell
+user "a-b" in group "c" from user "a" in group "b-c", nor "Ada" from "ada", nor two long names cut at the same place,
+and the hash of the raw triple can. 54 + "-" + 8 = 63, a valid DNS-1123 label. Input: dict realm, username, group. */ -}}
+{{- define "kr.membershipName" -}}
+{{- $hash := printf "%s\x00%s\x00%s" .realm .username .group | sha256sum | trunc 8 -}}
+{{- $slug := regexReplaceAll "[^a-z0-9-]+" (printf "%s-%s-%s" .realm .username .group | lower) "-" -}}
+{{- $prefix := regexReplaceAll "-+$" ($slug | trimPrefix "-" | trunc 54) "" -}}
+{{- if $prefix -}}{{ $prefix }}-{{ $hash }}{{- else -}}{{ $hash }}{{- end -}}
+{{- end -}}
+
 {{- /* A simple Go duration (h, m, s only, as values.schema.json restricts it) in seconds. */ -}}
 {{- define "kr.durationSeconds" -}}
 {{- $d := . -}}
@@ -45,6 +57,41 @@ configurationRef:
 
 {{- define "kr.check" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
+{{- /* users[].groups renders one identity-lifecycle GroupMembership per (user, group). Every precondition fails the render,
+naming the key: a skipped membership would leave a persona without the group and nothing would say so. Only when at least
+one user declares a group, so a release without any renders exactly as before. */ -}}
+{{- $declared := dict -}}
+{{- range $v.groups -}}{{- $_ := set $declared .name true -}}{{- end -}}
+{{- $withGroups := list -}}
+{{- range $v.users -}}
+{{- if .groups -}}
+{{- $withGroups = append $withGroups . -}}
+{{- $u := . -}}
+{{- $seenG := dict -}}
+{{- range .groups -}}
+{{- if hasKey $seenG . -}}
+{{- fail (printf "users[%s].groups: %q is listed twice (one membership per group; remove the duplicate). A render check rather than uniqueItems in values.schema.json, which a Kubernetes CRD refuses" $u.username .) -}}
+{{- end -}}
+{{- $_ := set $seenG . true -}}
+{{- if not (hasKey $declared .) -}}
+{{- fail (printf "users[%s].groups: %q is not declared in groups[] (declared: %s); a membership of an undeclared group would wait forever. Add it to groups[] or remove it here" $u.username . (keys $declared | sortAlpha | join ", ")) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $withGroups -}}
+{{- $names := list -}}{{- range $withGroups -}}{{- $names = append $names .username -}}{{- end -}}
+{{- if not $v.identityLifecycle.enabled -}}
+{{- fail (printf "users[].groups (set on %s) needs identityLifecycle.enabled: the GroupMemberships authenticate with identity-lifecycle's client and Secret, which are rendered only then" (join ", " $names)) -}}
+{{- end -}}
+{{- if not $v.identityLifecycle.baseURL -}}
+{{- fail (printf "users[].groups (set on %s) needs identityLifecycle.baseURL: the base URL of the Keycloak the GroupMembership controller calls (the admin API, e.g. http://keycloak-service.keycloak-system.svc:8080 in cluster); this chart cannot derive it" (join ", " $names)) -}}
+{{- end -}}
+{{- $gmApi := "identity.krateo.io/v1alpha1/GroupMembership" -}}
+{{- if not ($.Capabilities.APIVersions.Has $gmApi) -}}
+{{- fail (printf "users[].groups needs the kind %s, which this cluster does not serve: install identity-lifecycle (its CRDs chart) first. For an offline render (helm template) pass --api-versions %s" $gmApi $gmApi) -}}
+{{- end -}}
+{{- end -}}
 {{- /* Keycloak stores the realm's event types and listeners as sets, and the KOG compares them as
 sets: a duplicate here never matches what Keycloak returns, so the realm would be re-PUT and never
 converge. Refuse it at render, naming the key and the value. A render check rather than uniqueItems

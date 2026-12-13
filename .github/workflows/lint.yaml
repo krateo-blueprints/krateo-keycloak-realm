@@ -80,6 +80,8 @@ jobs:
           python3 hack/check-userprofile.py
           # realm.loginTheme / emailTheme: rendered only when set, and declared by the released KOG 0.20.0 KeycloakRealm schema
           python3 hack/check-realm-themes.py
+          # users[].groups: one GroupMembership per (user, group), every precondition fails the render, names unique, update path
+          python3 hack/check-user-groups.py
 
   lint:
     runs-on: ubuntu-latest

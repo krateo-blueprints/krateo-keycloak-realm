@@ -1,0 +1,83 @@
+{
+ "description": "A GroupMembershipSpec defines a membership of a user in a group of the\nidentity provider (Keycloak).",
+ "properties": {
+  "group": {
+   "description": "Group: the name of the identity-provider group, matched exactly and\nresolved to its id on every observation. The group may not exist yet:\nthe controller waits for it (phase WaitingForGroup).",
+   "minLength": 1,
+   "type": "string"
+  },
+  "identityProvider": {
+   "description": "IdentityProvider: connection and credentials of the identity-provider\nadmin API, the same shape as UserLifecycle spec.identityProvider. The\nclient needs realm-management `view-users` and `manage-users`, the\nroles the UserLifecycle hook already uses.",
+   "properties": {
+    "baseURL": {
+     "description": "BaseURL: base URL of the identity provider (e.g. `https://sso.example.com`).",
+     "type": "string"
+    },
+    "clientID": {
+     "description": "ClientID: id of the service-account-enabled client used to call the\nprovider admin API (client_credentials grant).",
+     "type": "string"
+    },
+    "clientSecretRef": {
+     "description": "ClientSecretRef: reference to the secret key holding the client secret.",
+     "properties": {
+      "key": {
+       "description": "The key to select.",
+       "type": "string"
+      },
+      "name": {
+       "description": "Name of the referenced object.",
+       "type": "string"
+      },
+      "namespace": {
+       "description": "Namespace of the referenced object.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "key",
+      "name",
+      "namespace"
+     ],
+     "type": "object",
+     "additionalProperties": false
+    },
+    "insecure": {
+     "description": "Insecure: skip TLS verification (useful with hand made SSL certs, default: false).",
+     "type": "boolean"
+    },
+    "realm": {
+     "description": "Realm: the realm the user belongs to.",
+     "type": "string"
+    },
+    "type": {
+     "default": "keycloak",
+     "description": "Type: the identity provider type. Only `keycloak` is supported.",
+     "enum": [
+      "keycloak"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "baseURL",
+    "clientID",
+    "clientSecretRef",
+    "realm"
+   ],
+   "type": "object",
+   "additionalProperties": false
+  },
+  "username": {
+   "description": "Username: the identity-provider username, matched exactly. The user\nmay not exist yet: the controller waits for it (phase WaitingForUser).",
+   "minLength": 1,
+   "type": "string"
+  }
+ },
+ "required": [
+  "group",
+  "identityProvider",
+  "username"
+ ],
+ "type": "object",
+ "additionalProperties": false
+}

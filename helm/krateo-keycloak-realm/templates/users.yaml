@@ -35,4 +35,33 @@ spec:
   {{- if hasKey . "emailVerified" }}
   emailVerified: {{ .emailVerified }}
   {{- end }}
+{{- $user := . }}
+{{- /* users[].groups: one GroupMembership per (user, group), authoritative and UNLIKE the user above NOT kept: a group removed
+     from values deletes its membership (identity-lifecycle's controller then removes the user from the group in Keycloak),
+     and so does an uninstall. spec.username and spec.group are immutable, so a changed group is a different object, which
+     Helm creates and deletes: that is the update path. The user label lets a UserLifecycle (leaver) delete them too.
+     kr.check has already refused an undeclared group, a disabled identityLifecycle, an empty baseURL and an unserved kind. */}}
+{{- range .groups }}
+---
+apiVersion: identity.krateo.io/v1alpha1
+kind: GroupMembership
+metadata:
+  name: {{ include "kr.membershipName" (dict "realm" $v.realm.name "username" $user.username "group" .) }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $ | nindent 4 }}
+    identity.krateo.io/user: {{ $user.username | quote }}
+spec:
+  username: {{ $user.username | quote }}
+  group: {{ . | quote }}
+  identityProvider:
+    type: keycloak
+    baseURL: {{ $v.identityLifecycle.baseURL | quote }}
+    realm: {{ $v.realm.name | quote }}
+    clientID: {{ $v.identityLifecycle.clientId | quote }}
+    clientSecretRef:
+      name: {{ $v.identityLifecycle.secret.name | quote }}
+      key: {{ $v.identityLifecycle.secret.key | quote }}
+      namespace: {{ $.Release.Namespace | quote }}
+{{- end }}
 {{- end }}

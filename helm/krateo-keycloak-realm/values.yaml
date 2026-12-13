@@ -132,7 +132,9 @@ realm:
       passwordKey: password
       clientSecretKey: clientSecret
 
-# Realm groups (top level). Membership is managed by the joiner flow, never here.
+# Realm groups (top level). This declares the groups, not who is in them. Membership comes from one of two places, and a
+# user must come from exactly one: users the joiner flow creates get theirs from identity-lifecycle's GroupMembership;
+# users declared in users[] below get theirs from users[].groups (also a GroupMembership, rendered by this chart).
 # Names are emitted verbatim in the token's `groups` claim and become the user's Kubernetes groups, with
 # no mapping layer in between. They must therefore match the RBAC subjects: on Krateo, admins, devs and
 # sre (bound by the portal's RBAC), plus tenants for tenant self-service. They must not start with "/"
@@ -148,7 +150,12 @@ groups:
 # Each renders a KeycloakUser with helm.sh/resource-policy: keep, and the chart's deletionPolicy
 # (default orphan) applies to the Keycloak user, so neither an uninstall nor a feature-off deletes a
 # person. Real email addresses belong ONLY in a private values file, never in a chart default.
-# Group membership is not set here: identity-lifecycle's GroupMembership manages it.
+# Group membership: users[].groups lists group names (each declared in groups[] above), and the chart renders one
+# identity-lifecycle GroupMembership per (user, group) in the release namespace. UNLIKE the user, which is kept, the list
+# is authoritative: a group removed from it deletes that GroupMembership, and identity-lifecycle removes the user from
+# the group in Keycloak (so does an uninstall). It needs identityLifecycle.enabled, identityLifecycle.baseURL and the
+# GroupMembership kind served (identity-lifecycle's CRDs); the render fails, naming the key, when any is missing or a
+# group is undeclared, empty or listed twice. Do not also give a users[] user a GroupMembership of your own.
 users: []
 #  - username: ada                # required; the Keycloak username, unique, case-insensitive
 #    name: persona-ada            # optional KeycloakUser OBJECT name; set it to adopt an existing CR in
@@ -158,6 +165,7 @@ users: []
 #    email: ada@example.com
 #    emailVerified: true          # optional
 #    enabled: true                # optional, default true
+#    groups: [tenants]            # optional; names from groups[]; authoritative (see above)
 
 # The realm's declarative user profile: which user attributes exist and who may see or change them.
 # Keycloak keeps ONE profile per realm, so this chart owns it whole. It is rendered as Keycloak's own
@@ -264,6 +272,12 @@ identityLifecycle:
   secret:
     name: identity-lifecycle-idp
     key: clientSecret
+  # Base URL of the Keycloak admin API that identity-lifecycle's controllers call, written into the GroupMembership of
+  # each users[].groups entry (spec.identityProvider.baseURL), e.g. http://keycloak-service.keycloak-system.svc:8080.
+  # The chart cannot derive it: the only Keycloak URL it holds, oidcConfig.keycloakUrl, is the public one (and is
+  # optional), while this is whatever identity-lifecycle's own accessRequest.keycloak.url is set to. Empty is fine
+  # unless a user declares groups, which then fails the render.
+  baseURL: ""
   roleClientId: realm-management
   roles:
     - manage-users

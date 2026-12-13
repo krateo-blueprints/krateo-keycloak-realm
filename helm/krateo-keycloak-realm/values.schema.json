@@ -660,6 +660,12 @@
               "default": false
             }
           }
+        },
+        "baseURL": {
+          "type": "string",
+          "title": "Keycloak base URL",
+          "description": "Base URL of the Keycloak the identity-lifecycle controllers call (the admin API), written into each GroupMembership of users[].groups, e.g. http://keycloak-service.keycloak-system.svc:8080. Required (the render fails) when a user declares groups; empty otherwise.",
+          "default": ""
         }
       }
     },
@@ -866,6 +872,14 @@
             "description": "KeycloakUser object name; set it to adopt an existing CR in place. Default <realm>-<username>.",
             "maxLength": 63,
             "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+          },
+          "groups": {
+            "type": "array",
+            "description": "Realm groups (names, exactly as in the top-level groups[]) this user is a member of: one identity-lifecycle GroupMembership each, authoritative (a group removed here removes the membership). Needs identityLifecycle.enabled and identityLifecycle.baseURL. Unique: a duplicate fails the render (a render check, not uniqueItems, which a Kubernetes CRD refuses).",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         }
       }

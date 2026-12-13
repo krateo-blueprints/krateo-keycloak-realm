@@ -19,8 +19,9 @@ The chart renders, in the release namespace:
   (`ideClient`, `hermesClient`), and anonymous registration for personal agents (`agentRegistration`), plus a code-less client that names the
   landing page of emailed account-action links (`emailActionsClient`, on by default with the portal client).
 
-Users and group memberships are deliberately **not** declared here: they belong to whoever runs the
-joiner flow. Two writers on one user or membership fight forever.
+Users and group memberships of people who join through the joiner flow are deliberately **not** declared here: they belong to
+identity-lifecycle. Only the users listed in `users[]` (a demo's personas) are this chart's, and their memberships come from
+`users[].groups`. A user must come from one place only: two writers on one user or membership fight forever.
 
 Three properties are enforced by the templates and by CI gates in `hack/`:
 
