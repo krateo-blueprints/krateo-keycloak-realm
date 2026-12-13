@@ -30,6 +30,9 @@ KOGV=${KOG_VERSION:-0.20.0}
 KC_IMAGE=${KC_IMAGE:-ghcr.io/krateo-blueprints/krateo-keycloak:26.6.3-0.1.0@sha256:9fd9eb78e2433757397a202d98e7ca4340f2a6b9e5f75144a33b964763ba6845}
 OASGENV=${OASGEN_VERSION:-1.11.0} AUTHNV=${AUTHN_VERSION:-0.62.0} SNOWV=${SNOWPLOW_VERSION:-1.12.90} KCCHARTV=${KC_CHART_VERSION:-0.4.2}
 ESOV=${ESO_VERSION:-2.15.0}
+# identity-lifecycle, the RELEASED charts at the version the installer pins (krateo-platformops/installer chart/files/component-pins.min.yaml,
+# identity-lifecycle-crd and identity-lifecycle), for the users[].groups arm.
+ILV=${IDENTITY_LIFECYCLE_VERSION:-0.8.1}
 NS=krateo-system
 THEMED_REALM=themed CONTROL_REALM=themecontrol REALM_CR=krateo
 # The public hostname is an https URL (the keycloak chart's schema requires it); nothing serves it here. Keycloak runs
@@ -58,6 +61,8 @@ cleanup() {
     kc -n $NS logs deploy/authn --tail=300 > $OUT/authn.log 2>&1
     for c in clientflowbinding authenticationflow client; do kc -n $NS logs deploy/keycloak-config-kog-$c-controller --tail=150 > $OUT/rdc-$c.log 2>&1; done
     kc -n $NS logs deploy/snowplow --tail=100 > $OUT/snowplow.log 2>&1
+    kc -n $NS logs deploy/identity-lifecycle-controller --tail=300 > $OUT/identity-lifecycle.log 2>&1
+    kc -n $NS get groupmemberships.identity.krateo.io -o yaml 2>/dev/null | grep -v -i secret > $OUT/groupmemberships.yaml
     kc -n $NS get keycloakclientflowbinding -o yaml 2>/dev/null | grep -v -i secret > $OUT/binding.yaml
     kc -n $NS logs deploy/oasgen-provider --tail=200 > $OUT/oasgen.log 2>&1
     kind delete cluster --name $NAME --kubeconfig "$KCFG" 2>&1 | tail -2
@@ -99,6 +104,7 @@ pull oci://ghcr.io/krateo-blueprints/charts/keycloak-operator $KCCHARTV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak $KCCHARTV
 pull oci://ghcr.io/external-secrets/charts/external-secrets $ESOV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOGV
+pull $P/identity-lifecycle-crds $ILV; pull $P/identity-lifecycle $ILV
 stamp_chart "$CHART" $WK/chart-on 0.11.0-ci
 
 step "namespaces, ESO"
@@ -248,6 +254,56 @@ for t in keycloakuser keycloakidentityprovider; do
     && pass "$t fixtures Ready" || { fail "$t fixtures not Ready"; dump_crs $t.keycloak.ogen.krateo.io; }
 done
 
+step "users[].groups: identity-lifecycle $ILV (released charts) and a realm released from THIS chart with declared users"
+UG_REALM=usergroups UG_USER=ug-member UG_CONTROL=ug-control UG_REL=user-groups
+hm install identity-lifecycle-crds ./identity-lifecycle-crds-$ILV.tgz -n $NS > $WK/il1.log 2>&1 && pass "identity-lifecycle-crds $ILV" || { fail "identity-lifecycle-crds"; tail $WK/il1.log; exit 1; }
+cat > $WK/ug-values.yaml <<YAML
+realm:
+  name: $UG_REALM
+configuration:
+  name: $UG_REL-admin
+parentClient:
+  redirectUris:
+    - $PORTAL_REDIRECT
+emailActionsClient:
+  enabled: false
+oidcConfig:
+  enabled: false
+userProfile:
+  enabled: false
+identityLifecycle:
+  enabled: true
+  baseURL: $KC_SVC
+users:
+  - username: $UG_USER
+    firstName: Group
+    lastName: Member
+    email: $UG_USER@example.test
+    emailVerified: true
+    groups:
+      - tenants
+      - devs
+  - username: $UG_CONTROL
+    firstName: Group
+    lastName: Control
+    email: $UG_CONTROL@example.test
+    emailVerified: true
+YAML
+# The same values with devs removed from the user's list: the update path.
+sed '/^      - devs$/d' $WK/ug-values.yaml > $WK/ug-values-nodevs.yaml
+grep -c '^      - devs$' $WK/ug-values-nodevs.yaml | grep -qx 0 && grep -q '^      - tenants$' $WK/ug-values-nodevs.yaml || { fail "ug values edit"; exit 1; }
+hm install $UG_REL $WK/chart-on -n $NS -f $WK/ug-values.yaml > $WK/ug1.log 2>&1 && pass "krateo-keycloak-realm release $UG_REL (users[].groups)" || { fail "chart release $UG_REL"; tail -20 $WK/ug1.log; exit 1; }
+kc -n $NS get groupmemberships.identity.krateo.io -o name | wc -l | tr -d ' ' | grep -qx 2 && pass "chart rendered 2 GroupMemberships" || fail "chart did not create 2 GroupMemberships"
+waitfor 60 kc -n $NS wait --for=condition=Ready keycloakrealm.keycloak.ogen.krateo.io/$UG_REALM --timeout=5s && pass "realm $UG_REALM Ready" || { fail "realm $UG_REALM not Ready"; dump_crs keycloakrealm.keycloak.ogen.krateo.io; }
+waitfor 60 kc -n $NS wait --for=condition=Ready keycloakgroup.keycloak.ogen.krateo.io,keycloakuser.keycloak.ogen.krateo.io,keycloakclient.keycloak.ogen.krateo.io,keycloakserviceaccountrolemapping.keycloak.ogen.krateo.io -l app.kubernetes.io/instance=$UG_REL --timeout=5s \
+  && pass "groups, users, identity-lifecycle client and its role mapping Ready" || { fail "user-groups realm objects not Ready"; dump_crs keycloakgroup.keycloak.ogen.krateo.io keycloakuser.keycloak.ogen.krateo.io keycloakclient.keycloak.ogen.krateo.io keycloakserviceaccountrolemapping.keycloak.ogen.krateo.io; }
+waitfor 60 kc -n $NS get secret identity-lifecycle-idp && pass "identity-lifecycle-idp Secret exists (ESO)" || { fail "identity-lifecycle-idp Secret missing"; kc -n $NS get externalsecret; exit 1; }
+# The controller reads the client Secret straight from the API server: grant exactly that Secret through secretRefs (the preferred grant).
+hm install identity-lifecycle ./identity-lifecycle-$ILV.tgz -n $NS \
+  --set "identityProvider.secretRefs[0].namespace=$NS" --set "identityProvider.secretRefs[0].name=identity-lifecycle-idp" > $WK/il2.log 2>&1 \
+  && pass "identity-lifecycle $ILV (secretRefs: identity-lifecycle-idp)" || { fail "identity-lifecycle chart"; tail $WK/il2.log; exit 1; }
+kc -n $NS rollout status deploy/identity-lifecycle-controller --timeout=300s >/dev/null && pass "identity-lifecycle controller Ready" || { fail "identity-lifecycle controller not Ready"; kc -n $NS get pods; kc -n $NS logs deploy/identity-lifecycle-controller --tail=40; exit 1; }
+
 step "port-forwards, acceptance"
 pf() { while true; do kc port-forward "$@" >/dev/null 2>&1; sleep 1; done; }
 pf -n keycloak-system svc/keycloak-service 18080:8080 &
@@ -255,8 +311,18 @@ pf -n $NS svc/authn 18082:8082 &
 pf -n $NS svc/mailpit 18025:8025 &
 waitfor 30 curl -sf http://127.0.0.1:18080/realms/krateo/.well-known/openid-configuration && pass "Keycloak reachable through the port-forward" || fail "Keycloak not reachable"
 waitfor 30 curl -sf http://127.0.0.1:18082/strategies && pass "authn reachable through the port-forward" || fail "authn not reachable"
+export UG_REALM UG_USER UG_CONTROL
 export KUBECONFIG=$KCFG NS KC_URL=http://127.0.0.1:18080 AUTHN_URL=http://127.0.0.1:18082 MAIL_URL=http://127.0.0.1:18025 \
        REALM=krateo THEMED_REALM=$THEMED_REALM CONTROL_REALM=$CONTROL_REALM CLIENT_ID=krateo-portal REDIRECT_URI="$PORTAL_REDIRECT" FLOW_ALIAS=$FLOW_ALIAS OIDC_CONFIG=keycloak
+step "users[].groups: membership in Keycloak, then devs removed from values"
+python3 -I -u $HERE/user-groups.py before 2>&1 | tee $OUT/user-groups.log
+[ "${PIPESTATUS[0]}" = 0 ] && pass "users[].groups before the upgrade" || fail "users[].groups before the upgrade"
+hm upgrade $UG_REL $WK/chart-on -n $NS -f $WK/ug-values-nodevs.yaml > $WK/ug2.log 2>&1 && pass "helm upgrade $UG_REL with devs removed" || { fail "helm upgrade $UG_REL"; tail -20 $WK/ug2.log; }
+python3 -I -u $HERE/user-groups.py after 2>&1 | tee -a $OUT/user-groups.log
+[ "${PIPESTATUS[0]}" = 0 ] && pass "users[].groups after the upgrade" || fail "users[].groups after the upgrade"
+if [ $FAILS != 0 ]; then kc -n $NS get groupmemberships.identity.krateo.io -o json | jq -r '.items[]|.metadata.name+" "+(.spec.group)+" "+((.status // {})|tostring|.[0:600])'; kc -n $NS logs deploy/identity-lifecycle-controller --tail=80; fi
+
+step "acceptance"
 timeout 1200 python3 -I -u $HERE/acceptance.py 2>&1 | tee $OUT/accept.log
 [ "${PIPESTATUS[0]}" = 0 ] && pass "acceptance" || fail "acceptance"
 echo "SUMMARY FAILS=$FAILS $(now)"

@@ -83,13 +83,18 @@ rest-dynamic-controller deployment.
 
 ### Group membership of declared users
 
-`users[].groups: [tenants]` makes a declared user a member of those realm groups. The chart renders one identity-lifecycle
+`users[].groups` (a list of group names, e.g. `tenants`) makes a declared user a member of those realm groups. The chart renders one identity-lifecycle
 `GroupMembership` per (user, group); identity-lifecycle's controller adds the user to the group in Keycloak (it waits for a user or
 group that does not exist yet). Needs `identityLifecycle.enabled`, `identityLifecycle.baseURL` (the Keycloak the controller calls),
 and identity-lifecycle's CRDs installed; the render fails, naming the key, otherwise. The list is authoritative: remove a group and
 that membership is deleted, which removes the user from the group (the user itself is kept). Change `groups` in values and
 `helm upgrade`; the membership of a changed group is a different object, created and deleted by Helm. Users who join through
 identity-lifecycle's joiner flow get their memberships from it, not from here.
+
+identity-lifecycle's controller must be allowed to read the Secret `identityLifecycle.secret.name` in this release's namespace,
+through its `identityProvider.secretRefs` (preferred: exactly that Secret) or `secretNamespaces`. Without that the memberships never
+become Ready. The end-to-end workflow installs the released identity-lifecycle with `secretRefs` and asserts the chain
+(`hack/e2e/user-groups.py`).
 
 ## The IDE client (MCP)
 

@@ -31,8 +31,12 @@ identity.krateo.io/v1alpha1/GroupMembership`). Uniqueness is a render check, not
 without groups renders byte-identically to 0.11.0 and needs none of this.
 
 **Check.** `hack/check-user-groups.py` (fields validated against identity-lifecycle's GroupMembership CRD, a snapshot in `hack/testdata`;
-every refusal; name uniqueness and length; the update path; the 0.11.0 regression). There is no end-to-end arm: the kind workflow does
-not run identity-lifecycle's controller.
+every refusal; name uniqueness and length; the update path; the 0.11.0 regression). The kind workflow also installs the released identity-lifecycle
+charts (0.8.1, the installer's pin) with `identityProvider.secretRefs` for the realm's Secret, releases a realm with one user in
+`tenants` and `devs` and one control user, and asserts through the Keycloak admin API that the user is in both groups and the control
+in none, that each GroupMembership is Ready with member=true, and, after an upgrade removing `devs`, that its object is gone and the
+user left `devs` but stays in `tenants`. identity-lifecycle's controller needs `get` on the realm chart's Secret in the release
+namespace (`identityProvider.secretRefs`, preferred, or `secretNamespaces`), or the memberships never become Ready.
 
 ## 2026-12-12 — 0.11.0: `realm.loginTheme` and `realm.emailTheme`
 

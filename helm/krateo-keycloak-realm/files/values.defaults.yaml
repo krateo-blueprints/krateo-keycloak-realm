@@ -159,6 +159,9 @@ groups:
 # the group in Keycloak (so does an uninstall). It needs identityLifecycle.enabled, identityLifecycle.baseURL and the
 # GroupMembership kind served (identity-lifecycle's CRDs); the render fails, naming the key, when any is missing or a
 # group is undeclared, empty or listed twice. Do not also give a users[] user a GroupMembership of your own.
+# identity-lifecycle's controller must be allowed to read the identity-lifecycle Secret in this release's namespace,
+# through its identityProvider.secretRefs (preferred: exactly that Secret) or secretNamespaces; without that the
+# memberships never become Ready ("secrets ... is forbidden").
 users: []
 #  - username: ada                # required; the Keycloak username, unique, case-insensitive
 #    name: persona-ada            # optional KeycloakUser OBJECT name; set it to adopt an existing CR in
@@ -168,7 +171,8 @@ users: []
 #    email: ada@example.com
 #    emailVerified: true          # optional
 #    enabled: true                # optional, default true
-#    groups: [tenants]            # optional; names from groups[]; authoritative (see above)
+#    groups:                      # optional; names from groups[]; authoritative (see above)
+#      - tenants
 
 # The realm's declarative user profile: which user attributes exist and who may see or change them.
 # Keycloak keeps ONE profile per realm, so this chart owns it whole. It is rendered as Keycloak's own
