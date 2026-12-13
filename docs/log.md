@@ -9,6 +9,35 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-13 — 0.12.0: `users[].groups`, declared users get their group memberships
+
+**Why.** `users[]` renders a demo's personas but could not say which groups they are in, so each persona had to be added to a group by
+hand or by a hand-made GroupMembership, and a persona signed in with no `groups` claim and no RBAC.
+
+**What.** `users[].groups` (group names, each declared in `groups[]`) renders one identity-lifecycle `GroupMembership` per (user,
+group) in the release namespace: `spec.username` / `spec.group`, `spec.identityProvider` from the identity-lifecycle client and Secret
+this chart already renders, label `identity.krateo.io/user` (so a UserLifecycle's leaver deletes them), and NO keep policy: the list
+is authoritative, a group removed from values removes the membership, while the KeycloakUser stays. `spec.username` and `spec.group`
+are immutable in the CRD, so a changed group is a new object that Helm creates and deletes. The name is `<realm>-<user>-<group>`
+lowercased and sanitised, cut to 54 characters, plus the first 8 hex digits of a sha256 over the raw triple (always, not only when
+cut: the readable part alone cannot tell user `a-b` in `c` from user `a` in `b-c`).
+
+**New value.** `identityLifecycle.baseURL` (default `""`): the Keycloak admin base URL the controller calls. The chart cannot derive
+it: `oidcConfig.keycloakUrl` is the public URL and optional, and the installer wires identity-lifecycle's own URL separately.
+
+**Fails, never skips.** With at least one user declaring groups: `identityLifecycle.enabled` false, an empty `baseURL`, a group not in
+`groups[]`, a duplicate group, an empty group name, or the GroupMembership kind not served (offline: `--api-versions
+identity.krateo.io/v1alpha1/GroupMembership`). Uniqueness is a render check, not `uniqueItems`, which a Kubernetes CRD refuses. A user
+without groups renders byte-identically to 0.11.0 and needs none of this.
+
+**Check.** `hack/check-user-groups.py` (fields validated against identity-lifecycle's GroupMembership CRD, a snapshot in `hack/testdata`;
+every refusal; name uniqueness and length; the update path; the 0.11.0 regression). The kind workflow also installs the released identity-lifecycle
+charts (0.8.1, the installer's pin) with `identityProvider.secretRefs` for the realm's Secret, releases a realm with one user in
+`tenants` and `devs` and one control user, and asserts through the Keycloak admin API that the user is in both groups and the control
+in none, that each GroupMembership is Ready with member=true, and, after an upgrade removing `devs`, that its object is gone and the
+user left `devs` but stays in `tenants`. identity-lifecycle's controller needs `get` on the realm chart's Secret in the release
+namespace (`identityProvider.secretRefs`, preferred, or `secretNamespaces`), or the memberships never become Ready.
+
 ## 2026-12-12 — 0.11.0: `realm.loginTheme` and `realm.emailTheme`
 
 **Why.** The Krateo Keycloak image ships a `krateo` login and email theme; a realm only uses it when its `loginTheme` and `emailTheme`
