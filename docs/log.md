@@ -136,7 +136,7 @@ prunes or misses constraints).
 
 ## 2026-11-30 — 0.7.2: default groups are Krateo's RBAC names; sign-in admits admins, devs and sre
 
-**Why.** On krateo-057 a Keycloak user in the old default `platform-admins` was admitted but had no permissions: no RBAC
+**Why.** On a shared GKE test cluster a Keycloak user in the old default `platform-admins` was admitted but had no permissions: no RBAC
 binds that group, so the portal answered Forbidden on `layouts.widgets.templates.krateo.io`. Group names are emitted verbatim
 in the `groups` claim and become the user's Kubernetes groups, so the defaults must be the names Krateo's RBAC binds.
 
@@ -246,7 +246,7 @@ object changes.
 
 ## 2026-11-14 — `parentClient.redirectUris` is the frontend's callback (docs)
 
-Found while planning a path-mode install (krateo-057): the portal client's redirect URI is the portal
+Found while planning a path-mode install (on a shared GKE test cluster): the portal client's redirect URI is the portal
 **frontend's** OIDC callback page, which hands the code to authn; authn never receives the browser
 redirect. With host-based exposure `https://<portal host>/auth?kind=oidc` reaches the frontend (authn
 has its own host). With path-based exposure authn is routed at `/auth` on the same host, so that URL
