@@ -82,6 +82,8 @@ jobs:
           python3 hack/check-realm-themes.py
           # users[].groups: one GroupMembership per (user, group), every precondition fails the render, names unique, update path
           python3 hack/check-user-groups.py
+          # krateo.io/render-values: the packaged file renders the chart (zero images) and the defaults alone stay refused
+          python3 hack/check-render-values.py
 
   lint:
     runs-on: ubuntu-latest
