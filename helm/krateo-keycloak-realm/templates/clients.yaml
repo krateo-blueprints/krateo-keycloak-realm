@@ -52,7 +52,7 @@ spec:
       protocolMapper: oidc-group-membership-mapper
       consentRequired: false
       config:
-        full.path: "false"
+        full.path: {{ ternary "true" "false" (eq (toString $v.groupsFullPath) "true") | quote }}
         claim.name: {{ $c.groupsClaim | default "groups" | quote }}
         id.token.claim: "true"
         access.token.claim: "true"

@@ -84,6 +84,8 @@ jobs:
           python3 hack/check-user-groups.py
           # krateo.io/render-values: the packaged file renders the chart (zero images) and the defaults alone stay refused
           python3 hack/check-render-values.py
+          # groupsFullPath: ONE value sets full.path on every group-membership mapper (text count = object count = listed sites), default false, true everywhere, allowedGroups follow
+          python3 hack/check-groups-full-path.py
 
   lint:
     runs-on: ubuntu-latest

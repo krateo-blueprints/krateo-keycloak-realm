@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""CI gate: groupsFullPath is ONE realm-wide value that sets full.path on EVERY oidc-group-membership-mapper the chart renders.
+
+WHY. With nested groups two groups called `dev` under different parents both emit `dev` while full.path is "false", so an RBAC
+binding on `dev` would grant both. The chart used to hard-code "false" in five templates; a client left behind on "false" while the
+others emit paths is the ambiguity the single value removes.
+
+WHAT. A render with every group-mapper site on (portal, clients[], ideClient, hermesClient, the `mcp` scope) is read two ways: by
+grepping the rendered text for the mapper type, and by walking the objects. The two counts must agree and equal the sites this gate
+lists (CONTROL: a mapper added to a template without a site here fails it). Default values: every mapper has full.path "false" (and the
+render equals a render with groupsFullPath: false); true: every one has "true", and the OIDCConfig allowedGroups are full paths.
+SELF-TEST: a render with one mapper flipped back to the other value must fail the per-mapper check."""
+import shutil, subprocess, sys, tempfile
+from pathlib import Path
+import yaml
+
+CHART = Path("helm/krateo-keycloak-realm")
+MAPPER = "oidc-group-membership-mapper"
+# The sites, by the object that carries the mapper. One KeycloakClient each, plus the scope's KeycloakClientScopeProtocolMapper.
+SITES = ["KeycloakClient/krateo-portal", "KeycloakClient/svc", "KeycloakClient/krateo-ide", "KeycloakClient/hermes",
+         "KeycloakClientScopeProtocolMapper/groups"]
+BASE = ["--set", "parentClient.redirectUris[0]=https://x/auth", "--set", "ideClient.enabled=true", "--set", "hermesClient.enabled=true",
+        "--set", "mcp.audience=https://cmp.example.com/mcp", "--set", "oidcConfig.keycloakUrl=https://kc.example.com",
+        "--set-json", 'clients=[{"clientId":"svc","name":"Svc","redirectUris":["https://svc.example.com/cb"]}]',
+        "--api-versions", "oidc.authn.krateo.io/v1alpha1/OIDCConfig"]
+
+
+def render(*extra):
+    work = Path(tempfile.mkdtemp(prefix="groupsfullpath-"))
+    try:
+        dst = work / "c"
+        shutil.copytree(CHART, dst)
+        cy = dst / "Chart.yaml"
+        cy.write_text(cy.read_text().replace("CHART_VERSION", "0.0.0-ci"))
+        p = subprocess.run(["helm", "template", "r", str(dst), *BASE, *extra], capture_output=True, text=True)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if p.returncode != 0:
+        sys.exit(f"::error::render failed: {p.stderr.strip()[:500]}")
+    return p.stdout
+
+
+def mappers(text):
+    """{site: full.path} for every group mapper, read from the objects."""
+    out = {}
+    for d in (x for x in yaml.safe_load_all(text) if x):
+        s = d.get("spec", {})
+        if d["kind"] == "KeycloakClient":
+            for m in s.get("protocolMappers", []):
+                if m.get("protocolMapper") == MAPPER:
+                    out[f"KeycloakClient/{s['clientId']}"] = m["config"]["full.path"]
+        elif s.get("protocolMapper") == MAPPER:
+            out[f"{d['kind']}/{s['name']}"] = s["config"]["full.path"]
+    return out
+
+
+def problems(text, want):
+    errs = []
+    grep = text.count(MAPPER)  # the type name appears once per mapper in the rendered text
+    found = mappers(text)
+    if not (grep == len(found) == len(SITES)):
+        errs.append(f"mapper count: {grep} in the rendered text, {len(found)} walked as objects, {len(SITES)} sites listed in this gate "
+                    f"(a mapper added to a template needs a site here): {sorted(found)}")
+    if sorted(found) != sorted(SITES):
+        errs.append(f"sites differ: rendered {sorted(found)}, listed {sorted(SITES)}")
+    for k, v in sorted(found.items()):
+        if v != want:
+            errs.append(f"{k}: full.path {v!r}, want {want!r}")
+    return errs
+
+
+def allowed(text):
+    for d in (x for x in yaml.safe_load_all(text) if x):
+        if d["kind"] == "OIDCConfig":
+            return d["spec"].get("allowedGroups")
+    sys.exit("::error::no OIDCConfig rendered")
+
+
+fails = []
+default, off, on = render(), render("--set", "groupsFullPath=false"), render("--set", "groupsFullPath=true")
+if default != off:
+    fails.append("the default render differs from groupsFullPath=false")
+fails += [f"default: {e}" for e in problems(default, "false")]
+fails += [f"true: {e}" for e in problems(on, "true")]
+if allowed(default) != ["admins", "devs", "sre"] or allowed(on) != ["/admins", "/devs", "/sre"]:
+    fails.append(f"OIDCConfig allowedGroups: default {allowed(default)}, true {allowed(on)}")
+mixed = allowed(render("--set", "groupsFullPath=true", "--set-json", 'oidcConfig.allowedGroups=["admins","/org-a/dev"]'))
+if mixed != ["/admins", "/org-a/dev"]:
+    fails.append(f"allowedGroups with a name and a full path under true: {mixed}")
+bad = subprocess.run(["helm", "template", "r", str(CHART), "--set", "groupsFullPath=maybe", *BASE], capture_output=True, text=True)
+if bad.returncode == 0:
+    fails.append("groupsFullPath=maybe renders (the schema must refuse a non-boolean)")
+
+# The users[].groups admission check compares in the same form: under true, a user in an admitted group renders, a user in none fails,
+# with explicit allowedGroups as names and as full paths alike; false is the unchanged control.
+UG = ["--api-versions", "identity.krateo.io/v1alpha1/GroupMembership", "--set", "identityLifecycle.enabled=true",
+      "--set", "identityLifecycle.baseURL=http://kc:8080"]
+
+
+def user_renders(full, groups, allowed=None):
+    extra = ["--set", f"groupsFullPath={full}", "--set-json", 'users=[{"username":"ada","groups":%s}]' % str(groups).replace("'", '"')] + UG
+    if allowed is not None:
+        extra += ["--set-json", "oidcConfig.allowedGroups=" + str(allowed).replace("'", '"')]
+    work = Path(tempfile.mkdtemp(prefix="groupsfullpath-"))
+    try:
+        dst = work / "c"
+        shutil.copytree(CHART, dst)
+        cy = dst / "Chart.yaml"
+        cy.write_text(cy.read_text().replace("CHART_VERSION", "0.0.0-ci"))
+        return subprocess.run(["helm", "template", "r", str(dst), *BASE, *extra], capture_output=True, text=True).returncode == 0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+for full in ("false", "true"):
+    for allowed in (None, ["admins"], ["/admins"] if full == "true" else ["admins"]):
+        if not user_renders(full, ["admins"], allowed):
+            fails.append(f"groupsFullPath={full}, allowedGroups={allowed}: a user in an admitted group is refused")
+        if user_renders(full, ["tenants"], allowed):
+            fails.append(f"groupsFullPath={full}, allowedGroups={allowed}: a user in no admitted group renders")
+
+# SELF-TEST: flip one mapper per value and require the check to catch it.
+flipped = on.replace('full.path: "true"', 'full.path: "false"', 1)
+if not problems(flipped, "true"):
+    fails.append("SELF-TEST: a mapper left on full.path false went unnoticed under true")
+flipped = default.replace('full.path: "false"', 'full.path: "true"', 1)
+if not problems(flipped, "false"):
+    fails.append("SELF-TEST: a mapper on full.path true went unnoticed under the default")
+
+if fails:
+    print("\n".join("::error::" + f for f in fails))
+    sys.exit(1)
+print(f"groupsFullPath ok: {len(SITES)} group mappers ({', '.join(SITES)}); default false at all, true at all; text count = object count = sites")

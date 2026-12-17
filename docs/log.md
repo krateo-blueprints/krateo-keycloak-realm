@@ -9,6 +9,26 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-17 — 0.14.0: `groupsFullPath`, one value for the shape of every `groups` claim
+
+**Why.** Hierarchical groups (`/org-a/dev`, `/org-b/dev`) are coming. With `full.path: "false"`, hard-coded in five templates, both emit `dev`,
+so an RBAC binding on `dev` would grant both organisations.
+
+**What.** One boolean, `groupsFullPath` (default `false`), drives `full.path` on every `oidc-group-membership-mapper` the chart renders: the
+portal client, `clients[]`, `ideClient`, `hermesClient` and the `mcp` scope's `groups` mapper. No per-client override: a claim that is a name
+on one client and a path on another is exactly the ambiguity this removes. `oidcConfig.allowedGroups` (and, by default, the names in `groups[]`)
+are rendered into the OIDCConfig as `/name` while it is true, an entry that already starts with `/` staying as written, since authn matches the
+claim verbatim; the `users[].groups` admission check ignores that leading `/`. Declared in `values.schema.json` (closed) and
+`files/values.defaults.yaml`.
+
+**Compatibility.** Off by default: the default render differs from 0.13.0 only in a template comment. Flip it per install after its bindings
+match paths. The installer mirrors this chart's closed schema, so it must declare `groupsFullPath` before or with the pin.
+
+**Checked.** `hack/check-groups-full-path.py` (lint): the mapper count read from the rendered text equals the count of mapper objects equals the
+five listed sites, every one `"false"` by default and `"true"` with the value on, the OIDCConfig groups follow, a non-boolean is refused, and a
+mapper flipped back is caught (self-test). The kind end-to-end (`e2e-stepup-ladder`) realm sets `groupsFullPath: true` and reads the portal
+sign-in's id_token (check `n`): a member of `tenants` carries `/tenants`.
+
 ## 2026-12-13 — `krateo.io/render-values`: core-provider can render the chart to record its images
 
 Chart.yaml names `render-values.yaml` (packaged; placeholders on example.com for `parentClient.redirectUris` and `oidcConfig.keycloakUrl`, the latter so the render also passes where authn's OIDCConfig API is served) through the annotation

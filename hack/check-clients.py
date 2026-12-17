@@ -113,7 +113,7 @@ else:
         errs.append(f"krateo-ide: redirects must be loopback only: {s.get('redirectUris')}")
     g = mp.get("oidc-group-membership-mapper", {})
     if g.get("full.path") != "false" or g.get("access.token.claim") != "true" or g.get("claim.name") != "groups":
-        errs.append(f"krateo-ide: groups must be bare names in the access token: {g}")
+        errs.append(f"krateo-ide: groups must be bare names (the groupsFullPath default) in the access token: {g}")
     au = mp.get("oidc-audience-mapper", {})
     if au.get("included.custom.audience") != "https://cmp.example.com/mcp" or au.get("access.token.claim") != "true":
         errs.append(f"krateo-ide: the audience must be the configured value, in the access token: {au}")

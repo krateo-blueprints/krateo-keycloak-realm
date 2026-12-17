@@ -77,7 +77,8 @@ opt-out for a user whose membership is managed elsewhere (e.g. by identity-lifec
 {{- /* A non-empty list that holds no admitted group is as unable to sign in as a missing key. `groups: []` is exempt. */ -}}
 {{- if and $restricts .groups -}}
 {{- $any := false -}}
-{{- range .groups -}}{{- if has . $admitted -}}{{- $any = true -}}{{- end -}}{{- end -}}
+{{- $admittedNames := list -}}{{- range $admitted -}}{{- $admittedNames = append $admittedNames (trimPrefix "/" .) -}}{{- end -}}
+{{- range .groups -}}{{- if has . $admittedNames -}}{{- $any = true -}}{{- end -}}{{- end -}}
 {{- if not $any -}}
 {{- fail (printf "users[%s].groups [%s] contains no group admitted to sign in to %s (admitted: %s). Add one of them, or set groups: [] if its membership is managed elsewhere" .username (join ", " .groups) $v.realm.name (join ", " $admitted)) -}}
 {{- end -}}

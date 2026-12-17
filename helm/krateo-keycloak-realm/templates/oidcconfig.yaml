@@ -6,6 +6,11 @@
 {{- $issuer := printf "%s/realms/%s" $base $v.realm.name }}
 {{- $groups := $o.allowedGroups }}
 {{- if not $groups }}{{- range $v.groups }}{{- $groups = append $groups .name }}{{- end }}{{- end }}
+{{- /* authn matches allowedGroups against the groups claim verbatim: under groupsFullPath the claim holds paths, so a name becomes "/name" (an entry that already starts with "/" is a full path and stays as is). */ -}}
+{{- if eq (toString $v.groupsFullPath) "true" }}
+{{- $paths := list }}{{- range $groups }}{{- $paths = append $paths (ternary . (printf "/%s" .) (hasPrefix "/" .)) }}{{- end }}
+{{- $groups = $paths }}
+{{- end }}
 # authn's sign-in strategy for this realm. Every value comes from this chart's own client and groups.
 apiVersion: oidc.authn.krateo.io/v1alpha1
 kind: OIDCConfig

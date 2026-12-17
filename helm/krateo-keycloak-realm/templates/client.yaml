@@ -3,8 +3,8 @@
 {{- $c := $v.parentClient }}
 {{- if $c.enabled }}
 # The portal's OIDC client: public (the browser holds no secret), authorization code with PKCE S256
-# only, and a `groups` claim with bare group names (full.path "false": `tenants`, not `/tenants`),
-# which is what the portal's group-based authorization matches.
+# only, and a `groups` claim whose shape is the realm-wide groupsFullPath: bare names by default (`tenants`, not `/tenants`),
+# full paths when it is true. That claim is what the portal's group-based authorization matches.
 apiVersion: {{ $v.resourceGroup }}/v1
 kind: KeycloakClient
 metadata:
@@ -44,7 +44,7 @@ spec:
       protocolMapper: oidc-group-membership-mapper
       consentRequired: false
       config:
-        full.path: "false"
+        full.path: {{ ternary "true" "false" (eq (toString $v.groupsFullPath) "true") | quote }}
         claim.name: {{ $c.groupsClaim | quote }}
         id.token.claim: "true"
         access.token.claim: "true"
