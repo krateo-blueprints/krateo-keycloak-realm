@@ -55,6 +55,48 @@ realm:
   resetPasswordAllowed: true
   verifyEmail: true
   loginWithEmailAllowed: true
+  # Password policy and brute-force protection. NOTHING is set by default: an unset value renders nothing, so the
+  # realm keeps whatever Keycloak (or an administrator) holds and an existing install renders byte for byte as before.
+  # Needs a keycloak-config-kog whose KeycloakRealm declares the fields (the first release after 0.22.0 carrying
+  # them); the render fails, naming it, where the installed CRD lacks them. null (or 0) = unset.
+  # passwordPolicy renders Keycloak's expression, in this order, joined by " and ", e.g.
+  #   length(12) and upperCase(1) and lowerCase(1) and digits(1) and specialChars(1) and notUsername and notEmail
+  #   and passwordHistory(5) and forceExpiredPasswordChange(90)
+  # `extra` appends raw Keycloak policy expressions this chart has no key for (e.g. maxLength(64), regexPattern(...)).
+  # expireDays counts days from the password's creation. Unset values do not clear a policy an administrator set.
+  passwordPolicy:
+    minLength: 0
+    upperCase: 0
+    lowerCase: 0
+    digits: 0
+    specialChars: 0
+    notUsername: false
+    notEmail: false
+    # How many of the user's last passwords (the current one included) cannot be reused.
+    history: 0
+    # Days after which the password must be changed at the next sign-in.
+    expireDays: 0
+    extra: []
+  # Brute-force detection. enabled: null renders nothing at all (and the keys below must stay null/0); true or false
+  # renders bruteForceProtected, so false really switches it off again. The keys below apply only with enabled: true,
+  # and only the ones set are rendered; the rest keep Keycloak's own values (26.x: 30 failures, 60 s wait increment,
+  # 15 min maximum wait, 1000 ms and 60 s for quick failures, a 12 h window, no permanent lockout).
+  bruteForce:
+    enabled: null
+    # Failed logins in the window that lock the user.
+    failureFactor: 0
+    # Seconds of lockout added per failure cycle.
+    waitIncrementSeconds: 0
+    # Upper bound of a temporary lockout, in seconds.
+    maxFailureWaitSeconds: 0
+    minimumQuickLoginWaitSeconds: 0
+    quickLoginCheckMilliSeconds: 0
+    # Window after which the failure count resets, in seconds.
+    maxDeltaTimeSeconds: 0
+    # true: lock permanently at the first lockout. null: unset.
+    permanentLockout: null
+    # Temporary lockouts before the lockout turns permanent (Keycloak 26.1 and later); 0 = unset.
+    maxTemporaryLockouts: 0
   # Extra Keycloak realm attributes, string -> string (Keycloak stores attribute values as strings), e.g.
   # acr.loa.map for step-up authentication: '{"silver":1,"gold":2}'. adminEventsExpiration is owned by
   # events.expiration and refused here.

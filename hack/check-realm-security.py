@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""CI gate: realm.passwordPolicy and realm.bruteForce render Keycloak's policy expression and the brute-force fields into the
+KeycloakRealm only when set, change nothing while unset, refuse the combinations that would silently do nothing, and refuse to render
+against a KeycloakRealm CRD that does not declare the fields.
+
+WHY. The KOG's CRD prunes a field it does not declare, silently, and an omitted field must leave the realm's own value alone, so the
+default render must carry none of the ten keys and be byte-identical to a render with every new value spelled out as unset.
+
+WHAT. (1) default render: no key; equal to the render with the new values explicitly unset. (2) the baseline values render the expected
+expression, in order, and the expected brute-force keys, all declared with the right types by hack/testdata/keycloak-provider-kog-realm-
+password-fields.json (the realm.yaml asset of the KOG change that adds them). (3) enabled false renders bruteForceProtected false alone.
+(4) refusals: a brute-force detail without enabled true, a blank extra entry, a negative number, an unknown key (closed schema).
+(5) the CRD gate, on fake CRDs through a temporary template: a CRD lacking a field is refused naming it, one declaring all passes, an empty
+lookup (helm template, KOG not installed yet) passes. SELF-TESTS: the gate must refuse the snapshot minus a key, so a check that reads
+nothing cannot pass."""
+import copy, json, shutil, subprocess, sys, tempfile
+from pathlib import Path
+import yaml
+
+CHART = Path("helm/krateo-keycloak-realm")
+SNAP = json.loads(Path("hack/testdata/keycloak-provider-kog-realm-password-fields.json").read_text())["properties"]
+KEYS = set(SNAP)
+BASE = ["--set", "parentClient.redirectUris[0]=https://x/auth"]
+EXPR = ("length(12) and upperCase(1) and lowerCase(1) and digits(1) and specialChars(1) and notUsername and notEmail "
+        "and passwordHistory(5) and forceExpiredPasswordChange(90)")
+errors = []
+
+work = Path(tempfile.mkdtemp(prefix="realmsec-"))
+dst = work / "c"
+shutil.copytree(CHART, dst)
+cy = dst / "Chart.yaml"
+cy.write_text(cy.read_text().replace("CHART_VERSION", "0.0.0-ci"))
+
+
+def helm(*extra, chart=dst):
+    p = subprocess.run(["helm", "template", "r", str(chart), *BASE, *extra], capture_output=True, text=True)
+    return p.returncode, p.stdout, p.stderr
+
+
+def realm(*extra):
+    rc, out, err = helm(*extra)
+    if rc != 0:
+        sys.exit(f"::error::render failed for {extra}: {err.strip()[:400]}")
+    r = [d for d in yaml.safe_load_all(out) if d and d.get("kind") == "KeycloakRealm"]
+    if len(r) != 1:
+        sys.exit(f"::error::expected one KeycloakRealm, got {len(r)}")
+    return r[0]["spec"], out
+
+
+def refused(label, needle, *extra):
+    rc, _, err = helm(*extra)
+    if rc == 0:
+        errors.append(f"{label}: rendered, want a refusal")
+    elif needle not in err:
+        errors.append(f"{label}: refused with the wrong message: {err.strip()[:300]}")
+
+
+try:
+    off, off_text = realm()
+    if KEYS & set(off):
+        errors.append(f"default values rendered {sorted(KEYS & set(off))}")
+    _, explicit = realm("--set", "realm.bruteForce.enabled=null", "--set", "realm.passwordPolicy.minLength=0",
+                        "--set", "realm.passwordPolicy.extra=null")
+    if explicit != off_text:
+        errors.append("explicitly unset values change the render")
+
+    on_args = ["--set", "realm.passwordPolicy.minLength=12", "--set", "realm.passwordPolicy.upperCase=1",
+               "--set", "realm.passwordPolicy.lowerCase=1", "--set", "realm.passwordPolicy.digits=1",
+               "--set", "realm.passwordPolicy.specialChars=1", "--set", "realm.passwordPolicy.notUsername=true",
+               "--set", "realm.passwordPolicy.notEmail=true", "--set", "realm.passwordPolicy.history=5",
+               "--set", "realm.passwordPolicy.expireDays=90",
+               "--set", "realm.bruteForce.enabled=true", "--set", "realm.bruteForce.failureFactor=5",
+               "--set", "realm.bruteForce.waitIncrementSeconds=900", "--set", "realm.bruteForce.maxFailureWaitSeconds=3600",
+               "--set", "realm.bruteForce.maxTemporaryLockouts=3", "--set", "realm.bruteForce.permanentLockout=false",
+               "--set", "realm.bruteForce.minimumQuickLoginWaitSeconds=60", "--set", "realm.bruteForce.quickLoginCheckMilliSeconds=1000",
+               "--set", "realm.bruteForce.maxDeltaTimeSeconds=43200"]
+    on, _ = realm(*on_args)
+    want = {"passwordPolicy": EXPR, "bruteForceProtected": True, "failureFactor": 5, "waitIncrementSeconds": 900,
+            "maxFailureWaitSeconds": 3600, "maxTemporaryLockouts": 3, "permanentLockout": False,
+            "minimumQuickLoginWaitSeconds": 60, "quickLoginCheckMilliSeconds": 1000, "maxDeltaTimeSeconds": 43200}
+    for k, v in want.items():
+        if on.get(k) != v or type(on.get(k)) is not type(v):
+            errors.append(f"spec.{k} rendered {on.get(k)!r}, want {v!r}")
+    types = {"string": str, "boolean": bool, "integer": int}
+    for k in KEYS:
+        if k not in SNAP or not isinstance(on.get(k), types[SNAP[k]["type"]]):
+            errors.append(f"spec.{k} is not of the KOG schema's type {SNAP[k]['type']}")
+    ex, _ = realm("--set", "realm.passwordPolicy.digits=1", "--set", "realm.passwordPolicy.extra[0]=maxLength(64)")
+    if ex.get("passwordPolicy") != "digits(1) and maxLength(64)" or "bruteForceProtected" in ex:
+        errors.append(f"extra rendered {ex.get('passwordPolicy')!r}")
+    f, _ = realm("--set", "realm.bruteForce.enabled=false")
+    if {k: f[k] for k in KEYS & set(f)} != {"bruteForceProtected": False}:
+        errors.append(f"bruteForce.enabled=false rendered {sorted(KEYS & set(f))}")
+
+    refused("a detail without enabled", "realm.bruteForce.failureFactor is set but realm.bruteForce.enabled is not true",
+            "--set", "realm.bruteForce.failureFactor=5")
+    refused("a detail with enabled false", "is set but realm.bruteForce.enabled is not true",
+            "--set", "realm.bruteForce.enabled=false", "--set", "realm.bruteForce.permanentLockout=true")
+    refused("a blank extra", "realm.passwordPolicy.extra: an entry is blank", "--set", "realm.passwordPolicy.extra[0]= ")
+    refused("a negative number", "minimum", "--set", "realm.passwordPolicy.minLength=-1")
+    refused("an unknown key", "additional", "--set", "realm.passwordPolicy.nope=1")
+
+    # The CRD gate, on fake CRDs: a temporary template calls the helper with a CRD from values-free literals.
+    def gate(props):
+        crd = {"spec": {"versions": [{"name": "v1", "schema": {"openAPIV3Schema": {"properties": {"spec": {"properties": props}}}}}]}}
+        g = work / "g"
+        shutil.rmtree(g, ignore_errors=True)
+        shutil.copytree(dst, g)
+        (g / "templates" / "zz-gate.yaml").write_text(
+            '{{- include "kr.requireRealmFields" (dict "crd" (fromJson `%s`) "keys" (list "passwordPolicy" "failureFactor") "group" "keycloak.ogen.krateo.io") -}}\n' % json.dumps(crd))
+        return helm(chart=g)
+    rc, _, err = gate({"realm": {}, "failureFactor": {}})
+    if rc == 0 or "spec.passwordPolicy" not in err or "keycloak-config-kog" not in err:
+        errors.append(f"a CRD without passwordPolicy was not refused naming it: rc={rc} {err.strip()[:300]}")
+    rc, _, err = gate({"passwordPolicy": {}, "failureFactor": {}})
+    if rc != 0:
+        errors.append(f"a CRD declaring both was refused: {err.strip()[:300]}")
+    rc, _, err = gate({k: {} for k in KEYS - {"failureFactor"}})
+    if rc == 0 or "spec.failureFactor" not in err:
+        errors.append("self-test: the snapshot minus failureFactor was not refused")
+    g = work / "g2"
+    shutil.copytree(dst, g)
+    (g / "templates" / "zz-gate.yaml").write_text('{{- include "kr.requireRealmFields" (dict "crd" (dict) "keys" (list "passwordPolicy") "group" "x") -}}\n')
+    rc, _, err = helm(chart=g)
+    if rc != 0:
+        errors.append(f"an empty lookup (offline) was refused: {err.strip()[:300]}")
+finally:
+    shutil.rmtree(work, ignore_errors=True)
+
+if errors:
+    print("\n".join("::error::" + e for e in errors)); sys.exit(1)
+print(f"OK: nothing rendered by default (render unchanged), the baseline renders the expected expression and {len(KEYS)} KOG-declared keys, "
+      "refusals and the CRD gate hold")

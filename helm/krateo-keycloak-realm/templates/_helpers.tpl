@@ -452,3 +452,65 @@ parentClient.redirectUris (kr.originsOf), when the portal client is enabled. */ 
 []
 {{- end -}}
 {{- end -}}
+
+{{- /*
+The realm's password policy and brute-force fields, as the YAML of a dict of KeycloakRealm spec keys. Empty (so the render is
+byte-identical to a chart without these values) while nothing is set. Renders Keycloak's policy expression from the structured
+realm.passwordPolicy, in a fixed order, and fails the render for a combination that would silently do nothing.
+*/ -}}
+{{- define "kr.realmSecurity" -}}
+{{- $r := (include "kr.values" . | fromYaml).realm -}}
+{{- $pp := $r.passwordPolicy | default dict -}}
+{{- $bf := $r.bruteForce | default dict -}}
+{{- $out := dict -}}
+{{- $parts := list -}}
+{{- $names := dict "minLength" "length" "upperCase" "upperCase" "lowerCase" "lowerCase" "digits" "digits" "specialChars" "specialChars" -}}
+{{- range $k := list "minLength" "upperCase" "lowerCase" "digits" "specialChars" -}}
+{{- $n := int (index $pp $k | default 0) -}}
+{{- if gt $n 0 -}}{{- $parts = append $parts (printf "%s(%d)" (index $names $k) $n) -}}{{- end -}}
+{{- end -}}
+{{- if $pp.notUsername -}}{{- $parts = append $parts "notUsername" -}}{{- end -}}
+{{- if $pp.notEmail -}}{{- $parts = append $parts "notEmail" -}}{{- end -}}
+{{- if gt (int ($pp.history | default 0)) 0 -}}{{- $parts = append $parts (printf "passwordHistory(%d)" (int $pp.history)) -}}{{- end -}}
+{{- if gt (int ($pp.expireDays | default 0)) 0 -}}{{- $parts = append $parts (printf "forceExpiredPasswordChange(%d)" (int $pp.expireDays)) -}}{{- end -}}
+{{- range ($pp.extra | default list) -}}
+{{- if not (trim (toString .)) -}}{{- fail "realm.passwordPolicy.extra: an entry is blank" -}}{{- end -}}
+{{- $parts = append $parts (trim (toString .)) -}}
+{{- end -}}
+{{- if $parts -}}{{- $_ := set $out "passwordPolicy" (join " and " $parts) -}}{{- end -}}
+{{- $enabled := get $bf "enabled" -}}
+{{- $details := dict -}}
+{{- range $k := list "failureFactor" "waitIncrementSeconds" "maxFailureWaitSeconds" "minimumQuickLoginWaitSeconds" "quickLoginCheckMilliSeconds" "maxDeltaTimeSeconds" "maxTemporaryLockouts" -}}
+{{- if gt (int64 (index $bf $k | default 0)) 0 -}}{{- $_ := set $details $k (int64 (index $bf $k)) -}}{{- end -}}
+{{- end -}}
+{{- if hasKey $bf "permanentLockout" -}}{{- if not (kindIs "invalid" $bf.permanentLockout) -}}{{- $_ := set $details "permanentLockout" $bf.permanentLockout -}}{{- end -}}{{- end -}}
+{{- if and $details (not (eq (toString $enabled) "true")) -}}
+{{- fail (printf "realm.bruteForce.%s is set but realm.bruteForce.enabled is not true: the detail would be ignored or would apply to a realm whose protection is not declared. Set enabled: true, or remove it" (keys $details | sortAlpha | first)) -}}
+{{- end -}}
+{{- if not (kindIs "invalid" $enabled) -}}{{- $_ := set $out "bruteForceProtected" $enabled -}}{{- end -}}
+{{- range $k, $x := $details -}}{{- $_ := set $out $k $x -}}{{- end -}}
+{{- if $out -}}
+{{- include "kr.requireRealmFields" (dict "crd" (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakrealms.%s" (include "kr.values" . | fromYaml).resourceGroup)) "keys" (keys $out | sortAlpha) "group" (include "kr.values" . | fromYaml).resourceGroup) -}}
+{{- toYaml $out -}}
+{{- end -}}
+{{- end -}}
+
+{{- /*
+Fails the render when the installed KeycloakRealm CRD (ctx.crd, the result of `lookup`) does not declare a key the chart is about to render:
+the CRD prunes an undeclared field silently, so the policy would never reach Keycloak while the resource stays Ready. An empty crd
+(helm template, or the KOG not installed yet) cannot be checked and passes; the apply then fails on the missing kind.
+*/ -}}
+{{- define "kr.requireRealmFields" -}}
+{{- if .crd -}}
+{{- range $ver := (dig "spec" "versions" list .crd) -}}
+{{- if eq $ver.name "v1" -}}
+{{- $props := dig "schema" "openAPIV3Schema" "properties" "spec" "properties" dict $ver -}}
+{{- $missing := list -}}
+{{- range $k := $.keys -}}{{- if not (hasKey $props $k) -}}{{- $missing = append $missing $k -}}{{- end -}}{{- end -}}
+{{- if $missing -}}
+{{- fail (printf "the KeycloakRealm CRD installed in this cluster (%s/v1) does not declare spec.%s, which realm.passwordPolicy / realm.bruteForce render: it would prune them silently and the policy would never reach Keycloak. Fix: upgrade keycloak-config-kog to the release that adds them (the first after 0.22.0), or unset those values" $.group (join ", spec." $missing)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

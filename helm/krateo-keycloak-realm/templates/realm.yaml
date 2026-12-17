@@ -24,6 +24,10 @@ spec:
   {{- with $r.emailTheme }}
   emailTheme: {{ . | quote }}
   {{- end }}
+  {{- /* Password policy and brute force: rendered only when set (nothing by default), so an unset value leaves what the realm holds. */}}
+  {{- with (include "kr.realmSecurity" . | fromYaml) }}
+  {{- toYaml . | nindent 2 }}
+  {{- end }}
   registrationAllowed: {{ $r.registrationAllowed }}
   resetPasswordAllowed: {{ $r.resetPasswordAllowed }}
   verifyEmail: {{ $r.verifyEmail }}
