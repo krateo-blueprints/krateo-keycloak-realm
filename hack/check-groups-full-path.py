@@ -91,6 +91,34 @@ bad = subprocess.run(["helm", "template", "r", str(CHART), "--set", "groupsFullP
 if bad.returncode == 0:
     fails.append("groupsFullPath=maybe renders (the schema must refuse a non-boolean)")
 
+# The users[].groups admission check compares in the same form: under true, a user in an admitted group renders, a user in none fails,
+# with explicit allowedGroups as names and as full paths alike; false is the unchanged control.
+UG = ["--api-versions", "identity.krateo.io/v1alpha1/GroupMembership", "--set", "identityLifecycle.enabled=true",
+      "--set", "identityLifecycle.baseURL=http://kc:8080"]
+
+
+def user_renders(full, groups, allowed=None):
+    extra = ["--set", f"groupsFullPath={full}", "--set-json", 'users=[{"username":"ada","groups":%s}]' % str(groups).replace("'", '"')] + UG
+    if allowed is not None:
+        extra += ["--set-json", "oidcConfig.allowedGroups=" + str(allowed).replace("'", '"')]
+    work = Path(tempfile.mkdtemp(prefix="groupsfullpath-"))
+    try:
+        dst = work / "c"
+        shutil.copytree(CHART, dst)
+        cy = dst / "Chart.yaml"
+        cy.write_text(cy.read_text().replace("CHART_VERSION", "0.0.0-ci"))
+        return subprocess.run(["helm", "template", "r", str(dst), *BASE, *extra], capture_output=True, text=True).returncode == 0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+for full in ("false", "true"):
+    for allowed in (None, ["admins"], ["/admins"] if full == "true" else ["admins"]):
+        if not user_renders(full, ["admins"], allowed):
+            fails.append(f"groupsFullPath={full}, allowedGroups={allowed}: a user in an admitted group is refused")
+        if user_renders(full, ["tenants"], allowed):
+            fails.append(f"groupsFullPath={full}, allowedGroups={allowed}: a user in no admitted group renders")
+
 # SELF-TEST: flip one mapper per value and require the check to catch it.
 flipped = on.replace('full.path: "true"', 'full.path: "false"', 1)
 if not problems(flipped, "true"):
