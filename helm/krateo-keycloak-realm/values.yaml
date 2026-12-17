@@ -23,6 +23,13 @@ deletionPolicy: orphan
 # RBAC bindings, the MCP servers) must expect the same shape: changing it on a live realm changes every user's next token.
 groupsFullPath: false
 
+# Transition for flipping groupsFullPath on a LIVE realm (no effect unless groupsFullPath is also true). The OIDCConfig applies at once but the
+# KOG reconciles the mapper updates asynchronously, so for a while tokens still carry bare names while allowedGroups already holds paths and
+# authn answers 403 GroupNotAllowed. While both are true, allowedGroups admits BOTH forms of each group: "admins" and "/admins". A nested
+# path ("/org-a/dev") never had a bare form and is admitted as a path only. Roll 1: groupsFullPath=true, groupsFullPathTransition=true.
+# Roll 2, after one authn certificate lifetime (every token issued with bare names has expired): groupsFullPathTransition=false.
+groupsFullPathTransition: false
+
 # How the KOG controllers authenticate: one <Kind>Configuration per kind, all pointing at the
 # bearer-token Secret keycloak-config-kog rotates.
 configuration:

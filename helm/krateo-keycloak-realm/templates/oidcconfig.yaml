@@ -8,8 +8,15 @@
 {{- if not $groups }}{{- range $v.groups }}{{- $groups = append $groups .name }}{{- end }}{{- end }}
 {{- /* authn matches allowedGroups against the groups claim verbatim: under groupsFullPath the claim holds paths, so a name becomes "/name" (an entry that already starts with "/" is a full path and stays as is). */ -}}
 {{- if eq (toString $v.groupsFullPath) "true" }}
-{{- $paths := list }}{{- range $groups }}{{- $paths = append $paths (ternary . (printf "/%s" .) (hasPrefix "/" .)) }}{{- end }}
-{{- $groups = $paths }}
+{{- /* groupsFullPathTransition (the dual window of a flip): each group is admitted in BOTH forms it can appear in while the mappers are still being reconciled, bare name first. A bare name or a top-level path ("/admins") had a bare form: render "admins" and "/admins". A nested path ("/org-a/dev") never had one: path only. */ -}}
+{{- $both := eq (toString $v.groupsFullPathTransition) "true" }}
+{{- $paths := list }}
+{{- range $groups }}
+{{- $path := ternary . (printf "/%s" .) (hasPrefix "/" .) }}
+{{- if and $both (not (contains "/" (trimPrefix "/" $path))) }}{{- $paths = append $paths (trimPrefix "/" $path) }}{{- end }}
+{{- $paths = append $paths $path }}
+{{- end }}
+{{- $groups = $paths | uniq }}
 {{- end }}
 # authn's sign-in strategy for this realm. Every value comes from this chart's own client and groups.
 apiVersion: oidc.authn.krateo.io/v1alpha1

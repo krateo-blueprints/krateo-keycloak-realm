@@ -69,7 +69,7 @@ def problems(text, want):
     return errs
 
 
-def allowed(text):
+def allowed_of(text):
     for d in (x for x in yaml.safe_load_all(text) if x):
         if d["kind"] == "OIDCConfig":
             return d["spec"].get("allowedGroups")
@@ -82,9 +82,9 @@ if default != off:
     fails.append("the default render differs from groupsFullPath=false")
 fails += [f"default: {e}" for e in problems(default, "false")]
 fails += [f"true: {e}" for e in problems(on, "true")]
-if allowed(default) != ["admins", "devs", "sre"] or allowed(on) != ["/admins", "/devs", "/sre"]:
-    fails.append(f"OIDCConfig allowedGroups: default {allowed(default)}, true {allowed(on)}")
-mixed = allowed(render("--set", "groupsFullPath=true", "--set-json", 'oidcConfig.allowedGroups=["admins","/org-a/dev"]'))
+if allowed_of(default) != ["admins", "devs", "sre"] or allowed_of(on) != ["/admins", "/devs", "/sre"]:
+    fails.append(f"OIDCConfig allowedGroups: default {allowed_of(default)}, true {allowed_of(on)}")
+mixed = allowed_of(render("--set", "groupsFullPath=true", "--set-json", 'oidcConfig.allowedGroups=["admins","/org-a/dev"]'))
 if mixed != ["/admins", "/org-a/dev"]:
     fails.append(f"allowedGroups with a name and a full path under true: {mixed}")
 bad = subprocess.run(["helm", "template", "r", str(CHART), "--set", "groupsFullPath=maybe", *BASE], capture_output=True, text=True)
@@ -97,8 +97,8 @@ UG = ["--api-versions", "identity.krateo.io/v1alpha1/GroupMembership", "--set", 
       "--set", "identityLifecycle.baseURL=http://kc:8080"]
 
 
-def user_renders(full, groups, allowed=None):
-    extra = ["--set", f"groupsFullPath={full}", "--set-json", 'users=[{"username":"ada","groups":%s}]' % str(groups).replace("'", '"')] + UG
+def user_renders(full, groups, allowed=None, transition=False):
+    extra = ["--set", f"groupsFullPath={full}", "--set", f"groupsFullPathTransition={str(transition).lower()}", "--set-json", 'users=[{"username":"ada","groups":%s}]' % str(groups).replace("'", '"')] + UG
     if allowed is not None:
         extra += ["--set-json", "oidcConfig.allowedGroups=" + str(allowed).replace("'", '"')]
     work = Path(tempfile.mkdtemp(prefix="groupsfullpath-"))
@@ -118,6 +118,46 @@ for full in ("false", "true"):
             fails.append(f"groupsFullPath={full}, allowedGroups={allowed}: a user in an admitted group is refused")
         if user_renders(full, ["tenants"], allowed):
             fails.append(f"groupsFullPath={full}, allowedGroups={allowed}: a user in no admitted group renders")
+
+# groupsFullPathTransition: both forms of each top-level group while true AND groupsFullPath is true; nested paths path only; no effect with
+# groupsFullPath false (byte-identical render); false is 0.14.0's behaviour.
+T = lambda *a: allowed_of(render(*a))
+TR = ["--set", "groupsFullPath=true", "--set", "groupsFullPathTransition=true"]
+if T(*TR) != ["admins", "/admins", "devs", "/devs", "sre", "/sre"]:
+    fails.append("transition: derived allowedGroups are not both forms: %s" % T(*TR))
+mix = T(*TR, "--set-json", 'oidcConfig.allowedGroups=["admins","/ops","/org-a/dev"]')
+if mix != ["admins", "/admins", "ops", "/ops", "/org-a/dev"]:
+    fails.append("transition: name, top-level path and nested path: %s" % mix)
+if T("--set", "groupsFullPath=true", "--set", "groupsFullPathTransition=false") != ["/admins", "/devs", "/sre"]:
+    fails.append("transition false changed the 0.14.0 allowedGroups")
+if render("--set", "groupsFullPathTransition=true") != default:
+    fails.append("transition without groupsFullPath changes the render")
+if render("--set", "groupsFullPath=true", "--set", "groupsFullPathTransition=false") != on:
+    fails.append("transition=false differs from the render with groupsFullPath=true alone")
+tr = render(*TR)
+if problems(tr, "true"):
+    fails.append("transition: the mappers must still all be full.path true: %s" % problems(tr, "true"))
+for allowed_ in (None, ["admins"], ["/admins"]):
+    if not user_renders("true", ["admins"], allowed_, True) or user_renders("true", ["tenants"], allowed_, True):
+        fails.append(f"transition, allowedGroups={allowed_}: users[].groups admission is not consistent")
+# CONTROL for byte identity: the OIDCConfig template of 0.14.0 (commit 47b7395) must render exactly what this one renders with the flag off.
+base = subprocess.run(["git", "show", "47b7395:helm/krateo-keycloak-realm/templates/oidcconfig.yaml"], capture_output=True, text=True)
+if base.returncode != 0:
+    fails.append("the 0.14.0 template (commit 47b7395) is not reachable: checkout with fetch-depth 0 is required for the byte-identity control")
+else:
+    work = Path(tempfile.mkdtemp(prefix="groupsfullpath-old-"))
+    try:
+        dst = work / "c"
+        shutil.copytree(CHART, dst)
+        (dst / "templates" / "oidcconfig.yaml").write_text(base.stdout)
+        cy = dst / "Chart.yaml"
+        cy.write_text(cy.read_text().replace("CHART_VERSION", "0.0.0-ci"))
+        for a in ((), ("--set", "groupsFullPath=true")):
+            o = subprocess.run(["helm", "template", "r", str(dst), *BASE, *a], capture_output=True, text=True).stdout
+            if not o.strip() or o != render(*a):
+                fails.append(f"the render with {a or 'defaults'} differs from the 0.14.0 OIDCConfig template's render")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 # SELF-TEST: flip one mapper per value and require the check to catch it.
 flipped = on.replace('full.path: "true"', 'full.path: "false"', 1)
