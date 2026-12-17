@@ -4,6 +4,7 @@ docs/overview.md: what is declared, and the deletion-protection, keep and no-cre
 docs/usage.md: install, password vs token mail, placing and rotating the Secret, verifying mail
 docs/configuration.md: the values surface
 docs/api.md: the resources rendered and their annotations
+docs/groups-full-path.md: the canonical rule and test vectors for naming a Kubernetes object after a group string
 docs/examples.md: index of examples
 docs/release.md: how a release ships
 docs/log.md: history

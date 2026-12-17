@@ -20,6 +20,9 @@ a nested path (`/org-a/dev`) never had a bare form and renders as a path only. R
 the transition false. With `groupsFullPath` false the flag changes nothing; with the transition false the render is the 0.14.0 one. The installer's closed
 schema must declare `groupsFullPathTransition` before or with the pin.
 
+**Also.** `docs/groups-full-path.md` is the canonical, cross-chart rule (a `groupName` helper and 11 test vectors) for deriving a Kubernetes object name from a
+group string such as `/acme/dev`; `hack/check-group-name.py` extracts the helper from the doc and renders every vector.
+
 **Checked.** `hack/check-groups-full-path.py`: both forms, mixed name / top-level path / nested path, transition off and without `groupsFullPath`
 equal to the 0.14.0 renders (the 0.14.0 OIDCConfig template, commit 47b7395, rendered side by side as the control), the mappers unchanged, and the
 `users[].groups` admission consistent.

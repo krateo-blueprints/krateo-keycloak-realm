@@ -86,6 +86,8 @@ jobs:
           python3 hack/check-render-values.py
           # groupsFullPath: ONE value sets full.path on every group-membership mapper (text count = object count = listed sites), default false, true everywhere, allowedGroups follow
           python3 hack/check-groups-full-path.py
+          # docs/groups-full-path.md: the canonical groupName helper, extracted from the doc, renders every test vector exactly
+          python3 hack/check-group-name.py
 
   lint:
     runs-on: ubuntu-latest
