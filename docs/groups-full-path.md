@@ -1,5 +1,5 @@
 ---
-type: Reference
+type: Standard
 title: krateo-keycloak-realm — group names as Kubernetes object names
 description: The canonical rule, shared by every Krateo chart, for deriving a Kubernetes object name from a group string once groups can be full paths (/acme/dev).
 resource: oci://ghcr.io/krateo-blueprints/charts/krateo-keycloak-realm
