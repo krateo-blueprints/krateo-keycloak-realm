@@ -183,6 +183,7 @@ unset SEED
 
 step "this chart (working tree, 0.11.0-ci): stepUpLadder.enabled, oidcConfig.stepUp {gold, 5m, 15m}"
 cat > $WK/realm-values.yaml <<YAML
+groupsFullPath: true
 parentClient:
   redirectUris:
     - $PORTAL_REDIRECT

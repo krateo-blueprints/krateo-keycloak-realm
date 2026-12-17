@@ -746,6 +746,11 @@
         }
       }
     },
+    "groupsFullPath": {
+      "description": "Shape of the groups claim of every client this chart renders: false (default) = bare group names (dev), true = full paths (/org-a/dev). One value for all clients. While true, oidcConfig.allowedGroups is rendered as full paths.",
+      "type": "boolean",
+      "default": false
+    },
     "deletionPolicy": {
       "description": "orphan (default): deleting this chart's resources leaves the Keycloak objects in place. delete: deletes them.",
       "type": "string",

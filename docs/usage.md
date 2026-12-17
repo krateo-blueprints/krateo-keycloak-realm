@@ -60,7 +60,7 @@ converge. Since 0.3.2 the chart refuses a duplicate at render, naming it, e.g.
 ## Confidential clients (relying parties)
 
 `clients[]` declares confidential OIDC clients for other services, such as Keystone federating with
-the realm. Each one becomes a KeycloakClient (authorization code flow, the same bare-name `groups`
+the realm. Each one becomes a KeycloakClient (authorization code flow, the same `groups`
 claim as the portal client, optional back-channel logout) whose secret External Secrets Operator
 generates once into the Secret `<clientId>-client-secret` (key `client-secret`) in the release
 namespace. The relying party syncs that one Secret into its own namespace, for example with an ESO
@@ -109,7 +109,7 @@ become Ready. The end-to-end workflow installs the released identity-lifecycle w
 with when they reach the platform's MCP endpoint (`claude mcp add --transport http <name>
 https://<portal host>/mcp --client-id krateo-ide --callback-port <port>`). It is public (no secret),
 authorization code with PKCE S256 only, and redirects to any loopback port. Its access token carries
-`preferred_username`, the same bare-name `groups` claim as the portal client, and `mcp.audience`
+`preferred_username`, the same `groups` claim as the portal client (bare names, or full paths with `groupsFullPath`), and `mcp.audience`
 (`ideClient.audience` before 0.7.0) in `aud`, which the MCP gateway compares byte-for-byte. Set it per install; it has no default. The
 issuer is the realm's, the same as the portal's, so authn matches the IDE's user to their portal user.
 

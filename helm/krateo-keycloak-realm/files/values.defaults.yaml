@@ -17,6 +17,15 @@ resourceGroup: keycloak.ogen.krateo.io
 # set it explicitly only to really decommission the realm. Applied as krateo.io/deletion-policy.
 deletionPolicy: orphan
 
+# The shape of every `groups` claim this chart's clients emit (the portal, confidential clients[], ideClient, hermesClient and the
+# `mcp` scope): false (default) = the group's bare name (`dev`), true = its full path (`/org-a/dev`). ONE value for all of them, on
+# purpose: a claim that is a name on one client and a path on another is ambiguous. With nested groups two groups of the same name under
+# different parents both emit `dev` while false, so an RBAC binding on `dev` would grant both; migrate each binding to the full path
+# (`/org-a/dev`), then set this to true. While true, oidcConfig.allowedGroups (names, or full paths starting with `/`) is rendered
+# into the OIDCConfig as full paths, since authn matches the claim verbatim. Everything that reads the claim (authn, the portal,
+# RBAC bindings, the MCP servers) must expect the same shape: changing it on a live realm changes every user's next token.
+groupsFullPath: false
+
 # How the KOG controllers authenticate: one <Kind>Configuration per kind, all pointing at the
 # bearer-token Secret keycloak-config-kog rotates.
 configuration:

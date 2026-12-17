@@ -26,6 +26,8 @@ checked by stepup-ladder.sh.
      m4    what Keycloak stored for the client (flags, attributes, scopes, mappers, web origins, redirect URIs) and the portal's redirect URIs
      m5-m8 the client cannot get a code or token: authorization request (response_type=code), password grant, client credentials, device grant
      m9    the emailed link, followed with a cookie jar: VERIFY_EMAIL and UPDATE_PASSWORD completed, and where the user lands
+  n  groupsFullPath (set true in the realm values): the stored group mapper has full.path "true", and the id_token of a member of
+     the top-level group tenants carries "/tenants", not "tenants"
   t  the realm themes, on the Krateo Keycloak image. The theme draws its login pages in the browser, and the checks above read
      Keycloak's server-rendered forms, so the ladder realm sets emailTheme=krateo only; loginTheme is asserted on a second realm:
      t1 Keycloak stored loginTheme=krateo and emailTheme=krateo for the themed realm, and emailTheme=krateo (no loginTheme) for the ladder realm
@@ -589,6 +591,30 @@ def check_t():
         verdict("t", False, "realm themes: %s" % e)
 
 
+def check_n():
+    """groupsFullPath (realm values set it true): the stored mapper says full.path "true", and the id_token of a plain sign-in of a member
+    of the top-level group `tenants` (added here through the admin API) carries "/tenants", not "tenants". Prints no token."""
+    try:
+        s, cl = admin_get("/clients?clientId=" + urllib.parse.quote(CLIENT_ID))
+        mp = [m for m in ((cl or [{}])[0].get("protocolMappers") or []) if m.get("protocolMapper") == "oidc-group-membership-mapper"]
+        stored = [(m.get("config") or {}).get("full.path") for m in mp]
+        verdict("n1", s == 200 and stored == ["true"], "stored group mapper of %s: full.path %s (want ['true'])" % (CLIENT_ID, stored))
+        _, us = admin_get("/users?exact=true&username=ladder-otp")
+        _, gs = admin_get("/groups?exact=true&search=tenants")
+        gs = [g for g in gs or [] if g.get("name") == "tenants"]
+        if not us or len(gs) != 1:
+            verdict("n2", False, "ladder-otp (%s) or group tenants (%s) not found" % (len(us or []), len(gs)))
+            return
+        s, b = admin_call("PUT", "/users/%s/groups/%s" % (us[0]["id"], gs[0]["id"]))
+        r, c = signin(Session(), "ladder-otp")
+        show(c)
+        g = c.get("groups") or []
+        verdict("n2", s in (200, 204) and "/tenants" in g and "tenants" not in g,
+                "member of tenants (PUT HTTP %s): id_token groups %s must hold /tenants and not tenants" % (s, json.dumps(g)))
+    except Exception as e:
+        verdict("n", False, "groupsFullPath sign-in: %s" % e)
+
+
 def check_m():
     """The email-actions client (see the module docstring, m). Prints each answer verbatim; never prints the new password."""
     try:
@@ -765,6 +791,7 @@ def main():
     check_l()
     check_m()
     check_t()
+    check_n()
     print("RESULT %s" % ("FAIL (%s)" % ",".join(failures) if failures else "PASS"), flush=True)
     sys.exit(1 if failures else 0)
 

@@ -12,6 +12,7 @@ timestamp: 2026-11-11T00:00:00Z
 | value | default | meaning |
 |---|---|---|
 | `deletionPolicy` | `orphan` | `orphan`: deleting a resource leaves the Keycloak object; `delete`: removes it |
+| `groupsFullPath` | `false` | shape of the `groups` claim of every client the chart renders (portal, `clients[]`, `ideClient`, `hermesClient`, the `mcp` scope): `false` = the group's bare name (`dev`), `true` = its full path (`/org-a/dev`). One value, no per-client override, so a claim is never a name on one client and a path on another. Needed once groups are nested: two groups called `dev` under different parents both emit `dev` while `false`, so a binding on `dev` would grant both. **Migrate before flipping:** every consumer of the claim (RBAC bindings, the portal, MCP servers) must match paths, and a live realm's next tokens change. While `true`, `oidcConfig.allowedGroups` (names, or entries already starting with `/`) is rendered into the OIDCConfig as full paths, since authn matches the claim verbatim. Checked by `hack/check-groups-full-path.py` |
 | `resourceGroup` | `keycloak.ogen.krateo.io` | the KOG's API group (match keycloak-config-kog's `resourceGroup`) |
 | `configuration.name` | `keycloak-admin` | name of the per-kind Configurations |
 | `configuration.tokenSecret.{name,key}` | `keycloak-admin-token` / `token` | the KOG's token Secret, in the release namespace |
