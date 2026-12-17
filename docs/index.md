@@ -15,6 +15,7 @@ A chart of keycloak-config-kog custom resources for one parent realm.
 - [usage.md](usage.md): install, mail modes, rotation, verification
 - [configuration.md](configuration.md): the values surface
 - [api.md](api.md): the resources the chart renders
+- [groups-full-path.md](groups-full-path.md): the canonical group-string to object-name rule
 - [examples.md](examples.md): runnable examples
 - [release.md](release.md): how a release ships
 - [log.md](log.md): history

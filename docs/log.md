@@ -9,6 +9,24 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-17 — 0.15.0: `groupsFullPathTransition`, a dual window for flipping `groupsFullPath` on a live realm
+
+**Why.** Flipping `groupsFullPath` changes the OIDCConfig (applied at once) and the KOG's mapper updates (reconciled asynchronously, possibly minutes
+later). In between, tokens still carry bare names while `allowedGroups` already holds paths, and authn refuses with 403 GroupNotAllowed.
+
+**What.** `groupsFullPathTransition` (boolean, default `false`, closed schema). While it and `groupsFullPath` are both true, `allowedGroups`
+(explicit, or derived from `groups[]`) renders both forms of each group that had one: a bare name or a top-level path gives `admins` and `/admins`;
+a nested path (`/org-a/dev`) never had a bare form and renders as a path only. Roll 1 sets both true; roll 2, after one authn certificate lifetime, sets
+the transition false. With `groupsFullPath` false the flag changes nothing; with the transition false the render is the 0.14.0 one. The installer's closed
+schema must declare `groupsFullPathTransition` before or with the pin.
+
+**Also.** `docs/groups-full-path.md` is the canonical, cross-chart rule (a `groupName` helper and 11 test vectors) for deriving a Kubernetes object name from a
+group string such as `/acme/dev`; `hack/check-group-name.py` extracts the helper from the doc and renders every vector.
+
+**Checked.** `hack/check-groups-full-path.py`: both forms, mixed name / top-level path / nested path, transition off and without `groupsFullPath`
+equal to the 0.14.0 renders (the 0.14.0 OIDCConfig template, commit 47b7395, rendered side by side as the control), the mappers unchanged, and the
+`users[].groups` admission consistent.
+
 ## 2026-12-17 — 0.14.0: `groupsFullPath`, one value for the shape of every `groups` claim
 
 **Why.** Hierarchical groups (`/org-a/dev`, `/org-b/dev`) are coming. With `full.path: "false"`, hard-coded in five templates, both emit `dev`,
