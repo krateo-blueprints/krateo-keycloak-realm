@@ -43,7 +43,7 @@ KOG_RDS=${KOG_RDS_ENABLED:-realm client group user serviceaccountrolemapping use
 ALL_RDS="realm client protocolmapper clientscope group user identityprovider idpmapper authenticationflow requiredaction userprofile clientscopeprotocolmapper clientregistrationpolicy defaultclientregistrationpolicy clientprofiles clientpolicies authenticationexecution serviceaccountrolemapping clientoptionalclientscope clientenablement clientflowbinding userrealmrolemapping usergroupmembership"
 
 NS=krateo-system
-REALM=krateo COMP=realm-e2e CFG=keycloak-admin
+REALM=krateo COMP=realm-e2e CFG=keycloak-admin RELEASE=
 ADOPTEE_OBJ=adoptee-hand ADOPTEE_USER=adoptee ADOPTEE_EMAIL=adoptee@example.invalid
 HAND_GM=adoptee-hand-admins
 KC_PUBLIC_URL=https://keycloak.example.com
