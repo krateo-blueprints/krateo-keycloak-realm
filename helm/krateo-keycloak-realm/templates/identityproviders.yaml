@@ -1,0 +1,89 @@
+{{- $v := include "kr.values" . | fromYaml }}
+{{- include "kr.check" . }}
+{{- /* identityProviders[]: upstream identity providers this realm brokers sign-in from. Nothing is rendered for an empty list.
+     Both kinds ALWAYS carry krateo.io/deletion-policy: delete, whatever the chart-wide deletionPolicy says (like
+     agentregistration.yaml's fixed policy): they GRANT access, a provider is trust in an upstream and a mapper puts its sign-ins
+     into groups. Removing one from values (or uninstalling) must end that trust and grant in Keycloak, not leave the CR gone and
+     the object active forever. Deleting a provider in Keycloak removes users' federated links, not the users. The client secret
+     is a reference only (spec.clientSecretRef); the KOG reads the Secret and writes it to Keycloak. */}}
+{{- range $p := $v.identityProviders }}
+{{- $cfg := dict }}
+{{- $typed := dict "oidc" (list "clientId" "clientAuthMethod" "issuer" "authorizationUrl" "tokenUrl" "jwksUrl" "userInfoUrl" "logoutUrl" "defaultScope" "validateSignature" "useJwksUrl" "pkceEnabled" "backchannelSupported") "saml" (list "entityId" "idpEntityId" "singleSignOnServiceUrl" "singleLogoutServiceUrl" "signingCertificate" "validateSignature" "wantAuthnRequestsSigned" "wantAssertionsSigned" "wantAssertionsEncrypted" "postBindingAuthnRequest" "postBindingResponse" "nameIDPolicyFormat" "principalType" "backchannelSupported") }}
+{{- $block := index $p $p.providerId | default dict }}
+{{- range (index $typed $p.providerId) }}
+{{- if hasKey $block . }}{{- $_ := set $cfg . (index $block . | toString) }}{{- end }}
+{{- end }}
+{{- range $k, $val := ($p.config | default dict) }}{{- $_ := set $cfg $k ($val | toString) }}{{- end }}
+{{- with $p.syncMode }}{{- $_ := set $cfg "syncMode" . }}{{- end }}
+---
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakIdentityProvider
+metadata:
+  name: {{ include "kr.idpObjName" (list $v.realm.name "idp" $p.alias) }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $ | nindent 4 }}
+  annotations:
+    krateo.io/deletion-policy: delete
+spec:
+  {{- include "kr.configurationRef" $ | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  alias: {{ $p.alias | quote }}
+  providerId: {{ $p.providerId | quote }}
+  {{- with $p.displayName }}
+  displayName: {{ . | quote }}
+  {{- end }}
+  enabled: {{ if hasKey $p "enabled" }}{{ $p.enabled }}{{ else }}true{{ end }}
+  {{- range $f := list "trustEmail" "storeToken" "linkOnly" "hideOnLogin" }}
+  {{- if hasKey $p $f }}
+  {{ $f }}: {{ index $p $f }}
+  {{- end }}
+  {{- end }}
+  {{- with $p.firstBrokerLoginFlowAlias }}
+  firstBrokerLoginFlowAlias: {{ . | quote }}
+  {{- end }}
+  {{- with $p.clientSecretRef }}
+  clientSecretRef:
+    name: {{ .name | quote }}
+    key: {{ .key | quote }}
+  {{- end }}
+  {{- if $cfg }}
+  config:
+    {{- toYaml $cfg | nindent 4 }}
+  {{- end }}
+{{- range $m := $p.mappers }}
+{{- $mc := dict }}
+{{- range $k, $val := ($m.config | default dict) }}{{- $_ := set $mc $k ($val | toString) }}{{- end }}
+{{- with $m.syncMode }}{{- $_ := set $mc "syncMode" . }}{{- end }}
+{{- with $m.group }}{{- $_ := set $mc "group" (include "kr.idpGroupPath" .) }}{{- end }}
+{{- if $m.claims }}
+{{- $_ := set $mc "claims" ($m.claims | toJson) }}
+{{- $_ := set $mc "are.claim.values.regex" (ternary "true" "false" (eq (toString $m.regex) "true")) }}
+{{- end }}
+{{- if $m.attributes }}
+{{- $_ := set $mc "attributes" ($m.attributes | toJson) }}
+{{- $_ := set $mc "are.attribute.values.regex" (ternary "true" "false" (eq (toString $m.regex) "true")) }}
+{{- end }}
+---
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakIdentityProviderMapper
+metadata:
+  name: {{ include "kr.idpObjName" (list $v.realm.name "idpmapper" $p.alias $m.name) }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $ | nindent 4 }}
+  annotations:
+    krateo.io/deletion-policy: delete
+spec:
+  {{- include "kr.configurationRef" $ | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  alias: {{ $p.alias | quote }}
+  name: {{ $m.name | quote }}
+  identityProviderAlias: {{ $p.alias | quote }}
+  identityProviderMapper: {{ $m.type | quote }}
+  {{- if $mc }}
+  config:
+    {{- toYaml $mc | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- end }}

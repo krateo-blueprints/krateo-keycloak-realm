@@ -242,6 +242,85 @@ users: []
 #    groups:                      # required while sign-in is group-restricted; [] opts out (see above)
 #      - tenants
 
+# Upstream identity providers this realm brokers sign-in from (OIDC or SAML), declared as keycloak-config-kog
+# KeycloakIdentityProvider and KeycloakIdentityProviderMapper custom resources. Empty (the default) renders nothing, and
+# the chart then renders exactly as before. Every name, URL and alias comes from here; nothing is built in.
+# A provider's client secret is only ever a REFERENCE (clientSecretRef: name and key of a Secret in the release namespace,
+# which this chart does not create): the KOG reads it and writes it to Keycloak, and it is never in values or in a rendered
+# object. A clientSecret key in `config` is refused. Needs keycloak-config-kog >= 0.10.0 serving the two kinds (the render
+# fails, naming them, where it does not); the mapper Configuration is rendered only when some provider declares a mapper.
+# Refused at render: a duplicate alias, a duplicate mapper name within a provider, a providerId other than oidc or saml, a
+# mapper group that is neither a declared groups[] name nor a full path under one, `oidc` on a saml provider (and the reverse),
+# `claims` on a saml provider and `attributes` on an oidc one.
+# Both kinds are rendered with krateo.io/deletion-policy: delete whatever deletionPolicy says: they grant access, so removing a provider
+# or a mapper from here (or uninstalling) deletes it in Keycloak too (a provider's delete removes users' federated links, not the users).
+# A mapper's full-path group (/tenants/sub) must exist in Keycloak (nothing here creates subgroups); otherwise sign-ins through it fail.
+identityProviders: []
+#  - alias: upstream-oidc          # required, unique, lowercase DNS-safe; immutable after create
+#    providerId: oidc              # required: oidc | saml
+#    displayName: Upstream (OIDC)
+#    enabled: true                 # optional, default true
+#    trustEmail: true              # optional, Keycloak's own default when unset
+#    storeToken: false             # optional
+#    linkOnly: false               # optional
+#    hideOnLogin: false            # optional
+#    firstBrokerLoginFlowAlias: first broker login   # optional
+#    syncMode: FORCE               # optional: IMPORT | LEGACY | FORCE; the provider's default for its mappers
+#    clientSecretRef:              # oidc client credential, by reference only
+#      name: upstream-oidc-client  # a Secret in the release namespace
+#      key: clientSecret
+#    oidc:                         # protocol settings for providerId oidc (each optional, rendered when set)
+#      clientId: broker
+#      clientAuthMethod: client_secret_post
+#      issuer: https://idp.example.invalid/realms/upstream
+#      authorizationUrl: https://idp.example.invalid/realms/upstream/protocol/openid-connect/auth
+#      tokenUrl: https://idp.example.invalid/realms/upstream/protocol/openid-connect/token
+#      jwksUrl: https://idp.example.invalid/realms/upstream/protocol/openid-connect/certs
+#      userInfoUrl: ""
+#      logoutUrl: ""
+#      defaultScope: openid email profile
+#      validateSignature: true
+#      useJwksUrl: true
+#      pkceEnabled: true
+#      backchannelSupported: false
+#    saml:                         # protocol settings for providerId saml
+#      entityId: https://keycloak.example.invalid/realms/krateo
+#      idpEntityId: https://idp.example.invalid/realms/upstream
+#      singleSignOnServiceUrl: https://idp.example.invalid/realms/upstream/protocol/saml
+#      singleLogoutServiceUrl: ""
+#      signingCertificate: MIIC...           # the upstream's PUBLIC signing certificate (base64, no PEM header)
+#      validateSignature: true
+#      wantAuthnRequestsSigned: false
+#      wantAssertionsSigned: false
+#      wantAssertionsEncrypted: false
+#      postBindingAuthnRequest: true
+#      postBindingResponse: true
+#      nameIDPolicyFormat: urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified
+#      principalType: SUBJECT
+#      backchannelSupported: false
+#    config: {}                    # any other provider setting, string values (Keycloak's names); never clientSecret
+#    mappers:
+#      - name: team-a-to-group     # required, unique within the provider
+#        type: oidc-advanced-group-idp-mapper    # required: the mapper id Keycloak registers for the provider's type
+#        syncMode: FORCE           # optional: IMPORT | LEGACY | FORCE | INHERIT; FORCE re-applies it at every sign-in
+#        group: tenants            # a groups[] name, or a full path "/tenants/sub" (its top group must be in groups[])
+#        claims:                   # oidc advanced group mapper: the claim/value pairs that select it
+#          - key: groups
+#            value: team-a
+#        regex: false              # are the claim/attribute values regular expressions (default false)
+#      - name: group-from-attribute
+#        type: saml-advanced-group-idp-mapper
+#        group: tenants
+#        attributes:               # saml advanced group mapper: the attribute/value pairs
+#          - key: groups
+#            value: team-a
+#      - name: email
+#        type: saml-user-attribute-idp-mapper
+#        syncMode: INHERIT
+#        config:                   # any other mapper setting, string values (Keycloak's names)
+#          attribute.name: email
+#          user.attribute: email
+
 # The realm's declarative user profile: which user attributes exist and who may see or change them.
 # Keycloak keeps ONE profile per realm, so this chart owns it whole. It is rendered as Keycloak's own
 # default profile (username, email, firstName, lastName and the user-metadata group, verbatim from

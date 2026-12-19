@@ -24,7 +24,7 @@ kind. No new value, no schema change.
 identityLifecycle is off, a non-default `configuration.name`, `users[].groups` refused without identityLifecycle); every gate that renders with
 identityLifecycle now serves the kind; `hack/check-user-groups.py` compares with 0.12.0 apart from the added Configuration.
 
-## 2026-12-19 — 0.18.0: `realm.passwordPolicy`, `realm.bruteForce` and `realm.sessions`
+## 2026-12-19 — 0.19.0: `realm.passwordPolicy`, `realm.bruteForce` and `realm.sessions`
 
 **Why.** A realm's password policy and brute-force protection were set by hand in the admin console, so they could not be reproduced from Git.
 

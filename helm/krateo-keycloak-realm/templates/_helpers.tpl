@@ -57,6 +57,7 @@ and the hash of the raw triple can. 54 + "-" + 8 = 63, a valid DNS-1123 label. I
 
 {{- define "kr.check" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
+{{- include "kr.checkIdentityProviders" . -}}
 {{- /* users[].groups renders one identity-lifecycle GroupMembership per (user, group). Every precondition fails the render,
 naming the key: a skipped membership would leave a persona without the group and nothing would say so. Only when at least
 one user declares a group, so a release without any renders exactly as before. */ -}}
@@ -459,6 +460,97 @@ parentClient.redirectUris (kr.originsOf), when the portal client is enabled. */ 
 {{- toJson $out -}}
 {{- else -}}
 []
+{{- end -}}
+{{- end -}}
+
+{{- /* identityProviders[]: the object name of a KeycloakIdentityProvider or KeycloakIdentityProviderMapper. A readable prefix
+(the parts joined with "-", lowercased, every character outside [a-z0-9-] folded to "-", at most 54 characters) and "-" and
+the first 8 hex digits of sha256 over the RAW parts, so ("a-b", "c") and ("a", "b-c") never collide and the name is a valid
+DNS-1123 label. Input: a list of parts. */ -}}
+{{- define "kr.idpObjName" -}}
+{{- $hash := join "\x00" . | sha256sum | trunc 8 -}}
+{{- $slug := regexReplaceAll "[^a-z0-9-]+" (join "-" . | lower) "-" -}}
+{{- $prefix := regexReplaceAll "-+$" ($slug | trimPrefix "-" | trunc 54) "" -}}
+{{- if $prefix -}}{{ $prefix }}-{{ $hash }}{{- else -}}{{ $hash }}{{- end -}}
+{{- end -}}
+
+{{- /* identityProviders[]: the Keycloak group path a mapper's `group` names. A bare name is a groups[] name and gets its
+leading "/"; a value starting with "/" is a full path kept as is. */ -}}
+{{- define "kr.idpGroupPath" -}}
+{{- if hasPrefix "/" . -}}{{ . }}{{- else -}}/{{ . }}{{- end -}}
+{{- end -}}
+
+{{- /* identityProviders[]: every precondition fails the render, naming the key. Nothing runs for an empty list. */ -}}
+{{- define "kr.checkIdentityProviders" -}}
+{{- $v := include "kr.values" . | fromYaml -}}
+{{- $declared := dict -}}
+{{- range $v.groups -}}{{- $_ := set $declared .name true -}}{{- end -}}
+{{- $seen := dict -}}
+{{- range $i, $p := $v.identityProviders -}}
+{{- if not $p.alias -}}
+{{- fail (printf "identityProviders[%d].alias is required" $i) -}}
+{{- end -}}
+{{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $p.alias)) (gt (len $p.alias) 63) -}}
+{{- fail (printf "identityProviders[%d].alias %q is not DNS-safe: lowercase letters, digits and '-', starting and ending with a letter or digit, at most 63 characters" $i $p.alias) -}}
+{{- end -}}
+{{- if hasKey $seen $p.alias -}}
+{{- fail (printf "identityProviders: alias %q is declared twice (an alias is the provider's identity in the realm; remove the duplicate)" $p.alias) -}}
+{{- end -}}
+{{- $_ := set $seen $p.alias true -}}
+{{- if not (has ($p.providerId | default "") (list "oidc" "saml")) -}}
+{{- fail (printf "identityProviders[%s].providerId %q is not supported: use oidc or saml" $p.alias ($p.providerId | default "")) -}}
+{{- end -}}
+{{- if and $p.oidc (ne $p.providerId "oidc") -}}
+{{- fail (printf "identityProviders[%s].oidc is set but providerId is %s: oidc settings belong to an oidc provider" $p.alias $p.providerId) -}}
+{{- end -}}
+{{- if and $p.saml (ne $p.providerId "saml") -}}
+{{- fail (printf "identityProviders[%s].saml is set but providerId is %s: saml settings belong to a saml provider" $p.alias $p.providerId) -}}
+{{- end -}}
+{{- if and $p.clientSecretRef (ne $p.providerId "oidc") -}}
+{{- fail (printf "identityProviders[%s].clientSecretRef is set on a %s provider: only an oidc provider has a client secret" $p.alias $p.providerId) -}}
+{{- end -}}
+{{- if $p.clientSecretRef -}}
+{{- if or (not $p.clientSecretRef.name) (not $p.clientSecretRef.key) -}}
+{{- fail (printf "identityProviders[%s].clientSecretRef needs both name and key" $p.alias) -}}
+{{- end -}}
+{{- end -}}
+{{- range $k, $_ := ($p.config | default dict) -}}
+{{- if eq (lower $k) "clientsecret" -}}
+{{- fail (printf "identityProviders[%s].config.%s: a client secret is never a value. Reference a Secret with clientSecretRef (name and key)" $p.alias $k) -}}
+{{- end -}}
+{{- end -}}
+{{- $seenM := dict -}}
+{{- range $j, $m := $p.mappers -}}
+{{- if not $m.name -}}
+{{- fail (printf "identityProviders[%s].mappers[%d].name is required" $p.alias $j) -}}
+{{- end -}}
+{{- if not $m.type -}}
+{{- fail (printf "identityProviders[%s].mappers[%s].type is required (the mapper id Keycloak registers, e.g. oidc-advanced-group-idp-mapper)" $p.alias $m.name) -}}
+{{- end -}}
+{{- if hasKey $seenM $m.name -}}
+{{- fail (printf "identityProviders[%s].mappers: name %q is declared twice (a mapper name is unique within its provider)" $p.alias $m.name) -}}
+{{- end -}}
+{{- $_ := set $seenM $m.name true -}}
+{{- if and $m.claims (ne $p.providerId "oidc") -}}
+{{- fail (printf "identityProviders[%s].mappers[%s].claims is for an oidc provider; a saml provider's mapper selects by attributes" $p.alias $m.name) -}}
+{{- end -}}
+{{- if and $m.attributes (ne $p.providerId "saml") -}}
+{{- fail (printf "identityProviders[%s].mappers[%s].attributes is for a saml provider; an oidc provider's mapper selects by claims" $p.alias $m.name) -}}
+{{- end -}}
+{{- if $m.group -}}
+{{- $top := $m.group -}}
+{{- if hasPrefix "/" $m.group -}}
+{{- $segs := splitList "/" (trimPrefix "/" $m.group) -}}
+{{- if has "" $segs -}}
+{{- fail (printf "identityProviders[%s].mappers[%s].group %q is not a valid group path (empty segment)" $p.alias $m.name $m.group) -}}
+{{- end -}}
+{{- $top = first $segs -}}
+{{- end -}}
+{{- if not (hasKey $declared $top) -}}
+{{- fail (printf "identityProviders[%s].mappers[%s].group %q is not declared in groups[] (declared: %s); a mapper into an undeclared group would send every sign-in to a group that does not exist. Add it to groups[], or name a full path under a declared group" $p.alias $m.name $m.group (keys $declared | sortAlpha | join ", ")) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 
