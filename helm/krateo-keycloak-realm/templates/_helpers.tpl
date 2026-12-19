@@ -46,6 +46,63 @@ and the hash of the raw triple can. 54 + "-" + 8 = 63, a valid DNS-1123 label. I
 {{- if $prefix -}}{{ $prefix }}-{{ $hash }}{{- else -}}{{ $hash }}{{- end -}}
 {{- end -}}
 
+{{- /* The value of the label identity.krateo.io/user on a username's GroupMembership: the contract identity-lifecycle's leaver
+(UserLifecycle) selects by. It lists a user's memberships with the label values LabelForms(username) = the RAW username when that is
+a valid label value, and usernames.Bounded(username, 56) (krateo-platformops/plumbing usernames/bounded.go). So this renders:
+  - the raw username when it is a valid Kubernetes label value (at most 63 characters, [A-Za-z0-9-_.], alphanumeric at both ends),
+    byte-identical to what the chart always rendered for such a name;
+  - otherwise Bounded(username, 56), computed byte for byte as plumbing does: a username of at most 56 bytes with no "--" that is a
+    DNS-1123 label is kept as is; every other one becomes its bytes outside [a-z0-9-] folded to '-' (one '-' per BYTE, so a
+    multi-byte character gives several and an upper-case letter gives one), cut to 56-2-12 = 42 bytes, then "--" and the first 12 hex
+    digits of sha256 over the raw username. The caller must then also set the annotation identity.krateo.io/username to the raw
+    username (identity-lifecycle accepts a hashed label only with it): include "kr.usernameLabel" differs from the username exactly
+    when the annotation is needed.
+A username whose bounded form is still not a label value (one that starts with a character outside [a-z0-9], e.g. "_svc") has no
+valid label under this frozen contract: fail the render, naming it, instead of an apply error that wedges every later upgrade.
+`splitList ""` yields the UTF-8 characters and `len` of a string is its byte length. Input: the raw username. */ -}}
+{{- define "kr.usernameLabel" -}}
+{{- $u := . -}}
+{{- if and (le (len $u) 63) (regexMatch "^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$" $u) -}}
+{{- $u -}}
+{{- else -}}
+{{- $b := "" -}}
+{{- if and (le (len $u) 56) (not (contains "--" $u)) (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $u) -}}
+{{- $b = $u -}}
+{{- else -}}
+{{- $p := "" -}}
+{{- range $r := splitList "" $u -}}
+{{- if regexMatch "^[a-z0-9-]$" $r -}}{{- $p = printf "%s%s" $p $r -}}{{- else -}}{{- $p = printf "%s%s" $p (repeat (len $r) "-") -}}{{- end -}}
+{{- end -}}
+{{- $b = printf "%s--%s" ($p | trunc 42) ($u | sha256sum | trunc 12) -}}
+{{- end -}}
+{{- if not (regexMatch "^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$" $b) -}}
+{{- fail (printf "users: username %q has no valid identity.krateo.io/user label value (its bounded form %q does not start with [a-z0-9]); identity-lifecycle's label contract is frozen, so use a username that starts with a letter or digit" $u $b) -}}
+{{- end -}}
+{{- $b -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* The default object name of a users[] entry's KeycloakUser (used when `name` is not given): <realm>-<username> as kr.objName
+folds each (lower-cased, "_" and " " to "-"), cut to 63 and without a trailing "-". When that is already a valid DNS-1123 subdomain
+it is returned unchanged: it is the name every existing install has, and a different name would be a different object, with
+helm.sh/resource-policy keep leaving the old one behind (two KeycloakUsers for one account). Only when it is NOT valid (an "@" in an
+e-mail username, any character outside [a-z0-9-.]) the name could never have been applied, so the change renames nothing: every
+character outside [a-z0-9-.] becomes "-", runs of "-" and "." around a "." collapse to one "." and the ends are trimmed (every
+label of a subdomain starts and ends alphanumeric), at most 54 characters are kept, and "-" and the first 8 hex digits of sha256
+over the RAW "realm\0username" follow, as kr.membershipName does: two different usernames that fold alike stay two objects.
+Input: dict realm, username. */ -}}
+{{- define "kr.userObjName" -}}
+{{- $cur := printf "%s-%s" (include "kr.objName" .realm) (include "kr.objName" .username) | trunc 63 | trimSuffix "-" -}}
+{{- if regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $cur -}}
+{{- $cur -}}
+{{- else -}}
+{{- $hash := printf "%s\x00%s" .realm .username | sha256sum | trunc 8 -}}
+{{- $slug := regexReplaceAll "^[-.]+" (regexReplaceAll "[-.]*\\.[-.]*" (regexReplaceAll "[^a-z0-9.-]" $cur "-") ".") "" -}}
+{{- $prefix := regexReplaceAll "[-.]+$" ($slug | trunc 54) "" -}}
+{{- if $prefix -}}{{ $prefix }}-{{ $hash }}{{- else -}}{{ $hash }}{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{- /* A simple Go duration (h, m, s only, as values.schema.json restricts it) in seconds. */ -}}
 {{- define "kr.durationSeconds" -}}
 {{- $d := . -}}
@@ -235,7 +292,7 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- end -}}
 {{- $objs := dict -}}
 {{- range $v.users -}}
-{{- $o := .name | default (printf "%s-%s" (include "kr.objName" $v.realm.name) (include "kr.objName" .username) | trunc 63 | trimSuffix "-") -}}
+{{- $o := .name | default (include "kr.userObjName" (dict "realm" $v.realm.name "username" .username)) -}}
 {{- if hasKey $objs $o -}}
 {{- fail (printf "users: two entries render the same KeycloakUser object name %q (set a distinct `name`)" $o) -}}
 {{- end -}}

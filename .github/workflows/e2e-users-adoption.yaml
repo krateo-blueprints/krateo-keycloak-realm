@@ -3,7 +3,11 @@ name: e2e-users-adoption
 # Kind end-to-end of users[].name THROUGH THE COMPOSITION CONTROLLER (core-provider's composition-dynamic-controller, which
 # installs the chart with Helm and takes ownership of existing objects): a kubectl-applied KeycloakUser is adopted in place (same
 # uid, no write to Keycloak) and a hand-made GroupMembership for the same user and group is then retired without touching Keycloak.
-# The chart is the RELEASED one: the CompositionDefinition attached to the GitHub release. Versions default to the
+# Two arms, a matrix over where the chart comes from. "release" (the control, unchanged): the CompositionDefinition attached to the
+# GitHub release `realm_version`. "tree": THIS checkout, packaged with helm and served from a pod in the cluster as a .tgz URL
+# (core-provider's chart.url takes "oci or tgz full url"), so the pull request's templates are what the composition controller
+# installs; the arm then also adopts a user with an e-mail username (the released chart cannot apply its label). One workflow, the
+# same script, two runners: a second job would copy every step and drift. Versions default to the
 # krateo-platformops/installer 0.3.872 component pins. The sibling e2e-stepup-ladder installs the chart with plain helm.
 # No secrets: Keycloak runs in the cluster and every credential is generated inside it.
 on:
@@ -44,14 +48,20 @@ on:
       - ".github/workflows/e2e-users-adoption.yaml"
       - "hack/e2e/users-adoption.sh"
       - "helm/krateo-keycloak-realm/templates/users.yaml"
+      - "helm/krateo-keycloak-realm/templates/_helpers.tpl"
 
 permissions:
   contents: read
 
 jobs:
   e2e:
+    name: e2e (${{ matrix.realm_source }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        realm_source: [release, tree]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -66,6 +76,7 @@ jobs:
         timeout-minutes: 45
         env:
           OUT: ${{ runner.temp }}/out
+          REALM_SOURCE: ${{ matrix.realm_source }}
           CORE_PROVIDER_VERSION: ${{ inputs.core_provider_version || '2.13.179' }}
           CORE_PROVIDER_CRDS_VERSION: ${{ inputs.core_provider_crds_version || '2.13.179' }}
           OASGEN_VERSION: ${{ inputs.oasgen_version || '1.11.0' }}
@@ -87,7 +98,7 @@ jobs:
           OUT: ${{ runner.temp }}/out
         run: |
           {
-            echo '### users[].name adoption through the composition controller'
+            echo '### users[].name adoption through the composition controller (chart: ${{ matrix.realm_source }})'
             echo '```'
             cat "$OUT/versions.txt" 2>/dev/null || true
             grep -E '^CHECK |^SUMMARY' "$OUT/run.log" 2>/dev/null || echo "no run log"
@@ -97,6 +108,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: e2e-users-adoption
+          name: e2e-users-adoption-${{ matrix.realm_source }}
           path: ${{ runner.temp }}/out
           if-no-files-found: warn

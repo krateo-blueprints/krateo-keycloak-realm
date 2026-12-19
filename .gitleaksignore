@@ -1,0 +1,7 @@
+# One-off historic finding, a FALSE POSITIVE (per the org security workflow, genuinely one-off findings go here; a finding that
+# recurs belongs in the shared allowlist). Rule generic-api-key, hack/e2e/users-adoption.sh at commit d2de8b7 (#61), reported at line 46.
+# It is not a credential and not the image digest: the shell variable block `REALM=... CFG=keycloak-admin RELEASE=` followed on the
+# next line by `ADOPTEE_OBJ=...` was read as one match ("keycloak" contains "key", the empty RELEASE= is the separator, the value
+# class crosses the newline). This PR rewrites that block one assignment per line, so the finding cannot recur on later commits;
+# the entry is needed only because the commit stays in history.
+d2de8b76614bd6efd355ba6b16164a203db2f47e:hack/e2e/users-adoption.sh:generic-api-key:46
