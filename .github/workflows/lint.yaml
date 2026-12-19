@@ -83,6 +83,8 @@ jobs:
           python3 hack/check-userprofile.py
           # realm.loginTheme / emailTheme: rendered only when set, and declared by the released KOG 0.20.0 KeycloakRealm schema
           python3 hack/check-realm-themes.py
+          # realm.passwordPolicy / realm.bruteForce: nothing rendered by default, the expression and brute-force keys when set, refusals, the CRD gate
+          python3 hack/check-realm-security.py
           # users[].groups: one GroupMembership per (user, group), every precondition fails the render, names unique, update path
           python3 hack/check-user-groups.py
           # krateo.io/render-values: the packaged file renders the chart (zero images) and the defaults alone stay refused
@@ -93,6 +95,8 @@ jobs:
           python3 hack/check-group-name.py
           # oidcConfig.allowedGroups refuses krateo:* and system:* (after one leading /), in both groupsFullPath modes; the default render equals 0.15.0
           python3 hack/check-allowed-groups-reserved.py
+          # identityProviders[]: upstream OIDC/SAML brokering as KOG CRs. Default render byte-identical to origin/main, fields declared by the KOG's own schema, secret by reference only, every refusal with its message
+          python3 hack/check-identity-providers.py
 
   lint:
     runs-on: ubuntu-latest

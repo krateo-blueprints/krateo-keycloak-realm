@@ -43,6 +43,72 @@ The kind comes with keycloak-config-kog >= 0.23.0: the render fails (never skips
 offline `helm template` passes
 `--api-versions keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration`.
 
+## Brokered identity providers
+
+`identityProviders[]` (off by default, empty renders nothing) lets the realm broker sign-in from upstream identity providers,
+OIDC or SAML, with attribute or claim to group mappers, entirely from values. Each provider renders a `KeycloakIdentityProvider`
+and each mapper a `KeycloakIdentityProviderMapper`, with the `KeycloakIdentityProviderConfiguration` (and the mapper one, when
+a mapper is declared) named `configuration.name`. They need keycloak-config-kog >= 0.10.0; the render fails, naming the kind,
+where it is not served, and an offline `helm template` passes
+`--api-versions keycloak.ogen.krateo.io/v1alpha1/KeycloakIdentityProviderConfiguration` (and `...MapperConfiguration`).
+
+The client credential is a reference, never a value: `clientSecretRef` names a key of a Secret in the release namespace, which
+you create yourself. A `clientSecret` entry in `config` is refused. A mapper's `group` is a `groups[]` name (or a full path under
+one); the render fails for any other.
+
+```yaml
+groups:
+  - name: tenants
+identityProviders:
+  - alias: upstream-oidc
+    providerId: oidc
+    displayName: Upstream (OIDC)
+    syncMode: FORCE
+    clientSecretRef:
+      name: upstream-oidc-client
+      key: clientSecret
+    oidc:
+      clientId: broker
+      clientAuthMethod: client_secret_post
+      issuer: https://idp.example.invalid/realms/upstream
+      authorizationUrl: https://idp.example.invalid/realms/upstream/protocol/openid-connect/auth
+      tokenUrl: https://idp.example.invalid/realms/upstream/protocol/openid-connect/token
+      jwksUrl: https://idp.example.invalid/realms/upstream/protocol/openid-connect/certs
+      validateSignature: true
+    mappers:
+      - name: team-a-to-group
+        type: oidc-advanced-group-idp-mapper
+        syncMode: FORCE
+        group: tenants
+        claims:
+          - key: groups
+            value: team-a
+  - alias: upstream-saml
+    providerId: saml
+    saml:
+      entityId: https://keycloak.example.invalid/realms/krateo
+      idpEntityId: https://idp.example.invalid/saml
+      singleSignOnServiceUrl: https://idp.example.invalid/saml/sso
+      signingCertificate: MIIC...
+      validateSignature: true
+    mappers:
+      - name: team-a-to-group
+        type: saml-advanced-group-idp-mapper
+        syncMode: FORCE
+        group: tenants
+        attributes:
+          - key: groups
+            value: team-a
+```
+
+Providers and mappers grant access, so they always render `krateo.io/deletion-policy: delete`, whatever `deletionPolicy` says:
+removing one from values (or uninstalling) removes it from Keycloak and ends the trust or the grant (deleting a provider removes
+users' federated links, not the users). A mapper's full-path `group` (`/tenants/sub`) must already exist in Keycloak, since
+nothing here creates subgroups; otherwise sign-ins through that mapper fail.
+
+Group membership by mapper is re-applied at every sign-in only with `syncMode: FORCE`. Brokering does not end a downstream
+session when the upstream user is removed or disabled; bound sessions with the realm's SSO timeouts.
+
 ## Agent client requests
 
 identity-lifecycle's `agentClientRequests` feature (>= 0.7.2) enables a client an agent registered itself

@@ -57,6 +57,7 @@ and the hash of the raw triple can. 54 + "-" + 8 = 63, a valid DNS-1123 label. I
 
 {{- define "kr.check" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
+{{- include "kr.checkIdentityProviders" . -}}
 {{- /* users[].groups renders one identity-lifecycle GroupMembership per (user, group). Every precondition fails the render,
 naming the key: a skipped membership would leave a persona without the group and nothing would say so. Only when at least
 one user declares a group, so a release without any renders exactly as before. */ -}}
@@ -459,5 +460,168 @@ parentClient.redirectUris (kr.originsOf), when the portal client is enabled. */ 
 {{- toJson $out -}}
 {{- else -}}
 []
+{{- end -}}
+{{- end -}}
+
+{{- /* identityProviders[]: the object name of a KeycloakIdentityProvider or KeycloakIdentityProviderMapper. A readable prefix
+(the parts joined with "-", lowercased, every character outside [a-z0-9-] folded to "-", at most 54 characters) and "-" and
+the first 8 hex digits of sha256 over the RAW parts, so ("a-b", "c") and ("a", "b-c") never collide and the name is a valid
+DNS-1123 label. Input: a list of parts. */ -}}
+{{- define "kr.idpObjName" -}}
+{{- $hash := join "\x00" . | sha256sum | trunc 8 -}}
+{{- $slug := regexReplaceAll "[^a-z0-9-]+" (join "-" . | lower) "-" -}}
+{{- $prefix := regexReplaceAll "-+$" ($slug | trimPrefix "-" | trunc 54) "" -}}
+{{- if $prefix -}}{{ $prefix }}-{{ $hash }}{{- else -}}{{ $hash }}{{- end -}}
+{{- end -}}
+
+{{- /* identityProviders[]: the Keycloak group path a mapper's `group` names. A bare name is a groups[] name and gets its
+leading "/"; a value starting with "/" is a full path kept as is. */ -}}
+{{- define "kr.idpGroupPath" -}}
+{{- if hasPrefix "/" . -}}{{ . }}{{- else -}}/{{ . }}{{- end -}}
+{{- end -}}
+
+{{- /* identityProviders[]: every precondition fails the render, naming the key. Nothing runs for an empty list. */ -}}
+{{- define "kr.checkIdentityProviders" -}}
+{{- $v := include "kr.values" . | fromYaml -}}
+{{- $declared := dict -}}
+{{- range $v.groups -}}{{- $_ := set $declared .name true -}}{{- end -}}
+{{- $seen := dict -}}
+{{- range $i, $p := $v.identityProviders -}}
+{{- if not $p.alias -}}
+{{- fail (printf "identityProviders[%d].alias is required" $i) -}}
+{{- end -}}
+{{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $p.alias)) (gt (len $p.alias) 63) -}}
+{{- fail (printf "identityProviders[%d].alias %q is not DNS-safe: lowercase letters, digits and '-', starting and ending with a letter or digit, at most 63 characters" $i $p.alias) -}}
+{{- end -}}
+{{- if hasKey $seen $p.alias -}}
+{{- fail (printf "identityProviders: alias %q is declared twice (an alias is the provider's identity in the realm; remove the duplicate)" $p.alias) -}}
+{{- end -}}
+{{- $_ := set $seen $p.alias true -}}
+{{- if not (has ($p.providerId | default "") (list "oidc" "saml")) -}}
+{{- fail (printf "identityProviders[%s].providerId %q is not supported: use oidc or saml" $p.alias ($p.providerId | default "")) -}}
+{{- end -}}
+{{- if and $p.oidc (ne $p.providerId "oidc") -}}
+{{- fail (printf "identityProviders[%s].oidc is set but providerId is %s: oidc settings belong to an oidc provider" $p.alias $p.providerId) -}}
+{{- end -}}
+{{- if and $p.saml (ne $p.providerId "saml") -}}
+{{- fail (printf "identityProviders[%s].saml is set but providerId is %s: saml settings belong to a saml provider" $p.alias $p.providerId) -}}
+{{- end -}}
+{{- if and $p.clientSecretRef (ne $p.providerId "oidc") -}}
+{{- fail (printf "identityProviders[%s].clientSecretRef is set on a %s provider: only an oidc provider has a client secret" $p.alias $p.providerId) -}}
+{{- end -}}
+{{- if $p.clientSecretRef -}}
+{{- if or (not $p.clientSecretRef.name) (not $p.clientSecretRef.key) -}}
+{{- fail (printf "identityProviders[%s].clientSecretRef needs both name and key" $p.alias) -}}
+{{- end -}}
+{{- end -}}
+{{- range $k, $_ := ($p.config | default dict) -}}
+{{- if eq (lower $k) "clientsecret" -}}
+{{- fail (printf "identityProviders[%s].config.%s: a client secret is never a value. Reference a Secret with clientSecretRef (name and key)" $p.alias $k) -}}
+{{- end -}}
+{{- end -}}
+{{- $seenM := dict -}}
+{{- range $j, $m := $p.mappers -}}
+{{- if not $m.name -}}
+{{- fail (printf "identityProviders[%s].mappers[%d].name is required" $p.alias $j) -}}
+{{- end -}}
+{{- if not $m.type -}}
+{{- fail (printf "identityProviders[%s].mappers[%s].type is required (the mapper id Keycloak registers, e.g. oidc-advanced-group-idp-mapper)" $p.alias $m.name) -}}
+{{- end -}}
+{{- if hasKey $seenM $m.name -}}
+{{- fail (printf "identityProviders[%s].mappers: name %q is declared twice (a mapper name is unique within its provider)" $p.alias $m.name) -}}
+{{- end -}}
+{{- $_ := set $seenM $m.name true -}}
+{{- if and $m.claims (ne $p.providerId "oidc") -}}
+{{- fail (printf "identityProviders[%s].mappers[%s].claims is for an oidc provider; a saml provider's mapper selects by attributes" $p.alias $m.name) -}}
+{{- end -}}
+{{- if and $m.attributes (ne $p.providerId "saml") -}}
+{{- fail (printf "identityProviders[%s].mappers[%s].attributes is for a saml provider; an oidc provider's mapper selects by claims" $p.alias $m.name) -}}
+{{- end -}}
+{{- if $m.group -}}
+{{- $top := $m.group -}}
+{{- if hasPrefix "/" $m.group -}}
+{{- $segs := splitList "/" (trimPrefix "/" $m.group) -}}
+{{- if has "" $segs -}}
+{{- fail (printf "identityProviders[%s].mappers[%s].group %q is not a valid group path (empty segment)" $p.alias $m.name $m.group) -}}
+{{- end -}}
+{{- $top = first $segs -}}
+{{- end -}}
+{{- if not (hasKey $declared $top) -}}
+{{- fail (printf "identityProviders[%s].mappers[%s].group %q is not declared in groups[] (declared: %s); a mapper into an undeclared group would send every sign-in to a group that does not exist. Add it to groups[], or name a full path under a declared group" $p.alias $m.name $m.group (keys $declared | sortAlpha | join ", ")) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /*
+The realm's password policy and brute-force fields, as the YAML of a dict of KeycloakRealm spec keys. Empty (so the render is
+byte-identical to a chart without these values) while nothing is set. Renders Keycloak's policy expression from the structured
+realm.passwordPolicy, in a fixed order, and fails the render for a combination that would silently do nothing.
+*/ -}}
+{{- define "kr.realmSecurity" -}}
+{{- $r := (include "kr.values" . | fromYaml).realm -}}
+{{- $pp := $r.passwordPolicy | default dict -}}
+{{- $bf := $r.bruteForce | default dict -}}
+{{- $out := dict -}}
+{{- $parts := list -}}
+{{- $names := dict "minLength" "length" "upperCase" "upperCase" "lowerCase" "lowerCase" "digits" "digits" "specialChars" "specialChars" -}}
+{{- range $k := list "minLength" "upperCase" "lowerCase" "digits" "specialChars" -}}
+{{- $n := int (index $pp $k | default 0) -}}
+{{- if gt $n 0 -}}{{- $parts = append $parts (printf "%s(%d)" (index $names $k) $n) -}}{{- end -}}
+{{- end -}}
+{{- if $pp.notUsername -}}{{- $parts = append $parts "notUsername" -}}{{- end -}}
+{{- if $pp.notEmail -}}{{- $parts = append $parts "notEmail" -}}{{- end -}}
+{{- if gt (int ($pp.history | default 0)) 0 -}}{{- $parts = append $parts (printf "passwordHistory(%d)" (int $pp.history)) -}}{{- end -}}
+{{- if gt (int ($pp.expireDays | default 0)) 0 -}}{{- $parts = append $parts (printf "forceExpiredPasswordChange(%d)" (int $pp.expireDays)) -}}{{- end -}}
+{{- range ($pp.extra | default list) -}}
+{{- if not (trim (toString .)) -}}{{- fail "realm.passwordPolicy.extra: an entry is blank" -}}{{- end -}}
+{{- $parts = append $parts (trim (toString .)) -}}
+{{- end -}}
+{{- if $parts -}}{{- $_ := set $out "passwordPolicy" (join " and " $parts) -}}{{- end -}}
+{{- $enabled := get $bf "enabled" -}}
+{{- $details := dict -}}
+{{- range $k := list "failureFactor" "waitIncrementSeconds" "maxFailureWaitSeconds" "minimumQuickLoginWaitSeconds" "quickLoginCheckMilliSeconds" "maxDeltaTimeSeconds" "maxTemporaryLockouts" -}}
+{{- if gt (int64 (index $bf $k | default 0)) 0 -}}{{- $_ := set $details $k (int64 (index $bf $k)) -}}{{- end -}}
+{{- end -}}
+{{- if hasKey $bf "permanentLockout" -}}{{- if not (kindIs "invalid" $bf.permanentLockout) -}}{{- $_ := set $details "permanentLockout" $bf.permanentLockout -}}{{- end -}}{{- end -}}
+{{- if and $details (not (eq (toString $enabled) "true")) -}}
+{{- fail (printf "realm.bruteForce.%s is set but realm.bruteForce.enabled is not true: the detail would be ignored or would apply to a realm whose protection is not declared. Set enabled: true, or remove it" (keys $details | sortAlpha | first)) -}}
+{{- end -}}
+{{- $ss := $r.sessions | default dict -}}
+{{- $idle := int64 ($ss.ssoSessionIdleTimeout | default 0) -}}
+{{- $max := int64 ($ss.ssoSessionMaxLifespan | default 0) -}}
+{{- if and (gt $idle 0) (gt $max 0) (gt $idle $max) -}}
+{{- fail (printf "realm.sessions.ssoSessionIdleTimeout (%d) is greater than realm.sessions.ssoSessionMaxLifespan (%d): a session can never idle longer than it may live, so the idle timeout would never apply. Lower the idle timeout or raise the maximum lifespan" $idle $max) -}}
+{{- end -}}
+{{- if gt $idle 0 -}}{{- $_ := set $out "ssoSessionIdleTimeout" $idle -}}{{- end -}}
+{{- if gt $max 0 -}}{{- $_ := set $out "ssoSessionMaxLifespan" $max -}}{{- end -}}
+{{- $atl := int64 ($ss.accessTokenLifespan | default 0) -}}
+{{- if gt $atl 0 -}}{{- $_ := set $out "accessTokenLifespan" $atl -}}{{- end -}}
+{{- if not (kindIs "invalid" $enabled) -}}{{- $_ := set $out "bruteForceProtected" $enabled -}}{{- end -}}
+{{- range $k, $x := $details -}}{{- $_ := set $out $k $x -}}{{- end -}}
+{{- if $out -}}
+{{- include "kr.requireRealmFields" (dict "crd" (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakrealms.%s" (include "kr.values" . | fromYaml).resourceGroup)) "keys" (keys $out | sortAlpha) "group" (include "kr.values" . | fromYaml).resourceGroup) -}}
+{{- toYaml $out -}}
+{{- end -}}
+{{- end -}}
+
+{{- /*
+Fails the render when the installed KeycloakRealm CRD (ctx.crd, the result of `lookup`) does not declare a key the chart is about to render:
+the CRD prunes an undeclared field silently, so the policy would never reach Keycloak while the resource stays Ready. An empty crd
+(helm template, or the KOG not installed yet) cannot be checked and passes; the apply then fails on the missing kind.
+*/ -}}
+{{- define "kr.requireRealmFields" -}}
+{{- if .crd -}}
+{{- range $ver := (dig "spec" "versions" list .crd) -}}
+{{- if eq $ver.name "v1" -}}
+{{- $props := dig "schema" "openAPIV3Schema" "properties" "spec" "properties" dict $ver -}}
+{{- $missing := list -}}
+{{- range $k := $.keys -}}{{- if not (hasKey $props $k) -}}{{- $missing = append $missing $k -}}{{- end -}}{{- end -}}
+{{- if $missing -}}
+{{- fail (printf "the KeycloakRealm CRD installed in this cluster (%s/v1) does not declare spec.%s, which realm.passwordPolicy / realm.bruteForce / realm.sessions render: it would prune them silently and the policy would never reach Keycloak. Fix: upgrade keycloak-config-kog to a release whose KeycloakRealm declares them (the passwordPolicy and brute-force fields arrive with krateo-blueprints/keycloak-provider-kog#144), or unset those values" $.group (join ", spec." $missing)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}

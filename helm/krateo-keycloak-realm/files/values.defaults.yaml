@@ -58,6 +58,56 @@ realm:
   resetPasswordAllowed: true
   verifyEmail: true
   loginWithEmailAllowed: true
+  # Password policy and brute-force protection. NOTHING is set by default: an unset value renders nothing, so the
+  # realm keeps whatever Keycloak (or an administrator) holds and an existing install renders byte for byte as before.
+  # Needs a keycloak-config-kog whose KeycloakRealm declares the fields (the first release that carries
+  # krateo-blueprints/keycloak-provider-kog#144); the render fails, naming it, where the installed CRD lacks them. null (or 0) = unset.
+  # passwordPolicy renders Keycloak's expression, in this order, joined by " and ", e.g.
+  #   length(12) and upperCase(1) and lowerCase(1) and digits(1) and specialChars(1) and notUsername and notEmail
+  #   and passwordHistory(5) and forceExpiredPasswordChange(90)
+  # `extra` appends raw Keycloak policy expressions this chart has no key for (e.g. maxLength(64), regexPattern(...)).
+  # expireDays counts days from the password's creation. Unset values do not clear a policy an administrator set.
+  passwordPolicy:
+    minLength: 0
+    upperCase: 0
+    lowerCase: 0
+    digits: 0
+    specialChars: 0
+    notUsername: false
+    notEmail: false
+    # How many of the user's last passwords (the current one included) cannot be reused.
+    history: 0
+    # Days after which the password must be changed at the next sign-in.
+    expireDays: 0
+    extra: []
+  # Brute-force detection. enabled: null renders nothing at all (and the keys below must stay null/0); true or false
+  # renders bruteForceProtected, so false really switches it off again. The keys below apply only with enabled: true,
+  # and only the ones set are rendered; the rest keep Keycloak's own values (26.x: 30 failures, 60 s wait increment,
+  # 15 min maximum wait, 1000 ms and 60 s for quick failures, a 12 h window, no permanent lockout).
+  bruteForce:
+    enabled: null
+    # Failed logins in the window that lock the user.
+    failureFactor: 0
+    # Seconds of lockout added per failure cycle.
+    waitIncrementSeconds: 0
+    # Upper bound of a temporary lockout, in seconds.
+    maxFailureWaitSeconds: 0
+    minimumQuickLoginWaitSeconds: 0
+    quickLoginCheckMilliSeconds: 0
+    # Window after which the failure count resets, in seconds.
+    maxDeltaTimeSeconds: 0
+    # true: lock permanently at the first lockout. null: unset.
+    permanentLockout: null
+    # Temporary lockouts before the lockout turns permanent (Keycloak 26.1 and later); 0 = unset.
+    maxTemporaryLockouts: 0
+  # SSO session caps and access token lifespan, in seconds. 0 = unset: nothing is rendered and the realm keeps what it holds
+  # (Keycloak's defaults are 30 min idle, 10 h max, 5 min access token). The KeycloakRealm CRD declares these fields at the chart's
+  # keycloak-config-kog floor, so nothing newer is needed. When both caps are set, idle must not exceed max.
+  sessions:
+    ssoSessionIdleTimeout: 0
+    ssoSessionMaxLifespan: 0
+    # Access token lifespan in seconds. 0 = unset. The Remember-me caps are realm.rememberMeSessions (already declarable).
+    accessTokenLifespan: 0
   # Extra Keycloak realm attributes, string -> string (Keycloak stores attribute values as strings), e.g.
   # acr.loa.map for step-up authentication: '{"silver":1,"gold":2}'. adminEventsExpiration is owned by
   # events.expiration and refused here.
@@ -194,6 +244,85 @@ users: []
 #    enabled: true                # optional, default true
 #    groups:                      # required while sign-in is group-restricted; [] opts out (see above)
 #      - tenants
+
+# Upstream identity providers this realm brokers sign-in from (OIDC or SAML), declared as keycloak-config-kog
+# KeycloakIdentityProvider and KeycloakIdentityProviderMapper custom resources. Empty (the default) renders nothing, and
+# the chart then renders exactly as before. Every name, URL and alias comes from here; nothing is built in.
+# A provider's client secret is only ever a REFERENCE (clientSecretRef: name and key of a Secret in the release namespace,
+# which this chart does not create): the KOG reads it and writes it to Keycloak, and it is never in values or in a rendered
+# object. A clientSecret key in `config` is refused. Needs keycloak-config-kog >= 0.10.0 serving the two kinds (the render
+# fails, naming them, where it does not); the mapper Configuration is rendered only when some provider declares a mapper.
+# Refused at render: a duplicate alias, a duplicate mapper name within a provider, a providerId other than oidc or saml, a
+# mapper group that is neither a declared groups[] name nor a full path under one, `oidc` on a saml provider (and the reverse),
+# `claims` on a saml provider and `attributes` on an oidc one.
+# Both kinds are rendered with krateo.io/deletion-policy: delete whatever deletionPolicy says: they grant access, so removing a provider
+# or a mapper from here (or uninstalling) deletes it in Keycloak too (a provider's delete removes users' federated links, not the users).
+# A mapper's full-path group (/tenants/sub) must exist in Keycloak (nothing here creates subgroups); otherwise sign-ins through it fail.
+identityProviders: []
+#  - alias: upstream-oidc          # required, unique, lowercase DNS-safe; immutable after create
+#    providerId: oidc              # required: oidc | saml
+#    displayName: Upstream (OIDC)
+#    enabled: true                 # optional, default true
+#    trustEmail: true              # optional, Keycloak's own default when unset
+#    storeToken: false             # optional
+#    linkOnly: false               # optional
+#    hideOnLogin: false            # optional
+#    firstBrokerLoginFlowAlias: first broker login   # optional
+#    syncMode: FORCE               # optional: IMPORT | LEGACY | FORCE; the provider's default for its mappers
+#    clientSecretRef:              # oidc client credential, by reference only
+#      name: upstream-oidc-client  # a Secret in the release namespace
+#      key: clientSecret
+#    oidc:                         # protocol settings for providerId oidc (each optional, rendered when set)
+#      clientId: broker
+#      clientAuthMethod: client_secret_post
+#      issuer: https://idp.example.invalid/realms/upstream
+#      authorizationUrl: https://idp.example.invalid/realms/upstream/protocol/openid-connect/auth
+#      tokenUrl: https://idp.example.invalid/realms/upstream/protocol/openid-connect/token
+#      jwksUrl: https://idp.example.invalid/realms/upstream/protocol/openid-connect/certs
+#      userInfoUrl: ""
+#      logoutUrl: ""
+#      defaultScope: openid email profile
+#      validateSignature: true
+#      useJwksUrl: true
+#      pkceEnabled: true
+#      backchannelSupported: false
+#    saml:                         # protocol settings for providerId saml
+#      entityId: https://keycloak.example.invalid/realms/krateo
+#      idpEntityId: https://idp.example.invalid/realms/upstream
+#      singleSignOnServiceUrl: https://idp.example.invalid/realms/upstream/protocol/saml
+#      singleLogoutServiceUrl: ""
+#      signingCertificate: MIIC...           # the upstream's PUBLIC signing certificate (base64, no PEM header)
+#      validateSignature: true
+#      wantAuthnRequestsSigned: false
+#      wantAssertionsSigned: false
+#      wantAssertionsEncrypted: false
+#      postBindingAuthnRequest: true
+#      postBindingResponse: true
+#      nameIDPolicyFormat: urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified
+#      principalType: SUBJECT
+#      backchannelSupported: false
+#    config: {}                    # any other provider setting, string values (Keycloak's names); never clientSecret
+#    mappers:
+#      - name: team-a-to-group     # required, unique within the provider
+#        type: oidc-advanced-group-idp-mapper    # required: the mapper id Keycloak registers for the provider's type
+#        syncMode: FORCE           # optional: IMPORT | LEGACY | FORCE | INHERIT; FORCE re-applies it at every sign-in
+#        group: tenants            # a groups[] name, or a full path "/tenants/sub" (its top group must be in groups[])
+#        claims:                   # oidc advanced group mapper: the claim/value pairs that select it
+#          - key: groups
+#            value: team-a
+#        regex: false              # are the claim/attribute values regular expressions (default false)
+#      - name: group-from-attribute
+#        type: saml-advanced-group-idp-mapper
+#        group: tenants
+#        attributes:               # saml advanced group mapper: the attribute/value pairs
+#          - key: groups
+#            value: team-a
+#      - name: email
+#        type: saml-user-attribute-idp-mapper
+#        syncMode: INHERIT
+#        config:                   # any other mapper setting, string values (Keycloak's names)
+#          attribute.name: email
+#          user.attribute: email
 
 # The realm's declarative user profile: which user attributes exist and who may see or change them.
 # Keycloak keeps ONE profile per realm, so this chart owns it whole. It is rendered as Keycloak's own
