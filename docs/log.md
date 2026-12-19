@@ -30,7 +30,7 @@ identityLifecycle now serves the kind; `hack/check-user-groups.py` compares with
 
 **What.** Structured values rendered into the KeycloakRealm's `passwordPolicy` expression and brute-force fields (see configuration.md). Everything is
 unset by default and renders nothing: the default render is byte-identical to 0.15.0's (measured with `helm template` against the published
-tree, and gated by `hack/check-realm-security.py`), so existing installs change nothing. Setting a value needs the keycloak-config-kog release
+tree, and gated by `hack/check-realm-security.py`), so existing installs change nothing. Setting a passwordPolicy or brute-force value needs the keycloak-config-kog release
 that declares the ten fields; where the installed CRD lacks them the render fails naming the fields instead of letting the CRD prune them.
 No if/then in `values.schema.json` (a newer core-provider enforces it as CEL): plain types, and the cross-field rules are render-time `fail`s.
 

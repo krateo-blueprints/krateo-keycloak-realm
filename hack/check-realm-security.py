@@ -170,6 +170,25 @@ try:
     rc, _, err = helm(chart=sg)
     if rc == 0 or "spec.ssoSessionMaxLifespan" not in err:
         errors.append(f"a CRD without ssoSessionMaxLifespan was not refused naming it: rc={rc} {err.strip()[:200]}")
+    # A 0.24.0-shaped CRD: the session fields are declared, passwordPolicy and the brute-force fields are not.
+    old_props = {"ssoSessionIdleTimeout": {}, "ssoSessionMaxLifespan": {}, "accessTokenLifespan": {}, "realm": {}}
+    def gate_keys(props, keys):
+        crd = {"spec": {"versions": [{"name": "v1", "schema": {"openAPIV3Schema": {"properties": {"spec": {"properties": props}}}}}]}}
+        g4 = work / "g4"
+        shutil.rmtree(g4, ignore_errors=True)
+        shutil.copytree(dst, g4)
+        (g4 / "templates" / "zz-gate.yaml").write_text(
+            '{{- include "kr.requireRealmFields" (dict "crd" (fromJson `%s`) "keys" (fromJsonArray `%s`) "group" "keycloak.ogen.krateo.io") -}}\n' % (json.dumps(crd), json.dumps(keys)))
+        return helm(chart=g4)
+    # the keys the chart really renders for each case come from the render itself
+    sess_keys = sorted(k for k in realm("--set", "realm.sessions.ssoSessionIdleTimeout=60", "--set", "realm.sessions.ssoSessionMaxLifespan=120",
+                                        "--set", "realm.sessions.accessTokenLifespan=60")[0] if k.startswith(("sso", "accessToken")) and not k.endswith("RememberMe"))
+    rc, _, err = gate_keys(old_props, sess_keys)
+    if rc != 0 or len(sess_keys) != 3:
+        errors.append(f"realm.sessions against a CRD with the session fields only was refused: keys {sess_keys} {err.strip()[:300]}")
+    rc, _, err = gate_keys(old_props, sess_keys + ["passwordPolicy"])
+    if rc == 0 or "spec.passwordPolicy" not in err or "spec.ssoSession" in err:
+        errors.append(f"control: passwordPolicy against the same CRD was not refused naming only it: rc={rc} {err.strip()[:300]}")
     g = work / "g2"
     shutil.copytree(dst, g)
     (g / "templates" / "zz-gate.yaml").write_text('{{- include "kr.requireRealmFields" (dict "crd" (dict) "keys" (list "passwordPolicy") "group" "x") -}}\n')

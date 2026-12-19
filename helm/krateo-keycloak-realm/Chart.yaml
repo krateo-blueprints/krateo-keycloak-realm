@@ -37,8 +37,10 @@ annotations:
   # fails, naming it, where that kind is not served. The minimum below stays 0.16.0 for everything that is on by default.
   # realm.emailTheme (0.11.0, off by default) needs keycloak-config-kog >= 0.20.0, whose KeycloakRealm CRD declares emailTheme;
   # realm.loginTheme has long been declared. Checked against hack/testdata by hack/check-realm-themes.py.
-  # realm.passwordPolicy, realm.bruteForce and realm.sessions (off by default) need the keycloak-config-kog release that declares the ten fields and ssoSessionIdleTimeout/ssoSessionMaxLifespan (the first
-  # after 0.22.0); the render fails, naming the fields, where the installed KeycloakRealm CRD lacks them. hack/check-realm-security.py.
+  # realm.sessions (off by default) renders ssoSessionIdleTimeout, ssoSessionMaxLifespan and accessTokenLifespan, which the KeycloakRealm CRD
+  # declares at the floor below: it needs nothing newer. realm.passwordPolicy and realm.bruteForce (off by default) need the first
+  # keycloak-config-kog release that carries krateo-blueprints/keycloak-provider-kog#144; the render fails, naming the fields, where the
+  # installed KeycloakRealm CRD lacks any field it is about to render. hack/check-realm-security.py.
   krateo.io/requires-keycloak-config-kog: ">= 0.16.0"
   krateo.io/requires-oasgen-provider: ">= 0.67.0"
   # core-provider >= 2.13.172 renders the chart with this file (relative to the chart root, as `helm template -f`) to record its

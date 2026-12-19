@@ -60,8 +60,8 @@ realm:
   loginWithEmailAllowed: true
   # Password policy and brute-force protection. NOTHING is set by default: an unset value renders nothing, so the
   # realm keeps whatever Keycloak (or an administrator) holds and an existing install renders byte for byte as before.
-  # Needs a keycloak-config-kog whose KeycloakRealm declares the fields (the first release after 0.22.0 carrying
-  # them); the render fails, naming it, where the installed CRD lacks them. null (or 0) = unset.
+  # Needs a keycloak-config-kog whose KeycloakRealm declares the fields (the first release that carries
+  # krateo-blueprints/keycloak-provider-kog#144); the render fails, naming it, where the installed CRD lacks them. null (or 0) = unset.
   # passwordPolicy renders Keycloak's expression, in this order, joined by " and ", e.g.
   #   length(12) and upperCase(1) and lowerCase(1) and digits(1) and specialChars(1) and notUsername and notEmail
   #   and passwordHistory(5) and forceExpiredPasswordChange(90)
@@ -100,9 +100,9 @@ realm:
     permanentLockout: null
     # Temporary lockouts before the lockout turns permanent (Keycloak 26.1 and later); 0 = unset.
     maxTemporaryLockouts: 0
-  # SSO session caps, in seconds. 0 = unset: nothing is rendered and the realm keeps what it holds (Keycloak's defaults are
-  # 30 min idle and 10 h max). Needs a keycloak-config-kog whose KeycloakRealm declares the fields (the render fails, naming
-  # them, where the installed CRD does not). When both are set, idle must not exceed max.
+  # SSO session caps and access token lifespan, in seconds. 0 = unset: nothing is rendered and the realm keeps what it holds
+  # (Keycloak's defaults are 30 min idle, 10 h max, 1 min access token). The KeycloakRealm CRD declares these fields at the chart's
+  # keycloak-config-kog floor, so nothing newer is needed. When both caps are set, idle must not exceed max.
   sessions:
     ssoSessionIdleTimeout: 0
     ssoSessionMaxLifespan: 0
