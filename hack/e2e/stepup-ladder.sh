@@ -23,8 +23,9 @@ FAILS=0
 pass() { echo "PASS  $*"; }
 fail() { echo "FAIL  $*"; FAILS=$((FAILS+1)); }
 
-# keycloak-config-kog: the published chart, by version (KeycloakClientFlowBinding arrived in 0.19.0, KeycloakRealm emailTheme in 0.20.0).
-KOGV=${KOG_VERSION:-0.20.0}
+# keycloak-config-kog: the published chart, by version (KeycloakClientFlowBinding arrived in 0.19.0, KeycloakRealm emailTheme in 0.20.0,
+# KeycloakUserGroupMembership in 0.23.0, whose Configuration the chart renders with identityLifecycle.enabled).
+KOGV=${KOG_VERSION:-0.23.0}
 # Keycloak: the Krateo image (official Keycloak 26.6.3 plus the `krateo` login and email theme, pre-built for postgres, health and
 # metrics at the root path), pinned by digest. The operator treats a custom image as already built and starts it with --optimized.
 KC_IMAGE=${KC_IMAGE:-ghcr.io/krateo-blueprints/krateo-keycloak:26.6.3-0.1.0@sha256:9fd9eb78e2433757397a202d98e7ca4340f2a6b9e5f75144a33b964763ba6845}
