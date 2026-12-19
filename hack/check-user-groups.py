@@ -22,6 +22,8 @@ import yaml, jsonschema
 
 CHART = Path("helm/krateo-keycloak-realm")
 GM_API = "identity.krateo.io/v1alpha1/GroupMembership"
+UGM_KIND = "KeycloakUserGroupMembershipConfiguration"
+UGM_API = "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration"  # the Configuration identityLifecycle.enabled renders
 BASE = ["--set", "parentClient.redirectUris[0]=https://x/auth", "--set", "oidcConfig.keycloakUrl=https://kc.example.com",
         "--set", "identityLifecycle.enabled=true",
  "--set", "identityLifecycle.baseURL=http://keycloak.example.svc:8080"]
@@ -43,7 +45,7 @@ def stamp(src, name):
 def render(chart, users, extra=(), api=True, base=BASE):
     args = ["helm", "template", "r", str(chart), *base, "--set-json", "users=" + json.dumps(users), *extra]
     if api:
-        args += ["--api-versions", GM_API]
+        args += ["--api-versions", GM_API, "--api-versions", UGM_API]
     p = subprocess.run(args, capture_output=True, text=True)
     return p.returncode, [d for d in yaml.safe_load_all(p.stdout) if d], p.stderr
 
@@ -230,10 +232,12 @@ try:
         rc_n, new_docs, err_n = render(cur, users, extra)
         if rc_o or rc_n:
             errors.append(f"regression ({label}): render failed: old rc={rc_o} {err_o[:200]}; new rc={rc_n} {err_n[:200]}")
-        elif dump(old_docs) != dump(new_docs):
-            errors.append(f"regression ({label}): the render differs from 0.12.0")
+        elif (dump(old_docs) != dump([d for d in new_docs if d["kind"] != UGM_KIND])
+              or len(new_docs) - len(old_docs) != (1 if any(d["kind"] == "KeycloakUserConfiguration" for d in old_docs) else 0)):
+            # the one intended difference since 0.12.0 is the added KeycloakUserGroupMembershipConfiguration (identityLifecycle on)
+            errors.append(f"regression ({label}): the render differs from 0.12.0 by more than the added {UGM_KIND}")
         else:
-            print(f"regression ({label}): render identical to 0.12.0 ({len(new_docs)} objects)")
+            print(f"regression ({label}): render identical to 0.12.0 apart from the added {UGM_KIND} ({len(new_docs)} objects)")
     # a user's KeycloakUser does not change when it gains groups
     _, no_g, _ = render(cur, [dict(ada, groups=[]), dict(bob, groups=[])])
     rc, g_docs, err = render(cur, [dict(ada, groups=["tenants"]), dict(bob, groups=[])])

@@ -93,7 +93,7 @@ if bad.returncode == 0:
 
 # The users[].groups admission check compares in the same form: under true, a user in an admitted group renders, a user in none fails,
 # with explicit allowedGroups as names and as full paths alike; false is the unchanged control.
-UG = ["--api-versions", "identity.krateo.io/v1alpha1/GroupMembership", "--set", "identityLifecycle.enabled=true",
+UG = ["--api-versions", "identity.krateo.io/v1alpha1/GroupMembership", "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration", "--set", "identityLifecycle.enabled=true",
       "--set", "identityLifecycle.baseURL=http://kc:8080"]
 
 

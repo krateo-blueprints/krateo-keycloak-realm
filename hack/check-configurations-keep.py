@@ -27,7 +27,8 @@ ALL = ["--set", "identityLifecycle.enabled=true", "--set", "ideClient.enabled=tr
        "--set-json", 'realm.attributes={"acr.loa.map":"{\\"silver\\":1,\\"gold\\":2}"}']
 # The kinds the render needs served (OIDCConfig is not rendered here; the enablement Configuration is, 0.x agentClientRequests).
 APIS = ["--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientEnablementConfiguration",
-        "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientFlowBindingConfiguration"]
+        "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientFlowBindingConfiguration",
+        "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration"]
 
 
 def render():

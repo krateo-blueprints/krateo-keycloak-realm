@@ -9,7 +9,22 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
-## 2026-12-17 — `realm.passwordPolicy`, `realm.bruteForce` and `realm.sessions`
+## 2026-12-19 — 0.17.0: `identityLifecycle.enabled` renders the `KeycloakUserGroupMembershipConfiguration`
+
+**Why.** identity-lifecycle 0.12.0's GroupMembership controller creates a `KeycloakUserGroupMembership` for every `GroupMembership`, each naming a
+`KeycloakUserGroupMembershipConfiguration` by `groupMemberships.kog.configurationRef`. The chart rendered every other Configuration but not this one, so on
+a real install every `KeycloakUserGroupMembership` failed on a missing Configuration.
+
+**What.** With `identityLifecycle.enabled` the chart renders it: named `configuration.name`, in the release namespace, the same token reference and `keep`
+policy as the others. `identityLifecycle.enabled` is the whole condition: `users[].groups`, the chart's only own GroupMembership source, already
+refuses to render without it. The render fails, naming keycloak-config-kog >= 0.23.0 and the `--api-versions` string, when the cluster does not serve the
+kind. No new value, no schema change.
+
+**Checked.** `hack/check-ugm-configuration.py` (one Configuration with the control KeycloakUserConfiguration, the failure when not served, none when
+identityLifecycle is off, a non-default `configuration.name`, `users[].groups` refused without identityLifecycle); every gate that renders with
+identityLifecycle now serves the kind; `hack/check-user-groups.py` compares with 0.12.0 apart from the added Configuration.
+
+## 2026-12-19 — 0.18.0: `realm.passwordPolicy`, `realm.bruteForce` and `realm.sessions`
 
 **Why.** A realm's password policy and brute-force protection were set by hand in the admin console, so they could not be reproduced from Git.
 
