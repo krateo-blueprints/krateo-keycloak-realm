@@ -97,6 +97,14 @@ jobs:
           python3 hack/check-allowed-groups-reserved.py
           # identityProviders[]: upstream OIDC/SAML brokering as KOG CRs. Default render byte-identical to origin/main, fields declared by the KOG's own schema, secret by reference only, every refusal with its message
           python3 hack/check-identity-providers.py
+          # users[] usernames: a GroupMembership label is the raw username when it is a label value, else usernames.Bounded + the username annotation; KeycloakUser default names valid; byte-identical to 0.18.0 for label-safe usernames
+          python3 hack/check-username-labels.py
+          # NEGATIVE CONTROL: the same checks on the 0.18.0 chart must FAIL on the e-mail user's label, proving the gate catches the bug
+          if python3 hack/check-username-labels.py --against-tag 0.18.0 > "$RUNNER_TEMP/negative-control.txt" 2>&1; then
+            echo "::error::the username-label checks passed on the 0.18.0 chart: the gate does not catch the bug"; exit 1
+          fi
+          grep -q "is not a valid label value" "$RUNNER_TEMP/negative-control.txt"
+          sed 's/^/negative control: /' "$RUNNER_TEMP/negative-control.txt"
 
   lint:
     runs-on: ubuntu-latest

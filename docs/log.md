@@ -9,6 +9,31 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-19 — the release after 0.18.0: `users[]` usernames that are not label values or object names
+
+**Bug.** `users[].groups` rendered the GroupMembership label `identity.krateo.io/user` with the raw username, and the KeycloakUser default object
+name from `kr.objName`, which only lowercases and folds `_` and spaces. A username that is not a Kubernetes label value (an e-mail address has an `@`;
+more than 63 characters is too long) made the apply fail (`metadata.labels: Invalid value`), and then **every later upgrade of the release failed until
+the values were reverted**. The same class: an `@` in the default KeycloakUser name is an invalid object name.
+
+**The contract (not invented here).** identity-lifecycle's leaver selects a user's GroupMemberships by the label `identity.krateo.io/user` with the
+values `LabelForms(username)`: the raw username when it is a valid label value, and `usernames.Bounded(username, 56)` (plumbing `usernames/bounded.go`).
+A hashed value must be accompanied by the annotation `identity.krateo.io/username` holding the raw username.
+
+**What.** The label is the raw username when it is a valid label value (byte-identical to before), otherwise `Bounded(username, 56)` computed
+byte for byte in `kr.usernameLabel` (a non-ASCII byte is one `-` each, cut to 42 bytes, `--` and 12 hex digits of sha256), and the GroupMembership then
+carries `identity.krateo.io/username: <username>`. The KeycloakUser default name (`kr.userObjName`) is unchanged when the old computation is already a
+valid DNS-1123 subdomain, so no existing user is renamed (a rename would leave the old object behind under `keep`: two CRs for one account); otherwise it is
+folded to one and suffixed with `-` and 8 hex digits of sha256 over the raw `realm\0username`. A username whose bounded form still cannot be a label value
+(it starts with a character outside `[a-z0-9]` once folded, e.g. `_svc` or an upper-case address) fails the render, naming it, instead of an apply error that
+wedges the release. No new value, no schema change; the default render and every render whose usernames are label-safe are byte-identical to 0.18.0.
+
+**Checked.** `hack/check-username-labels.py`: Python `Bounded` against plumbing's `bounded_test.go` vectors and vectors measured with the Go function on
+multi-byte input; every rendered label value a valid label value and every name a valid DNS-1123 subdomain (label for GroupMembership); an awkward-name sweep;
+byte-identity with 0.18.0; and a negative control, the same checks on the 0.18.0 chart, which must fail on the e-mail user's label (lint runs it as a step that
+fails when the old chart passes). `e2e-users-adoption` gains a `tree` arm that installs this checkout through the composition controller and adopts an
+e-mail-shaped user, checking the bounded label, the annotation and `kubectl get groupmemberships -l identity.krateo.io/user=<bounded>`; the `release` arm is the control.
+
 ## 2026-12-19 — 0.17.0: `identityLifecycle.enabled` renders the `KeycloakUserGroupMembershipConfiguration`
 
 **Why.** identity-lifecycle 0.12.0's GroupMembership controller creates a `KeycloakUserGroupMembership` for every `GroupMembership`, each naming a

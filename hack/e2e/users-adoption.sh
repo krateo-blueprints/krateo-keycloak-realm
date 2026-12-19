@@ -7,6 +7,13 @@
 #
 #   hack/e2e/users-adoption.sh           (needs kind, kubectl, helm, jq, openssl, python3, curl, docker)
 #
+# REALM_SOURCE=release (default): the chart is the RELEASED $REALM_VERSION (the control arm).
+# REALM_SOURCE=tree: the chart is THIS checkout, packaged and served from inside the cluster as a .tgz URL (a CompositionDefinition
+#   takes "oci or tgz full url"), so the composition controller installs the working-tree templates. This arm runs the whole
+#   control scenario unchanged and then step 10: an adopted user whose username is an e-mail address (not a valid label value),
+#   which the released chart cannot apply (its GroupMembership label is invalid) and the tree chart labels with
+#   usernames.Bounded(username, 56) plus the identity.krateo.io/username annotation.
+#
 # Env: OUT (artifact dir, ./out), and every version below (defaults: krateo-platformops/installer 0.3.872 component pins).
 # Every credential is generated inside this run; nothing here prints or stores one. Each scenario line is a CHECK; the first
 # failure stops the run (the cleanup trap then dumps the logs). Exit status: 0 when every CHECK passed.
@@ -33,6 +40,8 @@ CPV=${CORE_PROVIDER_VERSION:-2.13.179} CPCRDV=${CORE_PROVIDER_CRDS_VERSION:-2.13
 OASGENV=${OASGEN_VERSION:-1.11.0} OASGENCRDV=${OASGEN_CRDS_VERSION:-1.11.0}
 KOGV=${KOG_VERSION:-0.24.0}
 REALMV=${REALM_VERSION:-0.18.0}
+REALM_SOURCE=${REALM_SOURCE:-release}   # release | tree
+TREEV=0.99.0                            # the version the tree chart is packaged as (never a release version)
 ILCRDV=${IDENTITY_LIFECYCLE_CRDS_VERSION:-0.12.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.12.0}
 AUTHNV=${AUTHN_VERSION:-0.74.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93}
 KCCHARTV=${KC_CHART_VERSION:-0.4.2} ESOV=${ESO_VERSION:-2.15.0}
@@ -46,6 +55,7 @@ NS=krateo-system
 REALM=krateo COMP=realm-e2e CFG=keycloak-admin RELEASE=
 ADOPTEE_OBJ=adoptee-hand ADOPTEE_USER=adoptee ADOPTEE_EMAIL=adoptee@example.invalid
 HAND_GM=adoptee-hand-admins
+ADOPTEE2_OBJ=adoptee2-hand ADOPTEE2_USER=adoptee2@example.invalid
 KC_PUBLIC_URL=https://keycloak.example.com
 KC_SVC=http://keycloak-service.keycloak-system.svc.cluster.local:8080
 KCURL=http://127.0.0.1:18080
@@ -102,7 +112,11 @@ pull oci://ghcr.io/krateo-blueprints/charts/keycloak-operator $KCCHARTV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak $KCCHARTV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOGV
 pull oci://ghcr.io/external-secrets/charts/external-secrets $ESOV
-echo "krateo-keycloak-realm $REALMV (CompositionDefinition asset of the GitHub release)" | tee -a $OUT/versions.txt
+case "$REALM_SOURCE" in
+  release) echo "krateo-keycloak-realm $REALMV (CompositionDefinition asset of the GitHub release)" | tee -a $OUT/versions.txt ;;
+  tree) echo "krateo-keycloak-realm WORKING TREE $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown), packaged as $TREEV" | tee -a $OUT/versions.txt ;;
+  *) echo "REALM_SOURCE must be release or tree"; exit 2 ;;
+esac
 
 step "namespaces, ESO"
 kc create ns $NS >/dev/null; kc create ns keycloak-system >/dev/null
@@ -226,12 +240,63 @@ patch_users() {
 U_CTRL='{"username":"ctrl","groups":["tenants"]}'
 U_ADOPT='{"name":"adoptee-hand","username":"adoptee","groups":["admins"]}'
 U_CTRL2='{"username":"ctrl2","groups":["tenants"]}'
+U_ADOPT2='{"name":"adoptee2-hand","username":"adoptee2@example.invalid","groups":["admins"]}'
 
 # ======================================================================================================================
-step "1. CompositionDefinition krateo-keycloak-realm $REALMV (release asset) and the Composition"
-curl -fsSL -o $WK/cd.yaml "https://github.com/krateo-blueprints/krateo-keycloak-realm/releases/download/$REALMV/compositiondefinition.yaml"
-grep -q "version: $REALMV\$" $WK/cd.yaml && ! grep -q CHART_VERSION $WK/cd.yaml; chk "1-cd-asset" $? "release asset names version $REALMV and is stamped"
-cp $WK/cd.yaml $OUT/compositiondefinition-asset.yaml
+step "1. CompositionDefinition krateo-keycloak-realm ($REALM_SOURCE) and the Composition"
+if [ "$REALM_SOURCE" = tree ]; then
+  # The working-tree chart, stamped with a version no release has, packaged with helm and served by a pod in the cluster:
+  # the CompositionDefinition's chart.url may be a .tgz URL, so no registry, no push and no release is needed.
+  mkdir -p $WK/tree/chart $WK/tree/out
+  cp -R $ROOT/helm/krateo-keycloak-realm $WK/tree/chart/
+  sed -i.bak "s/CHART_VERSION/$TREEV/g" $WK/tree/chart/krateo-keycloak-realm/Chart.yaml && rm -f $WK/tree/chart/krateo-keycloak-realm/Chart.yaml.bak
+  helm package $WK/tree/chart/krateo-keycloak-realm -d $WK/tree/out >/dev/null; chk "1-tree-package" $? "working-tree chart packaged as $TREEV"
+  TGZ=krateo-keycloak-realm-$TREEV.tgz
+  kc -n $NS create configmap chartsrv --from-file=$TGZ=$WK/tree/out/$TGZ >/dev/null; chk "1-tree-cm" $? "chart archive stored in ConfigMap chartsrv"
+  kc -n $NS apply -f - >/dev/null <<YAML
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: chartsrv, namespace: $NS}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: chartsrv}}
+  template:
+    metadata: {labels: {app: chartsrv}}
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          ports: [{containerPort: 80}]
+          volumeMounts: [{name: charts, mountPath: /usr/share/nginx/html}]
+      volumes:
+        - name: charts
+          configMap: {name: chartsrv}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: chartsrv, namespace: $NS}
+spec:
+  selector: {app: chartsrv}
+  ports: [{port: 8080, targetPort: 80}]
+YAML
+  chk "1-tree-serve-apply" $? "chart server applied"
+  kc -n $NS rollout status deploy/chartsrv --timeout=300s >/dev/null; chk "1-tree-serve" $? "chart server Ready"
+  cat > $WK/cd.yaml <<YAML
+apiVersion: core.krateo.io/v1alpha1
+kind: CompositionDefinition
+metadata:
+  name: krateo-keycloak-realm
+  namespace: $NS
+spec:
+  chart:
+    url: http://chartsrv.$NS.svc.cluster.local:8080/$TGZ
+YAML
+  cp $WK/cd.yaml $OUT/compositiondefinition-tree.yaml
+else
+  curl -fsSL -o $WK/cd.yaml "https://github.com/krateo-blueprints/krateo-keycloak-realm/releases/download/$REALMV/compositiondefinition.yaml"
+  grep -q "version: $REALMV\$" $WK/cd.yaml && ! grep -q CHART_VERSION $WK/cd.yaml; chk "1-cd-asset" $? "release asset names version $REALMV and is stamped"
+  cp $WK/cd.yaml $OUT/compositiondefinition-asset.yaml
+fi
 kc apply -f $WK/cd.yaml >/dev/null; chk "1-cd-apply" $? "CompositionDefinition applied"
 waitfor 120 kc -n $NS wait --for=condition=Ready compositiondefinition.core.krateo.io/krateo-keycloak-realm --timeout=5s; chk "1-cd-ready" $? "CompositionDefinition Ready"
 kc -n $NS get compositiondefinition.core.krateo.io/krateo-keycloak-realm -o json | jq '{apiVersion:.status.apiVersion,kind:.status.kind,chart:.spec.chart}'
@@ -481,5 +546,36 @@ jq '{annotations:(.metadata.annotations|with_entries(select(.key|test("helm|dele
 echo "chart GroupMembership $GM_CHART metadata:"
 jq '{annotations:(.metadata.annotations // {}),labels:.metadata.labels,ownerReferences:(.metadata.ownerReferences // [])}' $OUT/gm-chart-r2.json
 echo "A values removal of $ADOPTEE_OBJ: helm.sh/resource-policy=keep makes Helm leave the KeycloakUser; krateo.io/deletion-policy=orphan makes the KOG leave the Keycloak user if the CR is ever deleted. The chart GroupMembership has neither: it is deleted, and identity-lifecycle removes the user from the group."
+if [ "$REALM_SOURCE" = tree ]; then
+step "10. E-MAIL USERNAME: hand-made $ADOPTEE2_OBJ ($ADOPTEE2_USER) adopted via users[].name; its chart GroupMembership label must be the bounded form"
+# What identity-lifecycle selects by (plumbing usernames/bounded.go, computed here independently of the chart's template): the
+# raw username is not a label value (an "@"), so the label is Bounded(username, 56) and the annotation carries the raw username.
+BOUNDED=$(python3 -I -c 'import hashlib,sys
+u=sys.argv[1].encode()
+p=bytes(c if (97<=c<=122 or 48<=c<=57 or c==45) else 45 for c in u)[:42]
+print(p.decode()+"--"+hashlib.sha256(u).hexdigest()[:12])' "$ADOPTEE2_USER")
+echo "Bounded($ADOPTEE2_USER, 56) computed here = $BOUNDED"
+sed -e "s/^  name: $ADOPTEE_OBJ\$/  name: $ADOPTEE2_OBJ/" -e "s/^  username: $ADOPTEE_USER\$/  username: $ADOPTEE2_USER/" -e "s/^  email: .*/  email: $ADOPTEE2_USER/" $WK/hand-user.yaml > $WK/hand-user2.yaml
+grep -q "name: $ADOPTEE2_OBJ\$" $WK/hand-user2.yaml && grep -q "username: $ADOPTEE2_USER\$" $WK/hand-user2.yaml; chk "10-yaml" $? "hand-made user manifest derived from $ADOPTEE_OBJ's"
+kc apply -f $WK/hand-user2.yaml >/dev/null; chk "10-apply" $? "hand-made $ADOPTEE2_OBJ applied with kubectl"
+waitfor 90 kc -n $NS wait --for=condition=Ready $KUSER/$ADOPTEE2_OBJ --timeout=5s; chk "10-ready" $? "$ADOPTEE2_OBJ Ready"
+[ -n "$(uid_kc $ADOPTEE2_USER)" ]; chk "10-kc" $? "user $ADOPTEE2_USER exists in Keycloak"
+BASE2_UID=$(kc -n $NS get $KUSER/$ADOPTEE2_OBJ -o jsonpath='{.metadata.uid}')
+patch_users "[$U_CTRL,$U_ADOPT,$U_CTRL2,$U_ADOPT2]"; chk "10-revision" $? "the controller applied the new spec and the composition is Ready ($(rev))"
+GM2=$(membership_name $REALM $ADOPTEE2_USER admins); echo "kr.membershipName($REALM, $ADOPTEE2_USER, admins) computed here = $GM2"
+waitfor 120 sh -c "kubectl -n $NS get groupmemberships.identity.krateo.io/$GM2 -o json | jq -e '.status.phase==\"Member\"'"; chk "10-member" $? "chart GroupMembership $GM2 phase Member"
+kc -n $NS get groupmemberships.identity.krateo.io/$GM2 -o json > $OUT/gm-adoptee2.json
+jq -e --arg b "$BOUNDED" '.metadata.labels["identity.krateo.io/user"]==$b' $OUT/gm-adoptee2.json >/dev/null
+chk "10-label" $? "label identity.krateo.io/user is the bounded form $BOUNDED (got $(jq -r '.metadata.labels["identity.krateo.io/user"]' $OUT/gm-adoptee2.json))"
+jq -e --arg u "$ADOPTEE2_USER" '.metadata.annotations["identity.krateo.io/username"]==$u' $OUT/gm-adoptee2.json >/dev/null
+chk "10-annotation" $? "annotation identity.krateo.io/username carries the raw username (got $(jq -r '.metadata.annotations["identity.krateo.io/username"]' $OUT/gm-adoptee2.json))"
+jq -e --arg u "$ADOPTEE2_USER" '.spec.username==$u' $OUT/gm-adoptee2.json >/dev/null; chk "10-spec" $? "spec.username is the raw username"
+# identity-lifecycle's own selection (the leaver deletes what this finds): the bounded label value selects exactly this membership
+SEL=$(kc -n $NS get groupmemberships.identity.krateo.io -l "identity.krateo.io/user=$BOUNDED" -o json | jq -c '[.items[].metadata.name]')
+[ "$SEL" = "[\"$GM2\"]" ]; chk "10-selection" $? "kubectl get groupmemberships -l identity.krateo.io/user=$BOUNDED finds exactly $GM2 (got $SEL)"
+kc -n $NS get $KUSER/$ADOPTEE2_OBJ -o json | jq -e --arg u "$BASE2_UID" '.metadata.uid==$u' >/dev/null; chk "10-uid" $? "KeycloakUser $ADOPTEE2_OBJ adopted in place: the SAME uid ($BASE2_UID)"
+G=$(groups_of $ADOPTEE2_USER); [ "$G" = '["/admins"]' ]; chk "10-kc-group" $? "$ADOPTEE2_USER is in $G in Keycloak"
+fi
+
 echo "SUMMARY FAILS=$FAILS $(now)"
 exit $FAILS

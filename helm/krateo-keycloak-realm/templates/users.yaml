@@ -11,7 +11,7 @@ kind: KeycloakUser
 metadata:
   {{- /* `name` adopts an existing KeycloakUser in place (e.g. demo's hand-made persona-ada for username
        ada); without it the object is named <realm>-<username>. */}}
-  name: {{ .name | default (printf "%s-%s" (include "kr.objName" $v.realm.name) (include "kr.objName" .username) | trunc 63 | trimSuffix "-") }}
+  name: {{ .name | default (include "kr.userObjName" (dict "realm" $v.realm.name "username" .username)) }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
@@ -50,7 +50,12 @@ metadata:
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
-    identity.krateo.io/user: {{ $user.username | quote }}
+    identity.krateo.io/user: {{ include "kr.usernameLabel" $user.username | quote }}
+  {{- /* A hashed label value cannot carry the username: the annotation does (identity-lifecycle reads it). Absent when the label is the username. */}}
+  {{- if ne (include "kr.usernameLabel" $user.username) $user.username }}
+  annotations:
+    identity.krateo.io/username: {{ $user.username | quote }}
+  {{- end }}
 spec:
   username: {{ $user.username | quote }}
   group: {{ . | quote }}
