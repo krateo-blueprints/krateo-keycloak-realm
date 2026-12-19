@@ -16,7 +16,8 @@ ALL = ["--set", "identityLifecycle.enabled=true", "--set", "ideClient.enabled=tr
        "--set", "stepUpLadder.enabled=true",
        "--set-json", 'realm.attributes={"acr.loa.map":"{\\"silver\\":1,\\"gold\\":2}"}',
        "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientFlowBindingConfiguration",
-       "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration"]
+       "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration",
+       "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientDefaultClientScopeConfiguration"]
 
 
 def render(extra=()):

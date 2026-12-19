@@ -15,6 +15,13 @@ Configuration by its kog.configurationRef. Rendered with identityLifecycle, so t
 {{- end }}
 {{- $kinds = append $kinds "KeycloakUserGroupMembershipConfiguration" }}
 {{- end }}
+{{- if and $v.identityLifecycle.enabled $v.identityLifecycle.extraDefaultClientScopes }}
+{{- $kdcApi := printf "%s/v1alpha1/KeycloakClientDefaultClientScopeConfiguration" $v.resourceGroup }}
+{{- if not ($.Capabilities.APIVersions.Has $kdcApi) }}
+{{- fail (printf "identityLifecycle.extraDefaultClientScopes needs the kind %s, which this cluster does not serve: install keycloak-config-kog >= 0.26.0 first, or set identityLifecycle.extraDefaultClientScopes: [] if this Keycloak is older than 26.8.2 and needs none. For an offline render (helm template) pass --api-versions %s" $kdcApi $kdcApi) }}
+{{- end }}
+{{- $kinds = append $kinds "KeycloakClientDefaultClientScopeConfiguration" }}
+{{- end }}
 {{- if $v.identityLifecycle.agentClientRequests.enabled }}
 {{- if not $v.identityLifecycle.enabled }}
 {{- fail "identityLifecycle.agentClientRequests.enabled requires identityLifecycle.enabled (the feature is identity-lifecycle's; enable both)" }}

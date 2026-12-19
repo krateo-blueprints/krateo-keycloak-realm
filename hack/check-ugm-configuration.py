@@ -31,6 +31,7 @@ cy.write_text(cy.read_text().replace("CHART_VERSION", "0.0.0-ci"))
 
 
 def render(extra, apis):
+    extra = ["--set-json", "identityLifecycle.extraDefaultClientScopes=[]", *extra]  # this gate is about the UGM Configuration only
     args = []
     for a in apis:
         args += ["--api-versions", a]

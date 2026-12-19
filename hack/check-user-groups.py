@@ -24,6 +24,7 @@ CHART = Path("helm/krateo-keycloak-realm")
 GM_API = "identity.krateo.io/v1alpha1/GroupMembership"
 UGM_KIND = "KeycloakUserGroupMembershipConfiguration"
 UGM_API = "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration"  # the Configuration identityLifecycle.enabled renders
+KDC_API = "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientDefaultClientScopeConfiguration"  # identityLifecycle.extraDefaultClientScopes (default kc-admin-api) renders this Configuration
 BASE = ["--set", "parentClient.redirectUris[0]=https://x/auth", "--set", "oidcConfig.keycloakUrl=https://kc.example.com",
         "--set", "identityLifecycle.enabled=true",
  "--set", "identityLifecycle.baseURL=http://keycloak.example.svc:8080"]
@@ -45,7 +46,7 @@ def stamp(src, name):
 def render(chart, users, extra=(), api=True, base=BASE):
     args = ["helm", "template", "r", str(chart), *base, "--set-json", "users=" + json.dumps(users), *extra]
     if api:
-        args += ["--api-versions", GM_API, "--api-versions", UGM_API]
+        args += ["--api-versions", GM_API, "--api-versions", UGM_API, "--api-versions", KDC_API]
     p = subprocess.run(args, capture_output=True, text=True)
     return p.returncode, [d for d in yaml.safe_load_all(p.stdout) if d], p.stderr
 
@@ -229,7 +230,7 @@ try:
              ("no key, oidcConfig off", [ada, bob], ["--set", "oidcConfig.enabled=false"])]
     for label, users, extra in cases:
         rc_o, old_docs, err_o = render(oldc, users, extra)
-        rc_n, new_docs, err_n = render(cur, users, extra)
+        rc_n, new_docs, err_n = render(cur, users, [*extra, "--set-json", "identityLifecycle.extraDefaultClientScopes=[]"])  # the regression is about everything else
         if rc_o or rc_n:
             errors.append(f"regression ({label}): render failed: old rc={rc_o} {err_o[:200]}; new rc={rc_n} {err_n[:200]}")
         elif (dump(old_docs) != dump([d for d in new_docs if d["kind"] != UGM_KIND])

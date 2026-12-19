@@ -24,7 +24,8 @@ NAME = "krateo-keycloak-realm"
 GATED = ["oidc.authn.krateo.io/v1alpha1/OIDCConfig", "identity.krateo.io/v1alpha1/GroupMembership",
          "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientEnablementConfiguration",
          "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientFlowBindingConfiguration",
-         "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration"]
+         "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration",
+         "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientDefaultClientScopeConfiguration"]
 errors = []
 work = Path(tempfile.mkdtemp(prefix="render-values-"))
 

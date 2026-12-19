@@ -28,7 +28,8 @@ ALL = ["--set", "identityLifecycle.enabled=true", "--set", "ideClient.enabled=tr
 # The kinds the render needs served (OIDCConfig is not rendered here; the enablement Configuration is, 0.x agentClientRequests).
 APIS = ["--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientEnablementConfiguration",
         "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientFlowBindingConfiguration",
-        "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration"]
+        "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration",
+        "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientDefaultClientScopeConfiguration"]
 
 
 def render():

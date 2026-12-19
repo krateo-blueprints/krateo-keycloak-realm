@@ -46,6 +46,9 @@ jobs:
           # helm uninstall deletes everything at once; the Configurations must outlive the resources
           # whose finalizers authenticate through them.
           python3 hack/check-configurations-keep.py
+          # identityLifecycle.extraDefaultClientScopes (default kc-admin-api, Keycloak >= 26.8.2 Admin API scope) renders one
+          # KeycloakClientDefaultClientScope per entry plus its Configuration; [] renders none; refused when the kind is not served.
+          python3 hack/check-default-client-scopes.py
           # identityLifecycle.agentClientRequests renders the KeycloakClientEnablementConfiguration identity-lifecycle
           # needs: off by default, one keep-policy Configuration when on, and a refusal (never a silent skip)
           # when the kind is not served or identityLifecycle is off.

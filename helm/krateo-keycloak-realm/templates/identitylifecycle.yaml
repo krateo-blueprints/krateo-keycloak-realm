@@ -57,4 +57,25 @@ spec:
   {{- end }}
   roles:
     {{- toYaml $roles | nindent 4 }}
+{{- /* extraDefaultClientScopes: one KeycloakClientDefaultClientScope per entry, assigned to the client as a DEFAULT scope so
+every token it obtains carries it. Keycloak ignores defaultClientScopes on a client update, so the client's own spec cannot
+carry it (and the CR works on a client that already exists). The scope must exist in the realm: a missing one keeps its CR not
+Ready, and nothing else. */ -}}
+{{- range $scope := $il.extraDefaultClientScopes }}
+---
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakClientDefaultClientScope
+metadata:
+  name: {{ printf "%s-%s" $obj (include "kr.objName" $scope) | trunc 63 | trimSuffix "-" }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $ | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" $ | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" $ | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  clientId: {{ $il.clientId | quote }}
+  clientScope: {{ $scope | quote }}
+{{- end }}
 {{- end }}
