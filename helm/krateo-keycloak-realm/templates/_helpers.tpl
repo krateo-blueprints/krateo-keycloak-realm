@@ -299,6 +299,15 @@ disabled (an admin UPDATE on clients/<id>, measured on 26.6.3), which must never
 {{- fail (printf "group %q: a group name must not start with \"/\" (a group path), \"system:\" (reserved for Kubernetes) or \"krateo:\" (reserved for authn, e.g. krateo:loa:2)" .name) -}}
 {{- end -}}
 {{- end -}}
+{{- /* oidcConfig.allowedGroups entries are matched by authn against the groups claim. authn issues the krateo:* families (loa, pam,
+delegation) itself and they stay BARE, never matchable from an IdP group; system:* is Kubernetes'. The same names are refused for groups[]
+above, and an entry "/krateo:x" (what groupsFullPath would render) is refused as well, so the check trims one leading "/" and holds in both modes. */ -}}
+{{- range $v.oidcConfig.allowedGroups -}}
+{{- $bare := trimPrefix "/" (toString .) -}}
+{{- if or (hasPrefix "system:" $bare) (hasPrefix "krateo:" $bare) -}}
+{{- fail (printf "oidcConfig.allowedGroups entry %q: after one leading \"/\" it starts with \"system:\" (reserved for Kubernetes) or \"krateo:\" (reserved for authn, e.g. krateo:loa:2, which authn issues itself and never matches from an IdP group). Remove it" .) -}}
+{{- end -}}
+{{- end -}}
 {{- range $v.emailActionsClient.redirectUris -}}
 {{- if contains "*" . -}}
 {{- fail (printf "emailActionsClient.redirectUris: %q holds a wildcard; the client names the landing page, so each entry must be one exact URI" .) -}}
