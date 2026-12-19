@@ -101,6 +101,11 @@ identityProviders:
             value: team-a
 ```
 
+Providers and mappers grant access, so they always render `krateo.io/deletion-policy: delete`, whatever `deletionPolicy` says:
+removing one from values (or uninstalling) removes it from Keycloak and ends the trust or the grant (deleting a provider removes
+users' federated links, not the users). A mapper's full-path `group` (`/tenants/sub`) must already exist in Keycloak, since
+nothing here creates subgroups; otherwise sign-ins through that mapper fail.
+
 Group membership by mapper is re-applied at every sign-in only with `syncMode: FORCE`. Brokering does not end a downstream
 session when the upstream user is removed or disabled; bound sessions with the realm's SSO timeouts.
 

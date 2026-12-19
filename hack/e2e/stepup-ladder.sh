@@ -358,6 +358,24 @@ python3 -I -u $HERE/user-groups.py before 2>&1 | tee $OUT/user-groups.log
 hm upgrade $UG_REL $WK/chart-on -n $NS -f $WK/ug-values-nodevs.yaml > $WK/ug2.log 2>&1 && pass "helm upgrade $UG_REL with devs removed" || { fail "helm upgrade $UG_REL"; tail -20 $WK/ug2.log; }
 python3 -I -u $HERE/user-groups.py after 2>&1 | tee -a $OUT/user-groups.log
 [ "${PIPESTATUS[0]}" = 0 ] && pass "users[].groups after the upgrade" || fail "users[].groups after the upgrade"
+step "identityProviders[]: removing the mapper, then the SAML provider, from values removes them from Keycloak"
+python3 - $WK/ug-values-nodevs.yaml $WK/ug-values-nomapper.yaml $WK/ug-values-nosaml.yaml <<'PY'
+import sys, yaml
+v = yaml.safe_load(open(sys.argv[1]))
+oidc = [p for p in v["identityProviders"] if p["alias"] == "upstream-oidc"][0]
+saml = [p for p in v["identityProviders"] if p["alias"] == "upstream-saml"][0]
+oidc["mappers"] = []
+v["identityProviders"] = [oidc, saml]
+yaml.safe_dump(v, open(sys.argv[2], "w"), default_flow_style=False)
+v["identityProviders"] = [oidc]
+yaml.safe_dump(v, open(sys.argv[3], "w"), default_flow_style=False)
+PY
+hm upgrade $UG_REL $WK/chart-on -n $NS -f $WK/ug-values-nomapper.yaml > $WK/ug3.log 2>&1 && pass "helm upgrade $UG_REL with the mapper removed" || { fail "helm upgrade $UG_REL (mapper removed)"; tail -20 $WK/ug3.log; }
+IDP_REL=$UG_REL python3 -I -u $HERE/identity-providers.py mapper-removed 2>&1 | tee -a $OUT/identity-providers.log
+[ "${PIPESTATUS[0]}" = 0 ] && pass "mapper removed from Keycloak" || fail "mapper removed from Keycloak"
+hm upgrade $UG_REL $WK/chart-on -n $NS -f $WK/ug-values-nosaml.yaml > $WK/ug4.log 2>&1 && pass "helm upgrade $UG_REL with the SAML provider removed" || { fail "helm upgrade $UG_REL (saml removed)"; tail -20 $WK/ug4.log; }
+IDP_REL=$UG_REL python3 -I -u $HERE/identity-providers.py saml-removed 2>&1 | tee -a $OUT/identity-providers.log
+[ "${PIPESTATUS[0]}" = 0 ] && pass "SAML provider removed from Keycloak" || fail "SAML provider removed from Keycloak"
 if [ $FAILS != 0 ]; then kc -n $NS get groupmemberships.identity.krateo.io -o json | jq -r '.items[]|.metadata.name+" "+(.spec.group)+" "+((.status // {})|tostring|.[0:600])'; kc -n $NS logs deploy/identity-lifecycle-controller --tail=80; fi
 
 step "acceptance"

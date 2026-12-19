@@ -209,6 +209,18 @@ try:
         if [d["metadata"]["name"] for d in docs(out2) if d["kind"].startswith("KeycloakIdentityProvider") and not d["kind"].endswith("Configuration")] != ns:
             errors.append("names: not deterministic")
 
+    # deletion policy: always delete, whatever the chart-wide policy says
+    for pol in ("orphan", "delete"):
+        ds = docs(helm(cur, [cp(OIDC), cp(SAML)], ["--set-json", 'groups=[{"name":"tenants"}]', "--set", "deletionPolicy=" + pol])[1])
+        got = {(d["kind"], (d["metadata"].get("annotations") or {}).get("krateo.io/deletion-policy"))
+               for d in ds if d["kind"] in ("KeycloakIdentityProvider", "KeycloakIdentityProviderMapper")}
+        if got != {("KeycloakIdentityProvider", "delete"), ("KeycloakIdentityProviderMapper", "delete")}:
+            errors.append(f"deletion policy: with deletionPolicy={pol} the kinds render {sorted(got)}, want delete")
+        ctl = {(d["metadata"].get("annotations") or {}).get("krateo.io/deletion-policy") for d in of(ds, "KeycloakGroup")}
+        if ctl != {pol}:
+            errors.append(f"deletion policy: control: groups render {ctl} with deletionPolicy={pol}")
+    print("deletion policy: providers and mappers render delete with deletionPolicy orphan and delete (groups follow the chart policy)")
+
     # update path
     two = cp(SAML)
     one = cp(SAML); one["mappers"] = one["mappers"][:1]

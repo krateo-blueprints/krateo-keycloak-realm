@@ -1,9 +1,11 @@
 {{- $v := include "kr.values" . | fromYaml }}
 {{- include "kr.check" . }}
 {{- /* identityProviders[]: upstream identity providers this realm brokers sign-in from. Nothing is rendered for an empty list.
-     Not kept on uninstall: a provider is configuration the values own, so removing it from values removes the CR, and the
-     chart's deletionPolicy decides whether Keycloak's object goes with it. The client secret is a reference only
-     (spec.clientSecretRef); the KOG reads the Secret and writes it to Keycloak. */}}
+     Both kinds ALWAYS carry krateo.io/deletion-policy: delete, whatever the chart-wide deletionPolicy says (like
+     agentregistration.yaml's fixed policy): they GRANT access, a provider is trust in an upstream and a mapper puts its sign-ins
+     into groups. Removing one from values (or uninstalling) must end that trust and grant in Keycloak, not leave the CR gone and
+     the object active forever. Deleting a provider in Keycloak removes users' federated links, not the users. The client secret
+     is a reference only (spec.clientSecretRef); the KOG reads the Secret and writes it to Keycloak. */}}
 {{- range $p := $v.identityProviders }}
 {{- $cfg := dict }}
 {{- $typed := dict "oidc" (list "clientId" "clientAuthMethod" "issuer" "authorizationUrl" "tokenUrl" "jwksUrl" "userInfoUrl" "logoutUrl" "defaultScope" "validateSignature" "useJwksUrl" "pkceEnabled" "backchannelSupported") "saml" (list "entityId" "idpEntityId" "singleSignOnServiceUrl" "singleLogoutServiceUrl" "signingCertificate" "validateSignature" "wantAuthnRequestsSigned" "wantAssertionsSigned" "wantAssertionsEncrypted" "postBindingAuthnRequest" "postBindingResponse" "nameIDPolicyFormat" "principalType" "backchannelSupported") }}
@@ -22,7 +24,7 @@ metadata:
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
   annotations:
-    {{- include "kr.deletionPolicy" $ | nindent 4 }}
+    krateo.io/deletion-policy: delete
 spec:
   {{- include "kr.configurationRef" $ | nindent 2 }}
   realm: {{ $v.realm.name | quote }}
@@ -71,7 +73,7 @@ metadata:
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
   annotations:
-    {{- include "kr.deletionPolicy" $ | nindent 4 }}
+    krateo.io/deletion-policy: delete
 spec:
   {{- include "kr.configurationRef" $ | nindent 2 }}
   realm: {{ $v.realm.name | quote }}

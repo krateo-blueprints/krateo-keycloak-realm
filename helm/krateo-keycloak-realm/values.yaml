@@ -202,6 +202,9 @@ users: []
 # Refused at render: a duplicate alias, a duplicate mapper name within a provider, a providerId other than oidc or saml, a
 # mapper group that is neither a declared groups[] name nor a full path under one, `oidc` on a saml provider (and the reverse),
 # `claims` on a saml provider and `attributes` on an oidc one.
+# Both kinds are rendered with krateo.io/deletion-policy: delete whatever deletionPolicy says: they grant access, so removing a provider
+# or a mapper from here (or uninstalling) deletes it in Keycloak too (a provider's delete removes users' federated links, not the users).
+# A mapper's full-path group (/tenants/sub) must exist in Keycloak (nothing here creates subgroups); otherwise sign-ins through it fail.
 identityProviders: []
 #  - alias: upstream-oidc          # required, unique, lowercase DNS-safe; immutable after create
 #    providerId: oidc              # required: oidc | saml

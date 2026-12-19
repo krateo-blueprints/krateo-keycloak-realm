@@ -9,6 +9,11 @@ Never prints a token or a Secret value.
     the secret's value is in no custom resource of the release
   - the mapper reached Keycloak with the group path and sync mode values declared
 
+Modes: no argument = the checks above; `mapper-removed` = the release was upgraded with the mapper removed from values: the mapper
+is gone from Keycloak and the OIDC provider is still listed (control); `saml-removed` = the SAML provider was removed too: its
+alias is gone from Keycloak and the OIDC alias remains. (Values removal must end the trust and the grant: the kinds render
+krateo.io/deletion-policy: delete.)
+
 Env: NS (release namespace), KC_URL (admin API base, e.g. a port-forward), UG_REALM, IDP_REL (the release name), KUBECONFIG.
 Exit status: the number of failed checks.
 """
@@ -110,6 +115,19 @@ def main():
             "Keycloak lists the mapper with group=%s syncMode=%s type=%s" % (cfg.get("group"), cfg.get("syncMode"), m.get("identityProviderMapper")))
 
 
+def mapper_removed():
+    ok, idps = poll(lambda: ((lambda l: (l is not None and "upstream-oidc" in {i["alias"] for i in l}, l))(admin_get("/identity-provider/instances"))))
+    verdict("idp-h", ok, "control: the OIDC provider is still listed after the mapper was removed from values (%s)" % sorted(i["alias"] for i in idps or []))
+    ok, maps = poll(lambda: ((lambda l: (l is not None and "team-a-to-group" not in {m.get("name") for m in l}, l))(admin_get("/identity-provider/instances/upstream-oidc/mappers"))))
+    verdict("idp-i", ok, "the removed mapper is gone from Keycloak (mappers now %s)" % sorted(m.get("name") for m in maps or []))
+
+
+def saml_removed():
+    ok, idps = poll(lambda: ((lambda l: (l is not None and "upstream-saml" not in {i["alias"] for i in l}, l))(admin_get("/identity-provider/instances"))))
+    aliases = sorted(i["alias"] for i in idps or [])
+    verdict("idp-j", ok and aliases == ["upstream-oidc"], "the removed SAML provider is gone from Keycloak and the OIDC provider remains (%s)" % aliases)
+
+
 if __name__ == "__main__":
-    main()
+    {"": main, "mapper-removed": mapper_removed, "saml-removed": saml_removed}[sys.argv[1] if len(sys.argv) > 1 else ""]()
     sys.exit(FAILS)
