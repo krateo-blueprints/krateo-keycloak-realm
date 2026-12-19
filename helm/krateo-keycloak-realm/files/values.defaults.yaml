@@ -101,7 +101,7 @@ realm:
     # Temporary lockouts before the lockout turns permanent (Keycloak 26.1 and later); 0 = unset.
     maxTemporaryLockouts: 0
   # SSO session caps and access token lifespan, in seconds. 0 = unset: nothing is rendered and the realm keeps what it holds
-  # (Keycloak's defaults are 30 min idle, 10 h max, 1 min access token). The KeycloakRealm CRD declares these fields at the chart's
+  # (Keycloak's defaults are 30 min idle, 10 h max, 5 min access token). The KeycloakRealm CRD declares these fields at the chart's
   # keycloak-config-kog floor, so nothing newer is needed. When both caps are set, idle must not exceed max.
   sessions:
     ssoSessionIdleTimeout: 0
