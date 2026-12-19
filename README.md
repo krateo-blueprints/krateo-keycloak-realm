@@ -32,6 +32,17 @@ outgoing mail is off until `realm.smtp.enabled`.
 adds the OTP, and a user without an authenticator is sent to `CONFIGURE_TOTP`. It needs keycloak-config-kog >= 0.19.0 and
 `realm.attributes["acr.loa.map"]` naming levels 1 and 2; see [docs/usage.md](docs/usage.md#the-step-up-ladder-080).
 
+## Group memberships
+
+identity-lifecycle's GroupMembership controller (>= 0.12.0) creates a `KeycloakUserGroupMembership` for every
+`GroupMembership`: those of its joiner flow and the ones `users[].groups` renders. Each names a
+`KeycloakUserGroupMembershipConfiguration` by `groupMemberships.kog.configurationRef` (default `keycloak-admin`, the
+name this chart gives every Configuration). With `identityLifecycle.enabled: true` the chart renders it, named
+`configuration.name`, with the same token Secret and `keep` policy as the other Configurations; no extra value is needed.
+The kind comes with keycloak-config-kog >= 0.23.0: the render fails (never skips) when the cluster does not serve it, and an
+offline `helm template` passes
+`--api-versions keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration`.
+
 ## Agent client requests
 
 identity-lifecycle's `agentClientRequests` feature (>= 0.7.2) enables a client an agent registered itself
