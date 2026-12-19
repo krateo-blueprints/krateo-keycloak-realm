@@ -93,6 +93,8 @@ jobs:
           python3 hack/check-group-name.py
           # oidcConfig.allowedGroups refuses krateo:* and system:* (after one leading /), in both groupsFullPath modes; the default render equals 0.15.0
           python3 hack/check-allowed-groups-reserved.py
+          # identityProviders[]: upstream OIDC/SAML brokering as KOG CRs. Default render byte-identical to origin/main, fields declared by the KOG's own schema, secret by reference only, every refusal with its message
+          python3 hack/check-identity-providers.py
 
   lint:
     runs-on: ubuntu-latest
