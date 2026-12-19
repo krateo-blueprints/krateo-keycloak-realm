@@ -52,10 +52,17 @@ KOG_RDS=${KOG_RDS_ENABLED:-realm client group user serviceaccountrolemapping use
 ALL_RDS="realm client protocolmapper clientscope group user identityprovider idpmapper authenticationflow requiredaction userprofile clientscopeprotocolmapper clientregistrationpolicy defaultclientregistrationpolicy clientprofiles clientpolicies authenticationexecution serviceaccountrolemapping clientoptionalclientscope clientenablement clientflowbinding userrealmrolemapping usergroupmembership"
 
 NS=krateo-system
-REALM=krateo COMP=realm-e2e CFG=keycloak-admin RELEASE=
-ADOPTEE_OBJ=adoptee-hand ADOPTEE_USER=adoptee ADOPTEE_EMAIL=adoptee@example.invalid
+REALM=krateo
+COMP=realm-e2e
+CFG=keycloak-admin
+# The Helm release name is chosen by the composition controller; step 1 reads it (release_name) once the composition exists.
+RELEASE=""
+ADOPTEE_OBJ=adoptee-hand
+ADOPTEE_USER=adoptee
+ADOPTEE_EMAIL=adoptee@example.invalid
 HAND_GM=adoptee-hand-admins
-ADOPTEE2_OBJ=adoptee2-hand ADOPTEE2_USER=adoptee2@example.invalid
+ADOPTEE2_OBJ=adoptee2-hand
+ADOPTEE2_USER=adoptee2@example.invalid
 KC_PUBLIC_URL=https://keycloak.example.com
 KC_SVC=http://keycloak-service.keycloak-system.svc.cluster.local:8080
 KCURL=http://127.0.0.1:18080
