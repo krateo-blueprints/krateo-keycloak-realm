@@ -34,7 +34,7 @@ tree, and gated by `hack/check-realm-security.py`), so existing installs change 
 that declares the ten fields; where the installed CRD lacks them the render fails naming the fields instead of letting the CRD prune them.
 No if/then in `values.schema.json` (a newer core-provider enforces it as CEL): plain types, and the cross-field rules are render-time `fail`s.
 
-**Sessions.** `realm.sessions.{ssoSessionIdleTimeout,ssoSessionMaxLifespan,accessTokenLifespan}` (seconds, 0 = unset) render the SSO caps and the access-token lifespan (the Remember-me caps stay `realm.rememberMeSessions`, and are refused when above a declared cap); the render fails, naming both, when idle exceeds max. The gate also renders the published 0.15.0 tree and requires the default render to be byte-identical.
+**Sessions.** `realm.sessions.{ssoSessionIdleTimeout,ssoSessionMaxLifespan,accessTokenLifespan}` (seconds, 0 = unset) render the SSO caps and the access-token lifespan (the Remember-me caps stay `realm.rememberMeSessions`); the render fails, naming both, when idle exceeds max. The gate also renders the published 0.15.0 tree and requires the default render to be byte-identical.
 
 **Rollout.** The installer's closed schema must declare `realm.sessions.{ssoSessionIdleTimeout,ssoSessionMaxLifespan,accessTokenLifespan}`, `realm.passwordPolicy.{minLength,upperCase,lowerCase,digits,specialChars,notUsername,notEmail,history,expireDays,extra}` and
 `realm.bruteForce.{enabled,failureFactor,waitIncrementSeconds,maxFailureWaitSeconds,minimumQuickLoginWaitSeconds,quickLoginCheckMilliSeconds,maxDeltaTimeSeconds,permanentLockout,maxTemporaryLockouts}` before the pin.

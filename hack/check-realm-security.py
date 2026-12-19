@@ -105,13 +105,12 @@ try:
     atl, _ = realm("--set", "realm.sessions.accessTokenLifespan=300")
     if atl.get("accessTokenLifespan") != 300 or ss.get("accessTokenLifespan") is not None or "accessTokenLifespan" in off:
         errors.append("accessTokenLifespan: set must render 300, unset must be absent")
-    rm_ok, _ = realm("--set", "realm.sessions.ssoSessionMaxLifespan=3600", "--set", "realm.rememberMeSessions.maxLifespan=3600")
+    rm_ok, _ = realm("--set", "realm.rememberMeSessions.maxLifespan=3600")
     if rm_ok.get("ssoSessionMaxLifespanRememberMe") != 3600:
-        errors.append("a Remember-me cap equal to the session cap must render")
-    refused("remember-me max above cap", "realm.rememberMeSessions.maxLifespan (7200) is greater than realm.sessions.ssoSessionMaxLifespan (3600)",
-            "--set", "realm.sessions.ssoSessionMaxLifespan=3600", "--set", "realm.rememberMeSessions.maxLifespan=7200")
-    refused("remember-me idle above cap", "realm.rememberMeSessions.idleTimeout (900) is greater than realm.sessions.ssoSessionIdleTimeout (600)",
-            "--set", "realm.sessions.ssoSessionIdleTimeout=600", "--set", "realm.rememberMeSessions.idleTimeout=900")
+        errors.append("rememberMeSessions.maxLifespan=3600 must render ssoSessionMaxLifespanRememberMe 3600")
+    rm_long, _ = realm("--set", "realm.sessions.ssoSessionMaxLifespan=3600", "--set", "realm.rememberMeSessions.maxLifespan=86400")
+    if rm_long.get("ssoSessionMaxLifespanRememberMe") != 86400:
+        errors.append("a Remember-me lifespan longer than the session cap must render (Keycloak accepts it)")
     refused("idle above max", "realm.sessions.ssoSessionIdleTimeout (7200) is greater than realm.sessions.ssoSessionMaxLifespan (3600)",
             "--set", "realm.sessions.ssoSessionIdleTimeout=7200", "--set", "realm.sessions.ssoSessionMaxLifespan=3600")
     refused("a negative session value", "minimum", "--set", "realm.sessions.ssoSessionMaxLifespan=-1")
