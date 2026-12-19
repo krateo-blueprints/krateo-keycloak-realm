@@ -103,6 +103,8 @@ realm:
   sessions:
     ssoSessionIdleTimeout: 0
     ssoSessionMaxLifespan: 0
+    # Access token lifespan in seconds. 0 = unset. The Remember-me caps are realm.rememberMeSessions (already declarable).
+    accessTokenLifespan: 0
   # Extra Keycloak realm attributes, string -> string (Keycloak stores attribute values as strings), e.g.
   # acr.loa.map for step-up authentication: '{"silver":1,"gold":2}'. adminEventsExpiration is owned by
   # events.expiration and refused here.

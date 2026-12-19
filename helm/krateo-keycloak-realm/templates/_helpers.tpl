@@ -504,6 +504,16 @@ realm.passwordPolicy, in a fixed order, and fails the render for a combination t
 {{- end -}}
 {{- if gt $idle 0 -}}{{- $_ := set $out "ssoSessionIdleTimeout" $idle -}}{{- end -}}
 {{- if gt $max 0 -}}{{- $_ := set $out "ssoSessionMaxLifespan" $max -}}{{- end -}}
+{{- $atl := int64 ($ss.accessTokenLifespan | default 0) -}}
+{{- if gt $atl 0 -}}{{- $_ := set $out "accessTokenLifespan" $atl -}}{{- end -}}
+{{- /* Remember-me sessions have their own caps (realm.rememberMeSessions, always rendered): one above a declared session cap would outlive it. */ -}}
+{{- $rm := $r.rememberMeSessions | default dict -}}
+{{- if and (gt $max 0) (gt (int64 ($rm.maxLifespan | default 0)) $max) -}}
+{{- fail (printf "realm.rememberMeSessions.maxLifespan (%d) is greater than realm.sessions.ssoSessionMaxLifespan (%d): a Remember-me session would outlive the declared cap. Lower it or raise the cap" (int64 $rm.maxLifespan) $max) -}}
+{{- end -}}
+{{- if and (gt $idle 0) (gt (int64 ($rm.idleTimeout | default 0)) $idle) -}}
+{{- fail (printf "realm.rememberMeSessions.idleTimeout (%d) is greater than realm.sessions.ssoSessionIdleTimeout (%d): a Remember-me session would outlive the declared idle cap. Lower it or raise the cap" (int64 $rm.idleTimeout) $idle) -}}
+{{- end -}}
 {{- if not (kindIs "invalid" $enabled) -}}{{- $_ := set $out "bruteForceProtected" $enabled -}}{{- end -}}
 {{- range $k, $x := $details -}}{{- $_ := set $out $k $x -}}{{- end -}}
 {{- if $out -}}

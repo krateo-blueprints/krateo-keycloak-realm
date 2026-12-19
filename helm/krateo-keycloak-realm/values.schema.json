@@ -342,6 +342,11 @@
               "type": "integer",
               "minimum": 0,
               "description": "SSO session maximum lifespan in seconds. 0 = unset (the realm keeps what it holds)."
+            },
+            "accessTokenLifespan": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Access token lifespan in seconds. 0 = unset (the realm keeps what it holds)."
             }
           }
         }
