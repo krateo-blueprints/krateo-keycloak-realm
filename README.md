@@ -134,3 +134,7 @@ The bundle starts at [docs/index.md](docs/index.md).
 
 `hack/` holds the CI gates (schema `required` keys, Configuration `keep`, deletion policy). A
 plain-semver tag releases the chart: [docs/release.md](docs/release.md).
+
+`hack/e2e/` holds the kind end-to-ends. `stepup-ladder.sh` installs the chart from the working tree with plain Helm.
+`users-adoption.sh` (workflow `e2e-users-adoption`) installs a RELEASED chart through core-provider's composition controller
+and checks that `users[].name` adopts an existing, kubectl-applied KeycloakUser in place, with no write to Keycloak.
