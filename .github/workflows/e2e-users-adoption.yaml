@@ -1,0 +1,102 @@
+name: e2e-users-adoption
+
+# Kind end-to-end of users[].name THROUGH THE COMPOSITION CONTROLLER (core-provider's composition-dynamic-controller, which
+# installs the chart with Helm and takes ownership of existing objects): a kubectl-applied KeycloakUser is adopted in place (same
+# uid, no write to Keycloak) and a hand-made GroupMembership for the same user and group is then retired without touching Keycloak.
+# The chart is the RELEASED one: the CompositionDefinition attached to the GitHub release. Versions default to the
+# krateo-platformops/installer 0.3.872 component pins. The sibling e2e-stepup-ladder installs the chart with plain helm.
+# No secrets: Keycloak runs in the cluster and every credential is generated inside it.
+on:
+  workflow_dispatch:
+    inputs:
+      core_provider_version:
+        description: "core-provider chart"
+        default: "2.13.179"
+      core_provider_crds_version:
+        description: "core-provider-crds chart"
+        default: "2.13.179"
+      oasgen_version:
+        description: "oasgen-provider chart"
+        default: "1.11.0"
+      oasgen_crds_version:
+        description: "oasgen-provider-crds chart"
+        default: "1.11.0"
+      kog_version:
+        description: "keycloak-config-kog chart"
+        default: "0.24.0"
+      realm_version:
+        description: "krateo-keycloak-realm release (its CompositionDefinition asset)"
+        default: "0.17.0"
+      identity_lifecycle_crds_version:
+        description: "identity-lifecycle-crds chart"
+        default: "0.12.0"
+      identity_lifecycle_version:
+        description: "identity-lifecycle chart"
+        default: "0.12.0"
+      authn_version:
+        description: "authn chart (fixture for oasgen and core-provider)"
+        default: "0.74.0"
+      snowplow_version:
+        description: "snowplow chart (fixture for oasgen and core-provider)"
+        default: "1.12.93"
+  pull_request:
+    paths:
+      - ".github/workflows/e2e-users-adoption.yaml"
+      - "hack/e2e/users-adoption.sh"
+      - "helm/krateo-keycloak-realm/templates/users.yaml"
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      # Installs the kind binary only; the script creates its own cluster with an explicit kubeconfig.
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: End-to-end
+        timeout-minutes: 45
+        env:
+          OUT: ${{ runner.temp }}/out
+          CORE_PROVIDER_VERSION: ${{ inputs.core_provider_version || '2.13.179' }}
+          CORE_PROVIDER_CRDS_VERSION: ${{ inputs.core_provider_crds_version || '2.13.179' }}
+          OASGEN_VERSION: ${{ inputs.oasgen_version || '1.11.0' }}
+          OASGEN_CRDS_VERSION: ${{ inputs.oasgen_crds_version || '1.11.0' }}
+          KOG_VERSION: ${{ inputs.kog_version || '0.24.0' }}
+          REALM_VERSION: ${{ inputs.realm_version || '0.17.0' }}
+          IDENTITY_LIFECYCLE_CRDS_VERSION: ${{ inputs.identity_lifecycle_crds_version || '0.12.0' }}
+          IDENTITY_LIFECYCLE_VERSION: ${{ inputs.identity_lifecycle_version || '0.12.0' }}
+          AUTHN_VERSION: ${{ inputs.authn_version || '0.74.0' }}
+          SNOWPLOW_VERSION: ${{ inputs.snowplow_version || '1.12.93' }}
+        run: |
+          set -o pipefail
+          mkdir -p "$OUT"
+          hack/e2e/users-adoption.sh 2>&1 | tee "$OUT/run.log"
+
+      - name: Summary (verdicts only)
+        if: always()
+        env:
+          OUT: ${{ runner.temp }}/out
+        run: |
+          {
+            echo '### users[].name adoption through the composition controller'
+            echo '```'
+            cat "$OUT/versions.txt" 2>/dev/null || true
+            grep -E '^CHECK |^SUMMARY' "$OUT/run.log" 2>/dev/null || echo "no run log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-users-adoption
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn
