@@ -100,6 +100,12 @@ realm:
     permanentLockout: null
     # Temporary lockouts before the lockout turns permanent (Keycloak 26.1 and later); 0 = unset.
     maxTemporaryLockouts: 0
+  # SSO session caps, in seconds. 0 = unset: nothing is rendered and the realm keeps what it holds (Keycloak's defaults are
+  # 30 min idle and 10 h max). Needs a keycloak-config-kog whose KeycloakRealm declares the fields (the render fails, naming
+  # them, where the installed CRD does not). When both are set, idle must not exceed max.
+  sessions:
+    ssoSessionIdleTimeout: 0
+    ssoSessionMaxLifespan: 0
   # Extra Keycloak realm attributes, string -> string (Keycloak stores attribute values as strings), e.g.
   # acr.loa.map for step-up authentication: '{"silver":1,"gold":2}'. adminEventsExpiration is owned by
   # events.expiration and refused here.

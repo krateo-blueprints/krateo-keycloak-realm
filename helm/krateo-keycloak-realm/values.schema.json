@@ -328,6 +328,22 @@
               "minimum": 0
             }
           }
+        },
+        "sessions": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ssoSessionIdleTimeout": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "SSO session idle timeout in seconds. 0 = unset (the realm keeps what it holds)."
+            },
+            "ssoSessionMaxLifespan": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "SSO session maximum lifespan in seconds. 0 = unset (the realm keeps what it holds)."
+            }
+          }
         }
       }
     },

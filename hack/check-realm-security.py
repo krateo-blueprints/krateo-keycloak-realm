@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """CI gate: realm.passwordPolicy and realm.bruteForce render Keycloak's policy expression and the brute-force fields into the
-KeycloakRealm only when set, change nothing while unset, refuse the combinations that would silently do nothing, and refuse to render
+KeycloakRealm (with realm.sessions' two SSO caps) only when set, change nothing while unset, refuse the combinations that would silently do nothing, and refuse to render
 against a KeycloakRealm CRD that does not declare the fields.
 
 WHY. The KOG's CRD prunes a field it does not declare, silently, and an omitted field must leave the realm's own value alone, so the
@@ -92,6 +92,41 @@ try:
     if {k: f[k] for k in KEYS & set(f)} != {"bruteForceProtected": False}:
         errors.append(f"bruteForce.enabled=false rendered {sorted(KEYS & set(f))}")
 
+    # realm.sessions: ssoSessionIdleTimeout / ssoSessionMaxLifespan render only when set; idle above max is refused, naming both.
+    ss, _ = realm("--set", "realm.sessions.ssoSessionIdleTimeout=3600", "--set", "realm.sessions.ssoSessionMaxLifespan=3600")
+    if (ss.get("ssoSessionIdleTimeout"), ss.get("ssoSessionMaxLifespan")) != (3600, 3600):
+        errors.append(f"sessions rendered idle {ss.get('ssoSessionIdleTimeout')!r} max {ss.get('ssoSessionMaxLifespan')!r}, want 3600 and 3600 (equal is allowed)")
+    one, _ = realm("--set", "realm.sessions.ssoSessionMaxLifespan=7200")
+    if "ssoSessionIdleTimeout" in one or one.get("ssoSessionMaxLifespan") != 7200:
+        errors.append("a lone ssoSessionMaxLifespan did not render alone")
+    idle_only, _ = realm("--set", "realm.sessions.ssoSessionIdleTimeout=900")
+    if "ssoSessionMaxLifespan" in idle_only or idle_only.get("ssoSessionIdleTimeout") != 900:
+        errors.append("a lone ssoSessionIdleTimeout did not render alone")
+    refused("idle above max", "realm.sessions.ssoSessionIdleTimeout (7200) is greater than realm.sessions.ssoSessionMaxLifespan (3600)",
+            "--set", "realm.sessions.ssoSessionIdleTimeout=7200", "--set", "realm.sessions.ssoSessionMaxLifespan=3600")
+    refused("a negative session value", "minimum", "--set", "realm.sessions.ssoSessionMaxLifespan=-1")
+    refused("an unknown sessions key", "additional", "--set", "realm.sessions.nope=1")
+
+    # Byte identity with the published 0.15.0 chart: the whole tree, default values (git archive of the tag; needs fetch-depth 0).
+    old_dir = work / "v0150"
+    old_dir.mkdir()
+    tar = subprocess.run(["git", "archive", "0.15.0", "helm/krateo-keycloak-realm"], capture_output=True)
+    if tar.returncode != 0:
+        errors.append("the 0.15.0 tag is not reachable: fetch-depth 0 and tags are required for the byte-identity control")
+    else:
+        subprocess.run(["tar", "-x", "-C", str(old_dir)], input=tar.stdout, check=True)
+        old_chart = old_dir / "helm" / "krateo-keycloak-realm"
+        oc = old_chart / "Chart.yaml"
+        oc.write_text(oc.read_text().replace("CHART_VERSION", "0.0.0-ci"))
+        rc0, old_out, _ = helm(chart=old_chart)
+        if rc0 != 0 or not old_out.strip():
+            errors.append("the 0.15.0 chart did not render")
+        elif old_out != off_text:
+            errors.append("the default render differs from the 0.15.0 render")
+        # self-test: the comparison can tell the trees apart (a set value must differ from 0.15.0)
+        if realm("--set", "realm.sessions.ssoSessionMaxLifespan=3600")[1] == old_out:
+            errors.append("self-test: a render with a value set equals the 0.15.0 render, so the byte-identity check proves nothing")
+
     refused("a detail without enabled", "realm.bruteForce.failureFactor is set but realm.bruteForce.enabled is not true",
             "--set", "realm.bruteForce.failureFactor=5")
     refused("a detail with enabled false", "is set but realm.bruteForce.enabled is not true",
@@ -118,6 +153,14 @@ try:
     rc, _, err = gate({k: {} for k in KEYS - {"failureFactor"}})
     if rc == 0 or "spec.failureFactor" not in err:
         errors.append("self-test: the snapshot minus failureFactor was not refused")
+    sg = work / "g3"
+    shutil.copytree(dst, sg)
+    (sg / "templates" / "zz-gate.yaml").write_text(
+        '{{- include "kr.requireRealmFields" (dict "crd" (fromJson `%s`) "keys" (list "ssoSessionIdleTimeout" "ssoSessionMaxLifespan") "group" "keycloak.ogen.krateo.io") -}}\n'
+        % json.dumps({"spec": {"versions": [{"name": "v1", "schema": {"openAPIV3Schema": {"properties": {"spec": {"properties": {"ssoSessionIdleTimeout": {}}}}}}}]}}))
+    rc, _, err = helm(chart=sg)
+    if rc == 0 or "spec.ssoSessionMaxLifespan" not in err:
+        errors.append(f"a CRD without ssoSessionMaxLifespan was not refused naming it: rc={rc} {err.strip()[:200]}")
     g = work / "g2"
     shutil.copytree(dst, g)
     (g / "templates" / "zz-gate.yaml").write_text('{{- include "kr.requireRealmFields" (dict "crd" (dict) "keys" (list "passwordPolicy") "group" "x") -}}\n')

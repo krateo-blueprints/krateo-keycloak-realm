@@ -496,6 +496,14 @@ realm.passwordPolicy, in a fixed order, and fails the render for a combination t
 {{- if and $details (not (eq (toString $enabled) "true")) -}}
 {{- fail (printf "realm.bruteForce.%s is set but realm.bruteForce.enabled is not true: the detail would be ignored or would apply to a realm whose protection is not declared. Set enabled: true, or remove it" (keys $details | sortAlpha | first)) -}}
 {{- end -}}
+{{- $ss := $r.sessions | default dict -}}
+{{- $idle := int64 ($ss.ssoSessionIdleTimeout | default 0) -}}
+{{- $max := int64 ($ss.ssoSessionMaxLifespan | default 0) -}}
+{{- if and (gt $idle 0) (gt $max 0) (gt $idle $max) -}}
+{{- fail (printf "realm.sessions.ssoSessionIdleTimeout (%d) is greater than realm.sessions.ssoSessionMaxLifespan (%d): a session can never idle longer than it may live, so the idle timeout would never apply. Lower the idle timeout or raise the maximum lifespan" $idle $max) -}}
+{{- end -}}
+{{- if gt $idle 0 -}}{{- $_ := set $out "ssoSessionIdleTimeout" $idle -}}{{- end -}}
+{{- if gt $max 0 -}}{{- $_ := set $out "ssoSessionMaxLifespan" $max -}}{{- end -}}
 {{- if not (kindIs "invalid" $enabled) -}}{{- $_ := set $out "bruteForceProtected" $enabled -}}{{- end -}}
 {{- range $k, $x := $details -}}{{- $_ := set $out $k $x -}}{{- end -}}
 {{- if $out -}}
@@ -517,7 +525,7 @@ the CRD prunes an undeclared field silently, so the policy would never reach Key
 {{- $missing := list -}}
 {{- range $k := $.keys -}}{{- if not (hasKey $props $k) -}}{{- $missing = append $missing $k -}}{{- end -}}{{- end -}}
 {{- if $missing -}}
-{{- fail (printf "the KeycloakRealm CRD installed in this cluster (%s/v1) does not declare spec.%s, which realm.passwordPolicy / realm.bruteForce render: it would prune them silently and the policy would never reach Keycloak. Fix: upgrade keycloak-config-kog to the release that adds them (the first after 0.22.0), or unset those values" $.group (join ", spec." $missing)) -}}
+{{- fail (printf "the KeycloakRealm CRD installed in this cluster (%s/v1) does not declare spec.%s, which realm.passwordPolicy / realm.bruteForce / realm.sessions render: it would prune them silently and the policy would never reach Keycloak. Fix: upgrade keycloak-config-kog to the release that adds them (the first after 0.22.0), or unset those values" $.group (join ", spec." $missing)) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
