@@ -64,7 +64,7 @@ cleanup() {
     kc -n $NS get compositiondefinitions.core.krateo.io -o yaml > $OUT/compositiondefinition.yaml 2>&1
     kc get crd -o name 2>/dev/null | grep -i 'composition.krateo.io' > $OUT/composition-crds.txt
     for k in $(kc get crd -o name 2>/dev/null | grep -i 'keycloakrealms.composition.krateo.io' | sed 's#.*/##'); do kc -n $NS get $k -o yaml > $OUT/composition.yaml 2>&1; done
-    hm -n $NS history $COMP -o json > $OUT/helm-history.json 2>&1
+    hm -n $NS list -a -o json > $OUT/helm-list.json 2>&1; hm -n $NS history "${RELEASE:-$COMP}" -o json > $OUT/helm-history.json 2>&1
     kc -n $NS get keycloakrealm,keycloakgroup,keycloakuser,keycloakclient,keycloakserviceaccountrolemapping,keycloakusergroupmembership -o wide > $OUT/crs.txt 2>&1
     kc -n $NS get keycloakuser,groupmemberships.identity.krateo.io,keycloakusergroupmembership -o yaml 2>/dev/null | grep -v -i 'secret' > $OUT/users-and-memberships.yaml
     kc -n $NS get keycloakrealm,keycloakgroup,keycloakuser,keycloakclient,keycloakserviceaccountrolemapping,keycloakusergroupmembership -o json 2>/dev/null \
@@ -200,8 +200,14 @@ events_sig() { kc -n $NS get events --field-selector "involvedObject.kind=$1,inv
 event_count() { kc -n $NS get events --field-selector "involvedObject.kind=$1,involvedObject.name=$2" -o json | jq --arg r "$3" '[.items[]|select(.reason==$r)]|length'; }
 # hits FILE NAME REGEX: the lines of FILE naming NAME that match REGEX, counted.
 hits() { grep -F -- "$2" "$1" | grep -cE "$3" || true; }
-rev() { hm -n $NS history $COMP --max 1 -o json 2>/dev/null | jq -r '.[0].revision // 0'; }
-rev_status() { hm -n $NS history $COMP --max 1 -o json 2>/dev/null | jq -r '.[0].status // "-"'; }
+# The composition controller names the Helm release itself (label krateo.io/release-name, status.releaseName), not after the Composition.
+release_name() { kc -n $NS get "$CKIND.composition.krateo.io/$COMP" -o jsonpath='{.metadata.labels.krateo\.io/release-name}' 2>/dev/null; }
+hrev() { hm -n $NS history "$RELEASE" --max 1 -o json 2>/dev/null | jq -r '.[0].revision // 0'; }
+hstatus() { hm -n $NS history "$RELEASE" --max 1 -o json 2>/dev/null | jq -r '.[0].status // "-"'; }
+# rev: what changes when the controller applies a new spec: the Helm revision (when the release is a Helm secret in $NS), the
+# composition's status.digest and status.observedGeneration.
+rev() { echo "helm=$(hrev) digest=$(kc -n $NS get "$CKIND.composition.krateo.io/$COMP" -o jsonpath='{.status.digest}') observedGeneration=$(kc -n $NS get "$CKIND.composition.krateo.io/$COMP" -o jsonpath='{.status.observedGeneration}')"; }
+settled() { kc -n $NS get "$CKIND.composition.krateo.io/$COMP" -o json | jq -e '.status.observedGeneration==.metadata.generation' >/dev/null; }
 comp_ref() { kc get crd -o name | sed 's#.*/##' | grep -i '^keycloakrealms\.composition\.krateo\.io$' | head -1; }
 cdc_deploy() { kc -n $NS get deploy -o name | sed 's#.*/##' | grep -i 'keycloakrealm' | head -1; }
 comp_ready() { kc -n $NS get "$CKIND.composition.krateo.io/$COMP" -o json | jq -e '[.status.conditions[]?|select(.type=="Ready" and .status=="True")]|length==1' >/dev/null; }
@@ -211,9 +217,9 @@ patch_users() {
   local before after
   before=$(rev)
   kc -n $NS patch "$CKIND.composition.krateo.io/$COMP" --type merge -p "$(jq -nc --argjson u "$1" '{spec:{users:$u}}')" >/dev/null || return 1
-  for _ in $(seq 1 120); do after=$(rev); [ "$after" != "$before" ] && [ "$(rev_status)" = deployed ] && break; sleep 5; done
-  echo "helm revision $before -> $after ($(rev_status))"
-  [ "$after" != "$before" ] && [ "$(rev_status)" = deployed ] || return 1
+  for _ in $(seq 1 120); do after=$(rev); [ "$after" != "$before" ] && settled && break; sleep 5; done
+  echo "composition state $before -> $after (helm release $RELEASE status $(hstatus))"
+  [ "$after" != "$before" ] && settled || return 1
   waitfor 60 comp_ready
 }
 
@@ -260,11 +266,13 @@ spec:
         - tenants
 YAML
 kc apply -f $WK/comp.yaml >/dev/null; chk "1-comp-apply" $? "Composition $COMP created (identityLifecycle enabled, groups admins and tenants, control user ctrl in tenants, configuration.name left at its default)"
-waitfor 120 comp_ready; chk "1-comp-ready" $? "Composition Ready (helm revision $(rev) $(rev_status))"
-[ "$(kc -n $NS get "$CKIND.composition.krateo.io/$COMP" -o jsonpath='{.spec.configuration.name}')" = "$CFG" ]; chk "1-cfg-default" $? "configuration.name is the default $CFG"
+waitfor 120 comp_ready; chk "1-comp-ready" $? "Composition Ready ($(rev))"
+RELEASE=$(release_name); [ -n "$RELEASE" ]; chk "1-release" $? "Helm release name chosen by the composition controller: $RELEASE"
+kc -n $NS get keycloakuserconfiguration.keycloak.ogen.krateo.io/$CFG -o name >/dev/null; chk "1-cfg-default" $? "configuration.name left at its default: the chart rendered Configuration $CFG"
+! kc -n $NS get "$CKIND.composition.krateo.io/$COMP" -o json | jq -e '.spec.configuration.name' >/dev/null 2>&1 || echo "(composition spec carries configuration.name: $(kc -n $NS get "$CKIND.composition.krateo.io/$COMP" -o jsonpath='{.spec.configuration.name}'))"
 for t in keycloakrealm keycloakgroup keycloakuser keycloakclient keycloakserviceaccountrolemapping; do
-  waitfor 90 kc -n $NS wait --for=condition=Ready $t.keycloak.ogen.krateo.io -l app.kubernetes.io/instance=$COMP --timeout=5s || dump_crs $t.keycloak.ogen.krateo.io
-  kc -n $NS wait --for=condition=Ready $t.keycloak.ogen.krateo.io -l app.kubernetes.io/instance=$COMP --timeout=5s >/dev/null; chk "1-$t" $? "$t objects of the release Ready"
+  waitfor 90 kc -n $NS wait --for=condition=Ready $t.keycloak.ogen.krateo.io -l app.kubernetes.io/instance=$RELEASE --timeout=5s || dump_crs $t.keycloak.ogen.krateo.io
+  kc -n $NS wait --for=condition=Ready $t.keycloak.ogen.krateo.io -l app.kubernetes.io/instance=$RELEASE --timeout=5s >/dev/null; chk "1-$t" $? "$t objects of the release Ready"
 done
 waitfor 60 kc -n $NS get secret identity-lifecycle-idp; chk "1-idp-secret" $? "identity-lifecycle-idp Secret exists (ESO)"
 hm install identity-lifecycle ./identity-lifecycle-$ILV.tgz -n $NS \
@@ -352,7 +360,7 @@ date -u +%Y-%m-%dT%H:%M:%SZ > $OUT/t5.txt
 step "5. ADOPT: composition users[] gets {name: $ADOPTEE_OBJ, username: $ADOPTEE_USER, groups: [admins]}"
 CDC=$(cdc_deploy); echo "composition controller: $CDC"
 rlog deploy/$CDC > $OUT/cdc-before.log; CDC_LINES=$(wc -l < $OUT/cdc-before.log | tr -d ' ')
-patch_users "[$U_CTRL,$U_ADOPT]"; chk "5-revision" $? "new Helm revision deployed and the composition Ready (revision $(rev))"
+patch_users "[$U_CTRL,$U_ADOPT]"; chk "5-revision" $? "the controller applied the new spec and the composition is Ready ($(rev))"
 comp_conditions
 rlog deploy/$CDC | tail -n +$((CDC_LINES+1)) > $OUT/cdc-after-adopt.log
 ! grep -iE 'cannot be imported|invalid ownership|ownership metadata|exists and cannot' $OUT/cdc-after-adopt.log >/dev/null && ! comp_conditions | grep -iE 'cannot be imported|invalid ownership|ownership'; chk "5-no-ownership-error" $? "no 'cannot be imported' or ownership error in the composition controller log or conditions"
@@ -364,8 +372,8 @@ reads() {
   local L=$1 u id N
   kc -n $NS get $KUSER/$ADOPTEE_OBJ -o json > $OUT/user-$L.json
   jq -e --arg u "$BASE_UID" '.metadata.uid==$u' $OUT/user-$L.json >/dev/null; chk "6a-uid-$L" $? "KeycloakUser $ADOPTEE_OBJ has the SAME uid ($BASE_UID)"
-  jq -e --arg c "$COMP" --arg n "$NS" '.metadata.annotations["meta.helm.sh/release-name"]==$c and .metadata.annotations["meta.helm.sh/release-namespace"]==$n and .metadata.labels["app.kubernetes.io/managed-by"]=="Helm"' $OUT/user-$L.json >/dev/null
-  chk "6a-helm-meta-$L" $? "carries meta.helm.sh/release-name=$COMP, release-namespace=$NS and managed-by=Helm"
+  jq -e --arg c "$RELEASE" --arg n "$NS" '.metadata.annotations["meta.helm.sh/release-name"]==$c and .metadata.annotations["meta.helm.sh/release-namespace"]==$n and .metadata.labels["app.kubernetes.io/managed-by"]=="Helm"' $OUT/user-$L.json >/dev/null
+  chk "6a-helm-meta-$L" $? "carries meta.helm.sh/release-name=$RELEASE, release-namespace=$NS and managed-by=Helm"
   jq -e '.metadata.annotations["helm.sh/resource-policy"]=="keep" and .metadata.annotations["krateo.io/deletion-policy"]=="orphan"' $OUT/user-$L.json >/dev/null; chk "6a-policies-$L" $? "helm.sh/resource-policy=keep and krateo.io/deletion-policy=orphan"
   [ "$(jq -S .spec.configurationRef $OUT/user-$L.json)" = "$BASE_CFGREF" ]; chk "6a-cfgref-$L" $? "configurationRef unchanged ($(echo $BASE_CFGREF | jq -c .))"
   echo "post-adoption spec ($L):"; jq -S .spec $OUT/user-$L.json
@@ -406,7 +414,7 @@ for i in 1 2; do
 done
 
 step "8. LATER UPGRADE: add control user ctrl2"
-patch_users "[$U_CTRL,$U_ADOPT,$U_CTRL2]"; chk "8-revision" $? "new Helm revision deployed and the composition Ready (revision $(rev))"
+patch_users "[$U_CTRL,$U_ADOPT,$U_CTRL2]"; chk "8-revision" $? "the controller applied the new spec and the composition is Ready ($(rev))"
 waitfor 90 kc -n $NS wait --for=condition=Ready $KUSER/krateo-ctrl2 --timeout=5s; chk "8-ctrl2" $? "ctrl2 KeycloakUser Ready"
 [ -n "$(uid_kc ctrl2)" ]; chk "8-ctrl2-kc" $? "CONTROL: ctrl2 created in Keycloak"
 rlog $USER_RDC > $WK/ulog2.txt
