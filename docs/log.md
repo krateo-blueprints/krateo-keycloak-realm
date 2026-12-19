@@ -24,7 +24,15 @@ kind. No new value, no schema change.
 identityLifecycle is off, a non-default `configuration.name`, `users[].groups` refused without identityLifecycle); every gate that renders with
 identityLifecycle now serves the kind; `hack/check-user-groups.py` compares with 0.12.0 apart from the added Configuration.
 
-## 2026-12-19 — 0.19.0: `realm.passwordPolicy`, `realm.bruteForce` and `realm.sessions`
+## 2026-12-19 — 0.18.0: `identityProviders[]`, and `realm.passwordPolicy`, `realm.bruteForce` and `realm.sessions`
+
+**identityProviders[]** (one item of this release). Upstream OIDC or SAML providers and their mappers come from values, rendered as `KeycloakIdentityProvider` and
+`KeycloakIdentityProviderMapper` (empty renders nothing). The client secret is by reference only (`clientSecretRef` names a key of a Secret in the release
+namespace; a `clientSecret` in `config` is refused). Providers and mappers always render `krateo.io/deletion-policy: delete`, whatever `deletionPolicy` says,
+since they grant access. A mapper's full-path `group` must have its top group in `groups[]`, and subgroups must already exist in Keycloak (nothing here creates them).
+Needs keycloak-config-kog >= 0.10.0 for the mapper kind's update behaviour; the render fails, naming the kind, where it is not served.
+
+**Password policy, brute force and sessions** (the other item).
 
 **Why.** A realm's password policy and brute-force protection were set by hand in the admin console, so they could not be reproduced from Git.
 
