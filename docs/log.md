@@ -9,6 +9,17 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-17 — 0.16.0: `oidcConfig.allowedGroups` refuses `krateo:` and `system:` names
+
+**Why.** With `groupsFullPath` every allowed group without a leading `/` is prefixed, so `krateo:pam:x` or `system:masters` would render as
+`/krateo:pam:x`. authn issues the `krateo:*` families itself and they must stay bare and never be matchable from an IdP group. The chart already refused
+the prefixes for `groups[]` names, not for allowedGroups.
+
+**What.** The render fails, naming the entry, when an `oidcConfig.allowedGroups` entry starts with `krateo:` or `system:` after trimming one leading `/`,
+whatever `groupsFullPath` says. Other group-valued lists checked: `groups[].name` (already guarded), `users[].groups` (must be declared in `groups[]`, so
+guarded through it); `stepUp.acrValues` are acr values, not groups; `stepUpLadder`, `mcp` and `identityLifecycle` hold no group list. No schema change. The
+default render is byte-identical to 0.15.0 (`hack/check-allowed-groups-reserved.py` renders the 0.15.0 helpers side by side).
+
 ## 2026-12-17 — 0.15.0: `groupsFullPathTransition`, a dual window for flipping `groupsFullPath` on a live realm
 
 **Why.** Flipping `groupsFullPath` changes the OIDCConfig (applied at once) and the KOG's mapper updates (reconciled asynchronously, possibly minutes
