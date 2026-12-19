@@ -235,6 +235,120 @@
               "description": "Maximum lifetime of an offline session from its creation, in seconds. 0 = no maximum (Keycloak's default). Realm-wide."
             }
           }
+        },
+        "passwordPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "minLength": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "upperCase": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "lowerCase": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "digits": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "specialChars": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "history": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "expireDays": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "notUsername": {
+              "type": "boolean"
+            },
+            "notEmail": {
+              "type": "boolean"
+            },
+            "extra": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "bruteForce": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "permanentLockout": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "failureFactor": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "waitIncrementSeconds": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxFailureWaitSeconds": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minimumQuickLoginWaitSeconds": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "quickLoginCheckMilliSeconds": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxDeltaTimeSeconds": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxTemporaryLockouts": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "sessions": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ssoSessionIdleTimeout": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "SSO session idle timeout in seconds. 0 = unset (the realm keeps what it holds)."
+            },
+            "ssoSessionMaxLifespan": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "SSO session maximum lifespan in seconds. 0 = unset (the realm keeps what it holds)."
+            },
+            "accessTokenLifespan": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Access token lifespan in seconds. 0 = unset (the realm keeps what it holds)."
+            }
+          }
         }
       }
     },

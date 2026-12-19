@@ -48,6 +48,11 @@ for good in ("admins", "/org/team", "my-krateo:x", "systemx"):
             fails.append(f"{good!r} with {m or 'defaults'} is refused: {p.stderr.strip()[:160]}")
 # The default render equals the one before this guard (the helpers file at HEAD of the base commit).
 base = subprocess.run(["git", "show", "47c801e:helm/krateo-keycloak-realm/templates/_helpers.tpl"], capture_output=True, text=True)
+# The templates now call kr.realmSecurity (unset by default, so it renders nothing): append its definitions, which 0.15.0 lacks, so the
+# swap isolates the allowedGroups guard.
+if base.returncode == 0:
+    cur = (CHART / "templates" / "_helpers.tpl").read_text()
+    base.stdout += "\n" + cur[cur.index('{{- define "kr.realmSecurity"'):]
 if base.returncode != 0:
     fails.append("the 0.15.0 helpers (commit 47c801e) are not reachable: fetch-depth 0 is required for the byte-identity control")
 else:
