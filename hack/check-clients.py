@@ -16,6 +16,7 @@ import yaml
 
 CHART = Path("helm/krateo-keycloak-realm")
 EXAMPLE = "examples/openstack-keystone/values.yaml"
+UGM_API = "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration"  # identityLifecycle.enabled renders this Configuration
 
 
 def render(extra=()):
@@ -25,7 +26,7 @@ def render(extra=()):
         shutil.copytree(CHART, dst)
         cy = dst / "Chart.yaml"
         cy.write_text(cy.read_text().replace("CHART_VERSION", "0.0.0-ci"))
-        p = subprocess.run(["helm", "template", "r", str(dst), "-f", EXAMPLE, *extra], capture_output=True, text=True)
+        p = subprocess.run(["helm", "template", "r", str(dst), "-f", EXAMPLE, "--api-versions", UGM_API, *extra], capture_output=True, text=True)
         if p.returncode != 0:
             sys.exit(f"::error::render failed: {p.stderr.strip()[:400]}")
         return [d for d in yaml.safe_load_all(p.stdout) if d]

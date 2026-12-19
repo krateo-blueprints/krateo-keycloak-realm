@@ -18,6 +18,7 @@ import yaml
 CHART = Path("helm/krateo-keycloak-realm")
 KIND = "KeycloakClientEnablementConfiguration"
 KCE_API = "keycloak.ogen.krateo.io/v1alpha1/" + KIND
+UGM_API = "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration"  # rendered with identityLifecycle.enabled
 OIDC_API = "oidc.authn.krateo.io/v1alpha1/OIDCConfig"
 BASE = ["--set", "parentClient.redirectUris[0]=https://x/auth", "--set", "oidcConfig.keycloakUrl=https://kc.example.com"]
 ON = ["--set", "identityLifecycle.enabled=true", "--set", "identityLifecycle.agentClientRequests.enabled=true"]
@@ -48,7 +49,7 @@ try:
     else:
         print(f"(a) off: no {KIND} rendered")
 
-    rc, out, err = render(ON, [OIDC_API, KCE_API])
+    rc, out, err = render(ON, [OIDC_API, UGM_API, KCE_API])
     if rc != 0:
         errors.append(f"(b) render failed: {err.strip()[:300]}")
     else:
@@ -70,7 +71,7 @@ try:
             if not errors:
                 print(f"(b) on + served: exactly one {KIND} named keycloak-admin, keep policy, same token Secret")
 
-    rc, out, err = render(ON, [OIDC_API])
+    rc, out, err = render(ON, [OIDC_API, UGM_API])
     if rc == 0:
         errors.append("(c) render succeeded although the kind is not served (silent skip)")
     elif "keycloak-config-kog >= 0.17.0" not in err or f"--api-versions {KCE_API}" not in err:
@@ -78,7 +79,7 @@ try:
     else:
         print(f"(c) on, not served: render fails: {next((l for l in err.splitlines() if "rror" in l), err)[:400]}")
 
-    rc, out, err = render(["--set", "identityLifecycle.agentClientRequests.enabled=true"], [OIDC_API, KCE_API])
+    rc, out, err = render(["--set", "identityLifecycle.agentClientRequests.enabled=true"], [OIDC_API, UGM_API, KCE_API])
     if rc == 0:
         errors.append("(d) render succeeded with identityLifecycle.enabled=false")
     elif "requires identityLifecycle.enabled" not in err:

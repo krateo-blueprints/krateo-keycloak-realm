@@ -6,6 +6,14 @@
 {{- end }}
 {{- if $v.identityLifecycle.enabled }}
 {{- $kinds = append $kinds "KeycloakServiceAccountRoleMappingConfiguration" }}
+{{- /* identity-lifecycle's GroupMembership controller creates a KeycloakUserGroupMembership for every GroupMembership (those of
+the joiner flow and the ones users[].groups renders, which itself needs identityLifecycle.enabled), each naming this
+Configuration by its kog.configurationRef. Rendered with identityLifecycle, so that reference always resolves. */ -}}
+{{- $ugmApi := printf "%s/v1alpha1/KeycloakUserGroupMembershipConfiguration" $v.resourceGroup }}
+{{- if not ($.Capabilities.APIVersions.Has $ugmApi) }}
+{{- fail (printf "identityLifecycle.enabled needs the kind %s, which this cluster does not serve: install keycloak-config-kog >= 0.23.0 first. For an offline render (helm template) pass --api-versions %s" $ugmApi $ugmApi) }}
+{{- end }}
+{{- $kinds = append $kinds "KeycloakUserGroupMembershipConfiguration" }}
 {{- end }}
 {{- if $v.identityLifecycle.agentClientRequests.enabled }}
 {{- if not $v.identityLifecycle.enabled }}
