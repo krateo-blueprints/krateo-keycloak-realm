@@ -366,6 +366,34 @@ rlog deploy/$CDC | tail -n +$((CDC_LINES+1)) > $OUT/cdc-after-adopt.log
 ! grep -iE 'cannot be imported|invalid ownership|ownership metadata|exists and cannot' $OUT/cdc-after-adopt.log >/dev/null && ! comp_conditions | grep -iE 'cannot be imported|invalid ownership|ownership'; chk "5-no-ownership-error" $? "no 'cannot be imported' or ownership error in the composition controller log or conditions"
 echo "composition controller log lines since step 5 (head):"; head -20 $OUT/cdc-after-adopt.log | cut -c1-300
 
+# Report only: what each Helm revision rendered, to explain why one spec change wrote more than one revision.
+helm_dump() {
+  local L=$1 n
+  hm -n $NS history "$RELEASE" -o json > $OUT/helm-history-$L.json 2>&1
+  echo "helm history of $RELEASE ($L):"; hm -n $NS history "$RELEASE" --max 20 2>&1 | cut -c1-260
+  for n in $(hm -n $NS history "$RELEASE" -o json 2>/dev/null | jq -r '.[].revision'); do
+    hm -n $NS get manifest "$RELEASE" --revision $n > $OUT/manifest-rev$n.yaml 2>&1
+    hm -n $NS get values "$RELEASE" --revision $n -o json > $OUT/values-rev$n.json 2>&1
+    python3 -I -c 'import re,sys
+docs=re.split(r"(?m)^---\s*$",open(sys.argv[1]).read())
+for d in docs:
+    if re.search(r"(?m)^kind: KeycloakUser$",d) and re.search(r"(?m)^  name: adoptee-hand$",d): print(d.strip())' $OUT/manifest-rev$n.yaml > $OUT/adoptee-doc-rev$n.yaml
+    echo "revision $n: $(wc -l < $OUT/manifest-rev$n.yaml | tr -d ' ') manifest lines; adoptee-hand document: $(wc -l < $OUT/adoptee-doc-rev$n.yaml | tr -d ' ') lines"
+  done
+  local prev=""
+  for n in $(hm -n $NS history "$RELEASE" -o json 2>/dev/null | jq -r '.[].revision'); do
+    if [ -n "$prev" ]; then
+      echo "--- manifest diff revision $prev -> $n ($(diff $OUT/manifest-rev$prev.yaml $OUT/manifest-rev$n.yaml | grep -c '^[<>]') changed lines):"
+      diff $OUT/manifest-rev$prev.yaml $OUT/manifest-rev$n.yaml | head -60 | cut -c1-200
+      echo "--- values diff revision $prev -> $n:"; diff <(jq -S . $OUT/values-rev$prev.json) <(jq -S . $OUT/values-rev$n.json) | head -40
+      echo "--- adoptee-hand document diff revision $prev -> $n:"; diff $OUT/adoptee-doc-rev$prev.yaml $OUT/adoptee-doc-rev$n.yaml | head -40
+    fi
+    prev=$n
+  done
+  echo "adoptee-hand document as rendered in the latest revision:"; cat $OUT/adoptee-doc-rev$prev.yaml
+}
+helm_dump after-adopt
+
 step "6. CHECKS after adoption, read twice 60 s apart"
 GM_CHART=$(membership_name $REALM $ADOPTEE_USER admins); echo "kr.membershipName(krateo, adoptee, admins) computed here = $GM_CHART"
 reads() {
@@ -395,6 +423,30 @@ sleep 60
 reads r2
 echo "chart GM spec:"; jq -S .spec $OUT/gm-chart-r2.json | jq -c '{username,group}'
 
+step "6.5 POSITIVE CONTROL for the delete instrument: a hand-made membership WITHOUT the orphan annotation"
+CTRL_GM=ctrl-hand-admins
+sed -e "s/^  name: $HAND_GM\$/  name: $CTRL_GM/" -e "s/^  username: $ADOPTEE_USER\$/  username: ctrl/" $WK/hand-gm.yaml > $WK/ctrl-gm.yaml
+grep -q "name: $CTRL_GM" $WK/ctrl-gm.yaml && grep -q 'username: ctrl$' $WK/ctrl-gm.yaml; chk "6.5-manifest" $? "control GroupMembership manifest built"
+kc apply -f $WK/ctrl-gm.yaml >/dev/null; chk "6.5-apply" $? "hand-made GroupMembership $CTRL_GM applied (user ctrl, group admins)"
+waitfor 120 sh -c "kubectl -n $NS get groupmemberships.identity.krateo.io/$CTRL_GM -o json | jq -e '.status.phase==\"Member\"'"; chk "6.5-member" $? "$CTRL_GM phase Member"
+waitfor 60 sh -c "kubectl -n $NS get $UGM/$CTRL_GM -o json | jq -e '.status.member==true'"; chk "6.5-ugm" $? "its KeycloakUserGroupMembership status.member=true"
+! kc -n $NS get $UGM/$CTRL_GM -o json | jq -e '.metadata.annotations["krateo.io/deletion-policy"]' >/dev/null 2>&1; chk "6.5-no-orphan" $? "its KOG object carries NO krateo.io/deletion-policy annotation"
+G=$(groups_of ctrl); [ "$G" = '["/admins","/tenants"]' ]; chk "6.5-in-admins" $? "ctrl is in $G in Keycloak"
+rlog $UGM_RDC > $WK/glogc0.txt; GLC0=$(wc -l < $WK/glogc0.txt | tr -d ' ')
+kc -n $NS delete groupmemberships.identity.krateo.io/$CTRL_GM --wait=false >/dev/null; chk "6.5-delete" $? "GroupMembership $CTRL_GM deleted"
+waitfor 120 sh -c "! kubectl -n $NS get groupmemberships.identity.krateo.io/$CTRL_GM && ! kubectl -n $NS get $UGM/$CTRL_GM"
+chk "6.5-gone" $? "$CTRL_GM and its KeycloakUserGroupMembership are gone"
+waitfor 24 sh -c "kubectl -n $NS get events --field-selector involvedObject.kind=KeycloakUserGroupMembership,involvedObject.name=$CTRL_GM -o json | jq -e '[.items[]|select(.reason==\"DeletedExternalResource\")]|length>=1'" || true
+rlog $UGM_RDC | tail -n +$((GLC0+1)) > $OUT/ugm-rdc-since-ctrl-delete.log
+echo "Events on the KOG object $CTRL_GM:"; kc -n $NS get events --field-selector involvedObject.kind=KeycloakUserGroupMembership,involvedObject.name=$CTRL_GM -o json | jq -r '.items[]|[.reason,.type,(.message|.[0:160])]|@tsv'
+echo "membership rdc log lines naming $CTRL_GM since the delete:"; grep -F $CTRL_GM $OUT/ugm-rdc-since-ctrl-delete.log | jq -r '[.timestamp,.msg]|@tsv' 2>/dev/null | cut -c1-220
+NEV=$(event_count KeycloakUserGroupMembership $CTRL_GM DeletedExternalResource)
+NLG=$(hits $OUT/ugm-rdc-since-ctrl-delete.log $CTRL_GM 'Successfully requested deletion|releasing finalizer|External resource is gone|[Dd]eleting external|[Dd]eleted external')
+echo "CONTROL instrument: DeletedExternalResource events=$NEV, delete-ish rdc log lines=$NLG"
+[ "${NEV:-0}" -ge 1 ] || [ "${NLG:-0}" -ge 1 ]; chk "6.5-delete-seen" $? "CONTROL: the delete instrument fires without the orphan annotation (events=$NEV, log lines=$NLG)"
+for _ in $(seq 1 24); do G=$(groups_of ctrl); [ "$G" = '["/tenants"]' ] && break; sleep 5; done
+[ "$G" = '["/tenants"]' ]; chk "6.5-removed" $? "CONTROL: ctrl is NO LONGER in /admins per the admin API (groups now $G)"
+
 step "7. RETIRE the hand-made membership"
 kc -n $NS annotate $UGM/$HAND_GM krateo.io/deletion-policy=orphan --overwrite >/dev/null; chk "7b-annotate" $? "KeycloakUserGroupMembership $HAND_GM annotated krateo.io/deletion-policy=orphan"
 kc -n $NS get $UGM/$HAND_GM -o json | jq -e '.metadata.annotations["krateo.io/deletion-policy"]=="orphan"' >/dev/null; chk "7b-annotated" $? "annotation present"
@@ -415,6 +467,7 @@ done
 
 step "8. LATER UPGRADE: add control user ctrl2"
 patch_users "[$U_CTRL,$U_ADOPT,$U_CTRL2]"; chk "8-revision" $? "the controller applied the new spec and the composition is Ready ($(rev))"
+helm_dump after-ctrl2
 waitfor 90 kc -n $NS wait --for=condition=Ready $KUSER/krateo-ctrl2 --timeout=5s; chk "8-ctrl2" $? "ctrl2 KeycloakUser Ready"
 [ -n "$(uid_kc ctrl2)" ]; chk "8-ctrl2-kc" $? "CONTROL: ctrl2 created in Keycloak"
 rlog $USER_RDC > $WK/ulog2.txt
