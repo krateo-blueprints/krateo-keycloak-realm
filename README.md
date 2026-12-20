@@ -41,6 +41,9 @@ as the portal client so they cannot drift. Redirect URIs are exact (a loopback U
 its port); a wildcard is refused. Per entry, `stepUp: true` also binds the step-up ladder's browser flow (so `acr_values=gold` asks the OTP and
 `max_age` is honoured), and `oidcConfig.enabled` renders an authn `OIDCConfig` next to the portal's, with the portal's issuer, discovery URL and
 allowed groups, no secret, and `listed: false` by default (not a button on the portal's sign-in page; authn >= 0.63.0's CRD declares `listed`).
+Where the cluster's `OIDCConfig` CRD is older than authn-crds 0.63.0 (no `listed` field, so `listed: false` would be pruned and authn would advertise the
+CLI as a sign-in button), the render of an entry with `listed` false is refused, naming `publicClients[N].oidcConfig.listed`; the check reads the CRD with
+`lookup`, so it applies to every real install and upgrade and is skipped by an offline `helm template` (nothing is applied there).
 See [docs/usage.md](docs/usage.md#public-clients-for-native-and-command-line-apps) and the comments in `values.yaml`.
 
 ## Group memberships

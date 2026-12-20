@@ -390,6 +390,8 @@ publicClients:
 - `oidcConfig` renders an authn `OIDCConfig` with the portal's issuer and discovery URL (so `oidcConfig.keycloakUrl` is required), the entry's
   `clientID`, no secret, and the portal's `allowedGroups` unless overridden. `listed` defaults to `false`: `GET /strategies` does not advertise
   it, so the portal shows no button for it, while `/oidc/login` and `/oidc/stepup` still serve it by name. The CRD field `listed` exists from
-  authn-crds 0.63.0; on an older authn CRD it would be pruned.
+  authn-crds 0.63.0; on an older authn CRD it would be pruned and authn (whose default for an absent `listed` is listed) would advertise the client.
+  So the render fails, naming `publicClients[N].oidcConfig.listed`, where the cluster's CRD (read with `lookup`) lacks the field; an offline
+  `helm template` has no cluster to read and skips the check.
 - Checked in CI by `hack/check-public-clients.py` (render, refusals, the default render equal to the previous release's) and end to end on kind
   against Keycloak 26.6.3 and 26.8.3 by `hack/e2e/public-clients.sh`.
