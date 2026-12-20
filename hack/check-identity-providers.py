@@ -100,8 +100,8 @@ try:
                                     "--set", "identityLifecycle.baseURL=http://kc.example.invalid:8080"], True)):
             rc_o, out_o, err_o = helm(oldc, None, extra, apis=False)
             if apis:
-                rc_o, out_o, err_o = helm(oldc, None, extra + ["--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration"], apis=False)
-            rc_n, out_n, err_n = helm(cur, None, extra + (["--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration", "--set-json", "identityLifecycle.extraDefaultClientScopes=[]"] if apis else []), apis=False)
+                rc_o, out_o, err_o = helm(oldc, None, extra + ["--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration", "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientDefaultClientScopeConfiguration"], apis=False)
+            rc_n, out_n, err_n = helm(cur, None, extra + (["--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration", "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientDefaultClientScopeConfiguration"] if apis else []), apis=False)
             if rc_o or rc_n:
                 errors.append(f"default ({label}): render failed: main rc={rc_o} {err_o[:200]}; current rc={rc_n} {err_n[:200]}")
                 continue
@@ -109,7 +109,7 @@ try:
                 errors.append(f"default ({label}): the render differs from origin/main")
             else:
                 print(f"default ({label}): byte-identical to origin/main ({len(out_n)} bytes)")
-            rc_e, out_e, _ = helm(cur, [], extra + (["--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration", "--set-json", "identityLifecycle.extraDefaultClientScopes=[]"] if apis else []), apis=False)
+            rc_e, out_e, _ = helm(cur, [], extra + (["--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration", "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientDefaultClientScopeConfiguration"] if apis else []), apis=False)
             if rc_e or out_e != out_n:
                 errors.append(f"default ({label}): an explicit identityProviders: [] changes the render")
         rc_c, out_c, _ = helm(cur, [cp(OIDC)])
