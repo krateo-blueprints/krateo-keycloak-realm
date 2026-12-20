@@ -34,6 +34,23 @@ adds the OTP, and a user without an authenticator is sent to `CONFIGURE_TOTP`. I
 
 ## Group memberships
 
+### Keycloak >= 26.8.2: the Admin REST API needs the `kc-admin-api` scope
+
+Keycloak 26.8.2 (CVE-2026-19688) answers **401** on `/admin/realms/...` to a token that does not carry the built-in
+`kc-admin-api` client scope (its `scope` and an `aud` naming the realm's Admin API URL). Keycloak assigns that scope only to
+`admin-cli` and `security-admin-console`, so a service-account client that calls the Admin API with a `client_credentials`
+token (identity-lifecycle's client does, on every user, group and consent lookup) gets 401 until the scope is assigned to it.
+`identityLifecycle.extraDefaultClientScopes` (default `[kc-admin-api]`) does that: one `KeycloakClientDefaultClientScope` per
+entry, assigned as a default scope, so it works on a client that already exists (Keycloak ignores `defaultClientScopes` on a
+client update). It needs keycloak-config-kog >= 0.26.0; the render fails (never skips) where the kind is not served, and an
+offline `helm template` passes `--api-versions keycloak.ogen.krateo.io/v1alpha1/KeycloakClientDefaultClientScopeConfiguration`.
+
+- **Upgrading Keycloak to >= 26.8.2:** give every Admin-API service account `kc-admin-api`, or it gets 401. For this chart's
+  client that is the default; keep it.
+- **Keycloak < 26.8.2** has no such scope: set `identityLifecycle.extraDefaultClientScopes: []` there (a CR naming a missing scope
+  stays not Ready, harmlessly, and nothing else is affected). The key also takes any other scope names to add.
+- Other service-account clients you create that call the Admin API need the same scope.
+
 identity-lifecycle's GroupMembership controller (>= 0.12.0) creates a `KeycloakUserGroupMembership` for every
 `GroupMembership`: those of its joiner flow and the ones `users[].groups` renders. Each names a
 `KeycloakUserGroupMembershipConfiguration` by `groupMemberships.kog.configurationRef` (default `keycloak-admin`, the

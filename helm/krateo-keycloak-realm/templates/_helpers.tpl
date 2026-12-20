@@ -312,6 +312,16 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- end -}}
 {{- $_ := set $seen (toString .) true -}}
 {{- end -}}
+{{- $seenScopes := dict -}}
+{{- range $v.identityLifecycle.extraDefaultClientScopes -}}
+{{- if not (toString .) -}}
+{{- fail "identityLifecycle.extraDefaultClientScopes: an entry is empty" -}}
+{{- end -}}
+{{- if hasKey $seenScopes (toString .) -}}
+{{- fail (printf "identityLifecycle.extraDefaultClientScopes: %q is listed twice" (toString .)) -}}
+{{- end -}}
+{{- $_ := set $seenScopes (toString .) true -}}
+{{- end -}}
 {{- end -}}
 {{- /* 0.7.0 moved ideClient.audience to mcp.audience (one value for every MCP client) and dropped ideClient.groupsClaim
 (authn reads the claim `groups` and no other). Upgrades carry the old keys: --reuse-values, and a stored composition,

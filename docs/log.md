@@ -9,6 +9,17 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-19 — identity-lifecycle's client gets `kc-admin-api` (Keycloak >= 26.8.2)
+
+**Why.** Keycloak 26.8.2 (CVE-2026-19688) enforces an audience and scope check on the Admin REST API: a token needs the built-in `kc-admin-api` scope,
+which the migration gives only to `admin-cli` and `security-admin-console`. identity-lifecycle's service-account client (the only client this chart renders with
+`serviceAccountsEnabled`) got 401 on every Admin API lookup.
+
+**What.** `identityLifecycle.extraDefaultClientScopes` (default `[kc-admin-api]`) renders one `KeycloakClientDefaultClientScope` per entry
+(keycloak-config-kog >= 0.26.0; `defaultClientScopes` on a client is create-only, so the client's own spec cannot carry it) and the Configuration they need.
+
+**Upgrading.** Needs keycloak-config-kog >= 0.26.0 (the render fails naming it otherwise). On Keycloak < 26.8.2 set `[]`.
+
 ## 2026-12-19 — the release after 0.18.0: `users[]` usernames that are not label values or object names
 
 **Bug.** `users[].groups` rendered the GroupMembership label `identity.krateo.io/user` with the raw username, and the KeycloakUser default object

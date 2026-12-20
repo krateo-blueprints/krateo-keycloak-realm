@@ -276,6 +276,8 @@ userProfile:
 identityLifecycle:
   enabled: true
   baseURL: $KC_SVC
+  # This run is about the ladder and users; Keycloak 26.6.3 has no kc-admin-api scope (see hack/e2e/admin-api-scope.sh).
+  extraDefaultClientScopes: []
 users:
   - username: $UG_USER
     firstName: Group

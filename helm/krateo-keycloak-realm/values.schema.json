@@ -762,6 +762,19 @@
             "query-groups"
           ]
         },
+        "extraDefaultClientScopes": {
+          "type": "array",
+          "title": "Extra default client scopes",
+          "description": "Client scopes assigned to identity-lifecycle's client as DEFAULT scopes, one KeycloakClientDefaultClientScope each (keycloak-config-kog >= 0.26.0). Keycloak >= 26.8.2 answers 401 on the Admin REST API to a token without the built-in `kc-admin-api` scope, which only admin-cli and the admin console get, so keep it there; set [] on Keycloak < 26.8.2, which has no such scope.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "default": [
+            "kc-admin-api"
+          ]
+        },
         "agentClientRequests": {
           "type": "object",
           "title": "Agent client requests",

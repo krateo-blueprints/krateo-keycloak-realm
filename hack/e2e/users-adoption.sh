@@ -311,6 +311,10 @@ CAPI=$(kc -n $NS get compositiondefinition.core.krateo.io/krateo-keycloak-realm 
 CKIND_NAME=$(kc -n $NS get compositiondefinition.core.krateo.io/krateo-keycloak-realm -o jsonpath='{.status.kind}')
 CKIND=$(echo "$CKIND_NAME" | tr 'A-Z' 'a-z')s
 [ -n "$CAPI" ] && [ -n "$CKIND_NAME" ]; chk "1-cd-kind" $? "composition kind $CKIND_NAME $CAPI"
+# The tree chart's identityLifecycle client gets the kc-admin-api scope by default (a KeycloakClientDefaultClientScope, which the KOG
+# pinned here may not serve and which Keycloak 26.6.3 has no scope for); this run is about users, so the tree arm opts out. The
+# released chart has no such key.
+NOSCOPE=""; [ "$REALM_SOURCE" = tree ] && NOSCOPE="    extraDefaultClientScopes: []"
 cat > $WK/comp.yaml <<YAML
 apiVersion: $CAPI
 kind: $CKIND_NAME
@@ -329,6 +333,7 @@ spec:
   identityLifecycle:
     enabled: true
     baseURL: $KC_SVC
+$NOSCOPE
   groups:
     - name: admins
     - name: tenants

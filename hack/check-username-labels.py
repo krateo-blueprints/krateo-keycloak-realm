@@ -29,10 +29,11 @@ CHART = Path("helm/krateo-keycloak-realm")
 TAG = "0.18.0"
 GM_API = "identity.krateo.io/v1alpha1/GroupMembership"
 UGM_API = "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration"
+KDC_API = "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientDefaultClientScopeConfiguration"  # identityLifecycle.extraDefaultClientScopes (default kc-admin-api) renders this Configuration
 BASE = ["--set", "parentClient.redirectUris[0]=https://x/auth", "--set", "oidcConfig.keycloakUrl=https://kc.example.com",
         "--set", "identityLifecycle.enabled=true", "--set", "identityLifecycle.baseURL=http://keycloak.example.svc:8080",
         "--set-json", 'oidcConfig.allowedGroups=["admins","devs","sre","tenants"]',
-        "--api-versions", GM_API, "--api-versions", UGM_API]
+        "--api-versions", GM_API, "--api-versions", UGM_API, "--api-versions", KDC_API]
 work = Path(tempfile.mkdtemp(prefix="usernamelabels-"))
 errors = []
 
@@ -287,7 +288,7 @@ try:
         "uppercase and underscore object names": [U("Ada_Lovelace"), U("under_score")],
     }
     for name, us in cases.items():
-        a, b = render(old, us), render(cur, us)
+        a, b = render(old, us), render(cur, us, extra=["--set-json", "identityLifecycle.extraDefaultClientScopes=[]"])  # the new default client-scope CR is not part of this regression
         if a[0] or b[0]:
             errors.append(f"regression {name}: render failed old rc={a[0]} {a[2].strip()[:200]} / new rc={b[0]} {b[2].strip()[:200]}")
         elif a[1] != b[1]:

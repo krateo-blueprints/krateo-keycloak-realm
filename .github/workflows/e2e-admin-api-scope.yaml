@@ -1,0 +1,67 @@
+name: e2e-admin-api-scope
+
+# Kind end-to-end of identityLifecycle.extraDefaultClientScopes (default [kc-admin-api]): Keycloak 26.8.3 (blueprint chart 0.10.0, which
+# enforces the Admin REST API scope check, CVE-2026-19688) and 26.6.3 (0.4.2, which has no such scope), the delegation stack, the
+# published keycloak-config-kog chart that serves KeycloakClientDefaultClientScope, and THIS chart from the working tree, twice: with the
+# default key and with [] (the control). On 26.8.3 the identity-lifecycle client's token carries kc-admin-api and GET /admin/realms/<r>/users
+# is 200, and with the key off 401. On 26.6.3 both reconcile, and the CR for the missing scope is not Ready. See hack/e2e/admin-api-scope.sh.
+# No secrets: Keycloak runs in the cluster and every credential is generated inside it.
+on:
+  pull_request:
+    paths:
+      - "helm/krateo-keycloak-realm/**"
+      - "hack/e2e/admin-api-scope.sh"
+      - ".github/workflows/e2e-admin-api-scope.yaml"
+  workflow_dispatch:
+    inputs:
+      kog_version:
+        description: "keycloak-config-kog chart (a release serving KeycloakClientDefaultClientScope)"
+        default: "0.26.0"
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: keycloak chart ${{ matrix.kc_chart }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        kc_chart: ["0.10.0", "0.4.2"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      # Installs the kind binary only; the script creates its own cluster with an explicit kubeconfig.
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: End-to-end
+        timeout-minutes: 40
+        env:
+          OUT: ${{ runner.temp }}/out
+          KC_CHART_VERSION: ${{ matrix.kc_chart }}
+          KOG_VERSION: ${{ inputs.kog_version || '0.26.0' }}
+          OASGEN_VERSION: "1.15.0"
+        run: hack/e2e/admin-api-scope.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
+
+      - name: Summary (verdicts and claims only)
+        if: always()
+        run: |
+          {
+            echo "### admin-api scope, keycloak chart ${{ matrix.kc_chart }}"
+            echo '```'
+            grep -hE '^(PASS|FAIL) |^SUMMARY|^main |^ctrl |^Keycloak server|^Admin API|^rendered CR' "$RUNNER_TEMP/e2e.log" 2>/dev/null || echo "no log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-admin-api-scope-kc-${{ matrix.kc_chart }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn

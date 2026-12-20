@@ -440,6 +440,15 @@ identityLifecycle:
     - manage-users
     - view-users
     - query-groups
+  # Client scopes assigned to the client as DEFAULT scopes (one KeycloakClientDefaultClientScope each, keycloak-config-kog
+  # >= 0.26.0), so every token it obtains carries them. identity-lifecycle calls the Keycloak ADMIN REST API with a
+  # client_credentials token, and Keycloak >= 26.8.2 answers 401 to any Admin API call whose token lacks the built-in
+  # `kc-admin-api` scope and its audience (CVE-2026-19688); Keycloak gives that scope only to admin-cli and the admin console.
+  # Upgrading Keycloak to >= 26.8.2: keep it here, or the service account gets 401 on every lookup.
+  # Keycloak < 26.8.2 has no such scope: set `[]` there (the CR would stay not Ready, harmlessly, and the Configuration kind is not needed).
+  # The list is exactly what is added: the client's other default scopes (Keycloak's realm defaults) are not touched.
+  extraDefaultClientScopes:
+    - kc-admin-api
   # identity-lifecycle's agentClientRequests feature (identity-lifecycle >= 0.7.2) enables a client that an
   # agent registered itself DISABLED, through a KeycloakClientEnablement CR it creates. That CR needs a
   # KeycloakClientEnablementConfiguration, named by identity-lifecycle's agentClientRequests.kog.configurationRef
