@@ -1,0 +1,70 @@
+name: e2e-user-deactivated
+
+# Kind end-to-end of users[].deactivated (the leaver): Keycloak 26.8.3 (keycloak chart 0.10.0) and 26.6.3 (0.4.2), the published keycloak-config-kog
+# chart, identity-lifecycle (released CRDs and controller) and THIS chart from the working tree. A user is deactivated through values; the
+# KeycloakUser, the UserLifecycle and its events, the refresh token, the GroupMemberships and a two-resync window are asserted, then the entry is
+# dropped and nothing is re-enabled. See hack/e2e/user-deactivated.sh. No secrets: every credential is generated inside the cluster.
+on:
+  pull_request:
+    paths:
+      - "helm/krateo-keycloak-realm/**"
+      - "hack/e2e/user-deactivated.*"
+      - ".github/workflows/e2e-user-deactivated.yaml"
+  workflow_dispatch:
+    inputs:
+      kog_version:
+        description: "keycloak-config-kog chart"
+        default: "0.26.0"
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: keycloak ${{ matrix.kc }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kc: "26.8.3"
+            kc_chart: "0.10.0"
+          - kc: "26.6.3"
+            kc_chart: "0.4.2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      # Installs the kind binary only; the script creates its own cluster with an explicit kubeconfig.
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: End-to-end
+        timeout-minutes: 40
+        env:
+          OUT: ${{ runner.temp }}/out
+          KC_CHART_VERSION: ${{ matrix.kc_chart }}
+          EXPECT_KC: ${{ matrix.kc }}
+          KOG_VERSION: ${{ inputs.kog_version || '0.26.0' }}
+          OASGEN_VERSION: "1.15.0"
+        run: hack/e2e/user-deactivated.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
+
+      - name: Summary (verdicts and claims only)
+        if: always()
+        run: |
+          {
+            echo "### users[].deactivated, Keycloak ${{ matrix.kc }}"
+            echo '```'
+            grep -hE '^(PASS|FAIL) |^SUMMARY|^CHECK |^RESULT |^    (dl-|UserLifecycle|refresh token|GroupMemberships|Keycloak:)' "$RUNNER_TEMP/e2e.log" 2>/dev/null || echo "no log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-user-deactivated-kc-${{ matrix.kc }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn
