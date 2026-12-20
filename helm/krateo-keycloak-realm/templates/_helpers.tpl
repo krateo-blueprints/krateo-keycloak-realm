@@ -156,17 +156,14 @@ opt-out for a user whose membership is managed elsewhere (e.g. by identity-lifec
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- /* users[].deactivated: the leaver. The KeycloakUser renders disabled and NO GroupMembership is rendered (groups, if still listed, are
+{{- /* users[].deactivated: the leaver. NO GroupMembership is rendered (groups, if still listed, are
 ignored: a deactivated user keeps no membership), and one identity-lifecycle UserLifecycle (state Deactivated) disables the account at
 Keycloak, fires the back-channel logout and revokes the user's grants. It reaches Keycloak with the identityLifecycle client, so it needs
-identityLifecycle.enabled and baseURL, exactly as users[].groups does, and the UserLifecycle kind. enabled: true beside deactivated: true
-contradicts itself, and the render says so rather than picking one. */ -}}
+identityLifecycle.enabled and baseURL, exactly as users[].groups does, and the UserLifecycle kind. The KeycloakUser's own `enabled` is NOT
+touched (the KOG treats it as create-only; the UserLifecycle is the only thing that disables). */ -}}
 {{- $deact := list -}}
 {{- range $v.users -}}
 {{- if .deactivated -}}
-{{- if and (hasKey . "enabled") .enabled -}}
-{{- fail (printf "users[%s]: deactivated: true contradicts enabled: true (a deactivated user is disabled). Remove enabled, or set it to false, or remove deactivated" .username) -}}
-{{- end -}}
 {{- $deact = append $deact .username -}}
 {{- end -}}
 {{- end -}}

@@ -11,7 +11,7 @@
 # GroupMemberships and a resync window are asserted; the leaver's entry is then dropped and nothing is re-enabled.
 # Every credential is generated inside this script and never printed. Exit status: the number of FAIL lines.
 set -uo pipefail
-OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.63.0} SNOWV=${SNOWPLOW_VERSION:-1.12.90} KCCHARTV=${KC_CHART_VERSION:-0.10.0} KOGV=${KOG_VERSION:?KOG_VERSION} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.12.0}
+OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.63.0} SNOWV=${SNOWPLOW_VERSION:-1.12.90} KCCHARTV=${KC_CHART_VERSION:-0.10.0} KOGV=${KOG_VERSION:?KOG_VERSION} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.16.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CHART=$ROOT/helm/krateo-keycloak-realm

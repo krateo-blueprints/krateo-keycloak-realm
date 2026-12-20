@@ -14,10 +14,10 @@ timestamp: 2026-11-11T00:00:00Z
 **Why.** A person who leaves must lose access at once and stay out: the account disabled, their sessions ended, their group memberships and grants removed.
 identity-lifecycle's `UserLifecycle` does that, but nothing rendered it from the realm's users.
 
-**What.** `users[].deactivated` (default `false`): the `KeycloakUser` renders `enabled: false` (an explicit `enabled: true` beside it fails the render, naming both keys),
-no `GroupMembership` is rendered for the user, and one `UserLifecycle` (`state: Deactivated`) is rendered with its `identityProvider` derived from the chart's `identityLifecycle`
-values and `realm.name`, so nothing is repeated. It needs `identityLifecycle.enabled`, `baseURL` and the `UserLifecycle` kind served. Dropping the entry later removes the
-`UserLifecycle` and leaves the (kept) `KeycloakUser` disabled.
+**What.** `users[].deactivated` (default `false`): no `GroupMembership` is rendered for the user, and one `UserLifecycle` (`state: Deactivated`) is rendered with its `identityProvider`
+derived from the chart's `identityLifecycle` values and `realm.name`, so nothing is repeated. It needs `identityLifecycle.enabled`, `baseURL` and the `UserLifecycle` kind served. The
+`KeycloakUser` spec is deliberately unchanged: the KOG treats `enabled` as create-only (another owner may change it, and that owner is the `UserLifecycle`), so flipping it would only make
+the CR report `Ready=False`. Dropping the entry removes the `UserLifecycle` and leaves the account disabled; re-enabling is outside the chart.
 
 **Upgrading.** Nothing renders differently unless a user sets `deactivated` (gated against the previous release by `hack/check-user-deactivated.py`). The keycloak-config-kog floor is unchanged.
 

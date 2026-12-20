@@ -8,15 +8,16 @@ Steps (argv[1]); each prints `CHECK <id> PASS|FAIL` and exits non-zero if any FA
   signin       both users sign in through the portal client (authorization code + PKCE) and hold a refresh token; both are enabled in
                Keycloak, the leaver is in groups admins and devs and the control user in admins (the chart's GroupMemberships)
   deactivated  after `users[leaver].deactivated: true` was applied
-       (the KOG treats a KeycloakUser's `enabled` as create-only, so a flipped CR reports Ready=False SpecChangeOutsideCompareScope and the
-        account is disabled by the UserLifecycle: nothing here asserts the CR's Ready condition, only the spec and Keycloak)
-       k1  the KeycloakUser CR of the leaver has enabled false, and the control user's is untouched (true)
+       (the KOG treats a KeycloakUser's `enabled` as create-only, so the chart leaves the CR's spec alone and the UserLifecycle alone disables)
+       k1  the leaver's KeycloakUser is untouched by the flip: spec.enabled still true, the same metadata.generation as before the flip, Ready=True;
+           the control user's is the same
        k2  Keycloak: the leaver is disabled, the control user is enabled
        k3  the UserLifecycle (Deactivated, derived provider) exists, reaches phase Deprovisioned, and has the events
            IdentityProviderUserDisabled and BackChannelLogoutFired
        k4  the leaver's refresh token is refused; the control user's still works (control)
        k5  the leaver's GroupMembership objects are gone and its Keycloak memberships are removed; the control user's are intact
-       k6  the leaver stays disabled in Keycloak across two KOG resyncs (a poll for $RESYNC_WINDOW seconds, never enabled)
+       k6  the leaver stays disabled in Keycloak across two KOG resyncs (a poll for $RESYNC_WINDOW seconds, never enabled), and at the end
+           its KeycloakUser is still Ready=True with the same generation and spec.enabled true (the KOG never reverted or flagged it)
   dropped      after the leaver's entry was removed from users[]
        r1  the KeycloakUser CR of the leaver remains (keep policy) and the Keycloak user is still disabled
        r2  the UserLifecycle CR is gone, and nothing was re-enabled (the leaver stays disabled, polled again)
@@ -167,6 +168,24 @@ def ku_name(username):
     return None
 
 
+def ku_state(username):
+    d = ku_name(username)
+    if d is None:
+        return None
+    ready = [c.get("status") for c in (d.get("status") or {}).get("conditions") or [] if c.get("type") == "Ready"]
+    return {"name": d["metadata"]["name"], "generation": d["metadata"].get("generation"), "enabled": d["spec"].get("enabled"), "ready": ready[0] if ready else None}
+
+
+def ku_wait_ready(username, seconds=240):
+    end = time.time() + seconds
+    while time.time() < end:
+        s = ku_state(username)
+        if s and s["ready"] == "True":
+            return s
+        time.sleep(5)
+    return ku_state(username)
+
+
 def poll_disabled(username, seconds, every=20):
     """True if the user was disabled on every read for `seconds`; prints a line per minute."""
     end, n, ok = time.time() + seconds, 0, True
@@ -189,6 +208,10 @@ def step_signin():
         c = claims(j["id_token"])
         print("    %s signed in: preferred_username=%s groups=%s" % (u, c.get("preferred_username"), sorted(c.get("groups") or [])), flush=True)
         rts[u] = j["refresh_token"]
+    gens = {u: ku_wait_ready(u) for u in (LEAVER, CONTROL)}
+    print("    KeycloakUsers before the flip: %s" % json.dumps(gens, sort_keys=True), flush=True)
+    with open(RT_FILE + ".ku", "w") as f:
+        json.dump(gens, f)
     fd = os.open(RT_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(rts, f)
@@ -203,10 +226,12 @@ def step_signin():
 
 
 def step_deactivated():
-    kl, kcn = ku_name(LEAVER), ku_name(CONTROL)
-    verdict("k1", kl is not None and kl["spec"]["enabled"] is False and kcn is not None and kcn["spec"]["enabled"] is True,
-            "KeycloakUser %s enabled=%s (want false), %s enabled=%s (want true)" % (
-                kl["metadata"]["name"] if kl else "-", kl["spec"].get("enabled") if kl else "-", kcn["metadata"]["name"] if kcn else "-", kcn["spec"].get("enabled") if kcn else "-"))
+    before = json.load(open(RT_FILE + ".ku"))
+    now = {u: ku_state(u) for u in (LEAVER, CONTROL)}
+    print("    KeycloakUsers after the flip: %s" % json.dumps(now, sort_keys=True), flush=True)
+    verdict("k1", all(before[u] and now[u] and now[u]["generation"] == before[u]["generation"] and now[u]["enabled"] is True and now[u]["ready"] == "True"
+                      for u in (LEAVER, CONTROL)),
+            "both KeycloakUsers keep spec.enabled true, the same generation and Ready=True after the flip (the chart did not touch the leaver's spec)")
     end = time.time() + 300
     while time.time() < end and kc_user(LEAVER)["enabled"]:
         time.sleep(5)
@@ -256,8 +281,13 @@ def step_deactivated():
     print("    GroupMemberships: %s %s, %s %s; Keycloak groups: %s %s, %s %s" % (LEAVER, left, CONTROL, kept, LEAVER, gl, CONTROL, gc))
     verdict("k5", left == [] and gl == [] and kept == ["admins"] and gc == ["/admins"],
             "the leaver's GroupMemberships are gone and its Keycloak memberships removed; the control user's are intact")
-    verdict("k6", poll_disabled(LEAVER, WINDOW) and kc_user(CONTROL)["enabled"],
-            "the leaver stayed disabled across %d s (two KOG resyncs), the control user stayed enabled" % WINDOW)
+    stayed = poll_disabled(LEAVER, WINDOW)
+    before = json.load(open(RT_FILE + ".ku"))
+    end_ = {u: ku_state(u) for u in (LEAVER, CONTROL)}
+    print("    KeycloakUsers after the window: %s" % json.dumps(end_, sort_keys=True), flush=True)
+    verdict("k6", stayed and kc_user(CONTROL)["enabled"]
+            and all(end_[u] and end_[u]["generation"] == before[u]["generation"] and end_[u]["enabled"] is True and end_[u]["ready"] == "True" for u in (LEAVER, CONTROL)),
+            "the leaver stayed disabled across %d s (two KOG resyncs) while its KeycloakUser stayed Ready=True with the same generation; the control user stayed enabled" % WINDOW)
 
 
 def step_dropped():

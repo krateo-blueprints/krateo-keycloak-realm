@@ -3,13 +3,14 @@
 
   default    no user deactivated (the key absent, or false) renders byte-for-byte what origin/main renders, with users and groups on and
              off; a render with one deactivated user differs (positive control, so the comparison can fail).
-  render     a deactivated user: the KeycloakUser has enabled: false (also when enabled is absent or false), NO GroupMembership is rendered
+  render     a deactivated user: the KeycloakUser spec is EXACTLY what it is without `deactivated` (enabled as declared, default true: the KOG treats
+             enabled as create-only and the UserLifecycle is the only thing that disables), NO GroupMembership is rendered
              for it (its listed groups are ignored) while another user's are, and ONE UserLifecycle (identity.krateo.io/v1alpha1) with
              state Deactivated, the username, identityProvider {type keycloak, baseURL, realm, clientID, clientSecretRef{name, key,
              namespace}} all derived from identityLifecycle / realm.name / the release namespace, and no identityResources and no
              targetNamespaces. The UserLifecycle's spec fields are all declared by identity-lifecycle's own CRD (hack/testdata snapshot).
              A user that is not deactivated renders no UserLifecycle. The object name is unique and a valid DNS-1123 label.
-  refusals   deactivated with an explicit enabled: true (both keys named), without identityLifecycle.enabled, without baseURL, with the
+  refusals   deactivated without identityLifecycle.enabled, without baseURL, with the
              kind not served, a non-boolean. Each fires with its message; the valid input passes (positive control).
   exempt     a deactivated user is not held to the sign-in rules that bind active users (no groups key, or no admitted group).
 Usage: hack/check-user-deactivated.py   (from the repo root; needs helm, git, pyyaml and jsonschema)
@@ -112,14 +113,23 @@ try:
 
     # render
     D = merge(U1, {"deactivated": True})
-    for label, user in (("enabled absent", D), ("enabled: false", merge(D, {"enabled": False}))):
+
+    def helm_spec_without(label, user):
+        plain = {k: v for k, v in user.items() if k != "deactivated"}
+        ds0 = docs(helm(cur, vals(plain, U2)))
+        return {d["spec"]["username"]: d for d in of(ds0, "KeycloakUser")}["alice"]["spec"]
+
+    for label, user, want in (("enabled absent", D, True), ("enabled: false (created disabled)", merge(D, {"enabled": False}), False),
+                              ("enabled: true", merge(D, {"enabled": True}), True)):
         p = helm(cur, vals(user, U2))
         if p.returncode:
             sys.exit(f"::error::valid render failed: {p.stderr.strip()[:400]}")
         ds = docs(p)
         ku = {d["spec"]["username"]: d for d in of(ds, "KeycloakUser")}
-        if ku["alice"]["spec"]["enabled"] is not False or ku["bob"]["spec"]["enabled"] is not True:
-            errors.append(f"render ({label}): KeycloakUser enabled alice={ku['alice']['spec']['enabled']} bob={ku['bob']['spec']['enabled']}")
+        if ku["alice"]["spec"]["enabled"] is not want or ku["bob"]["spec"]["enabled"] is not True:
+            errors.append(f"render ({label}): KeycloakUser enabled alice={ku['alice']['spec']['enabled']} (want {want}) bob={ku['bob']['spec']['enabled']}")
+        if ku["alice"]["spec"] != helm_spec_without(label, user):
+            errors.append(f"render ({label}): the KeycloakUser spec differs from the one rendered without deactivated")
         gm = of(ds, "GroupMembership")
         if sorted((g["spec"]["username"], g["spec"]["group"]) for g in gm) != [("bob", "admins"), ("bob", "devs")]:
             errors.append(f"render ({label}): GroupMemberships {[(g['spec']['username'], g['spec']['group']) for g in gm]}")
@@ -167,7 +177,7 @@ try:
     if of(docs(helm(cur, vals(U1, U2))), "UserLifecycle"):
         errors.append("render: a UserLifecycle is rendered with no deactivated user")
     # the leaver renders through the Configurations it needs (the same as users[].groups): no new kind
-    print("render: KeycloakUser disabled, no GroupMembership, one UserLifecycle with the derived provider")
+    print("render: KeycloakUser spec unchanged, no GroupMembership, one UserLifecycle with the derived provider")
 
     # exempt: a deactivated user needs no groups key and no admitted group
     for label, user in (("no groups key", {"username": "carol", "deactivated": True}), ("a group no one admits", {"username": "carol", "groups": ["tenants"], "deactivated": True})):
@@ -179,7 +189,8 @@ try:
     # refusals
     if helm(cur, vals(D, U2)).returncode:
         errors.append("positive control: the valid input is refused")
-    refused("deactivated beside enabled: true", vals(merge(D, {"enabled": True})), "users[alice]", "deactivated: true contradicts enabled: true")
+    if helm(cur, vals(merge(D, {"enabled": True}), U2)).returncode:
+        errors.append("deactivated beside enabled: true is refused (it must not be: the chart never touches the KeycloakUser's enabled)")
     refused("no identityLifecycle", vals(D, il={"enabled": False}), "users[].deactivated", "needs identityLifecycle.enabled")
     refused("no baseURL", vals(D, il={"enabled": True, "baseURL": ""}), "users[].deactivated", "needs identityLifecycle.baseURL")
     refused("kind not served", vals(D, U2), UL, apis=[GM, UGM, KDC])

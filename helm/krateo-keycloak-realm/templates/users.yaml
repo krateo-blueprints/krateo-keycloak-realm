@@ -22,8 +22,9 @@ spec:
   {{- include "kr.configurationRef" $ | nindent 2 }}
   realm: {{ $v.realm.name | quote }}
   username: {{ .username | quote }}
-  {{- /* deactivated wins: kr.check has refused an explicit enabled: true beside it. */}}
-  enabled: {{ if .deactivated }}false{{ else if hasKey . "enabled" }}{{ .enabled }}{{ else }}true{{ end }}
+  {{- /* deactivated does NOT touch this spec: the KOG treats `enabled` as create-only because another owner may change it, and that owner is
+       identity-lifecycle's UserLifecycle below. Flipping it here would only make the existing CR report Ready=False SpecChangeOutsideCompareScope. */}}
+  enabled: {{ if hasKey . "enabled" }}{{ .enabled }}{{ else }}true{{ end }}
   {{- with .firstName }}
   firstName: {{ . | quote }}
   {{- end }}

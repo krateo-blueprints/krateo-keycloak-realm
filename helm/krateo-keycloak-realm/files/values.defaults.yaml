@@ -242,14 +242,15 @@ users: []
 #    email: ada@example.com
 #    emailVerified: true          # optional
 #    enabled: true                # optional, default true
-#    deactivated: false           # optional, default false. true = the leaver: the KeycloakUser renders enabled: false (refused
-#                                 # beside enabled: true), NO GroupMembership is rendered (groups, if listed, are ignored), and one
-#                                 # identity-lifecycle UserLifecycle (state Deactivated; baseURL, realm, client and Secret derived from
-#                                 # identityLifecycle) disables the account, fires the back-channel logout and revokes the user's
-#                                 # grants. Needs identityLifecycle.enabled, identityLifecycle.baseURL and identity-lifecycle's CRDs
-#                                 # (the render fails naming the kind otherwise). Dropping the entry later removes the UserLifecycle and
-#                                 # keeps the KeycloakUser (it stays disabled in Keycloak). The KOG treats a KeycloakUser's enabled as create-only, so on an existing user the CR
-#                                 # reports Ready=False SpecChangeOutsideCompareScope and the UserLifecycle is what disables the account; this chart does not re-enable.
+#    deactivated: false           # optional, default false. true = the leaver: NO GroupMembership is rendered (groups, if listed, are
+#                                 # ignored) and one identity-lifecycle UserLifecycle (state Deactivated; baseURL, realm, client and Secret
+#                                 # derived from identityLifecycle) disables the account, fires the back-channel logout and revokes the
+#                                 # user's grants. The KeycloakUser spec is NOT changed: the KOG treats `enabled` as create-only (another
+#                                 # owner may change it, and that owner is the UserLifecycle), so a flipped enabled on an existing user would
+#                                 # only report Ready=False SpecChangeOutsideCompareScope. A user meant to be CREATED disabled sets
+#                                 # enabled: false. Removing deactivated (or the entry) removes the UserLifecycle and does NOT re-enable the
+#                                 # account (identity-lifecycle's state Active clears its own status and never enables it in Keycloak);
+#                                 # re-enabling is outside this chart. Needs identityLifecycle.enabled, baseURL and identity-lifecycle's CRDs.
 #    groups:                      # required while sign-in is group-restricted; [] opts out (see above)
 #      - tenants
 
