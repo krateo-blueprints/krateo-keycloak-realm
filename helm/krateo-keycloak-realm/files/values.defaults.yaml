@@ -242,6 +242,13 @@ users: []
 #    email: ada@example.com
 #    emailVerified: true          # optional
 #    enabled: true                # optional, default true
+#    deactivated: false           # optional, default false. true = the leaver: the KeycloakUser renders enabled: false (refused
+#                                 # beside enabled: true), NO GroupMembership is rendered (groups, if listed, are ignored), and one
+#                                 # identity-lifecycle UserLifecycle (state Deactivated; baseURL, realm, client and Secret derived from
+#                                 # identityLifecycle) disables the account, fires the back-channel logout and revokes the user's
+#                                 # grants. Needs identityLifecycle.enabled, identityLifecycle.baseURL and identity-lifecycle's CRDs
+#                                 # (the render fails naming the kind otherwise). Dropping the entry later removes the UserLifecycle and
+#                                 # keeps the KeycloakUser (it stays disabled in Keycloak: re-enable it with enabled: true).
 #    groups:                      # required while sign-in is group-restricted; [] opts out (see above)
 #      - tenants
 

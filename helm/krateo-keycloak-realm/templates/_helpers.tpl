@@ -129,11 +129,11 @@ opt-out for a user whose membership is managed elsewhere (e.g. by identity-lifec
 {{- $restricts := and $v.oidcConfig.enabled $v.parentClient.enabled $admitted -}}
 {{- $withGroups := list -}}
 {{- range $v.users -}}
-{{- if and $restricts (not (hasKey . "groups")) -}}
+{{- if and $restricts (not .deactivated) (not (hasKey . "groups")) -}}
 {{- fail (printf "users[%s] declares no groups, so it can't sign in to %s (admitted groups: %s). Fix: add one of the admitted groups (%s), or set groups: [] if its membership is managed elsewhere" .username $v.realm.name (join ", " $admitted) (join ", " $admitted)) -}}
 {{- end -}}
 {{- /* A non-empty list that holds no admitted group is as unable to sign in as a missing key. `groups: []` is exempt. */ -}}
-{{- if and $restricts .groups -}}
+{{- if and $restricts (not .deactivated) .groups -}}
 {{- $any := false -}}
 {{- $admittedNames := list -}}{{- range $admitted -}}{{- $admittedNames = append $admittedNames (trimPrefix "/" .) -}}{{- end -}}
 {{- range .groups -}}{{- if has . $admittedNames -}}{{- $any = true -}}{{- end -}}{{- end -}}
@@ -141,7 +141,7 @@ opt-out for a user whose membership is managed elsewhere (e.g. by identity-lifec
 {{- fail (printf "users[%s].groups [%s] contains no group admitted to sign in to %s (admitted: %s). Add one of them, or set groups: [] if its membership is managed elsewhere" .username (join ", " .groups) $v.realm.name (join ", " $admitted)) -}}
 {{- end -}}
 {{- end -}}
-{{- if .groups -}}
+{{- if and .groups (not .deactivated) -}}
 {{- $withGroups = append $withGroups . -}}
 {{- $u := . -}}
 {{- $seenG := dict -}}
@@ -154,6 +154,32 @@ opt-out for a user whose membership is managed elsewhere (e.g. by identity-lifec
 {{- fail (printf "users[%s].groups: %q is not declared in groups[] (declared: %s); a membership of an undeclared group would wait forever. Add it to groups[] or remove it here" $u.username . (keys $declared | sortAlpha | join ", ")) -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /* users[].deactivated: the leaver. The KeycloakUser renders disabled and NO GroupMembership is rendered (groups, if still listed, are
+ignored: a deactivated user keeps no membership), and one identity-lifecycle UserLifecycle (state Deactivated) disables the account at
+Keycloak, fires the back-channel logout and revokes the user's grants. It reaches Keycloak with the identityLifecycle client, so it needs
+identityLifecycle.enabled and baseURL, exactly as users[].groups does, and the UserLifecycle kind. enabled: true beside deactivated: true
+contradicts itself, and the render says so rather than picking one. */ -}}
+{{- $deact := list -}}
+{{- range $v.users -}}
+{{- if .deactivated -}}
+{{- if and (hasKey . "enabled") .enabled -}}
+{{- fail (printf "users[%s]: deactivated: true contradicts enabled: true (a deactivated user is disabled). Remove enabled, or set it to false, or remove deactivated" .username) -}}
+{{- end -}}
+{{- $deact = append $deact .username -}}
+{{- end -}}
+{{- end -}}
+{{- if $deact -}}
+{{- if not $v.identityLifecycle.enabled -}}
+{{- fail (printf "users[].deactivated (set on %s) needs identityLifecycle.enabled: the UserLifecycle authenticates with identity-lifecycle's client and Secret, which are rendered only then" (join ", " $deact)) -}}
+{{- end -}}
+{{- if not $v.identityLifecycle.baseURL -}}
+{{- fail (printf "users[].deactivated (set on %s) needs identityLifecycle.baseURL: the base URL of the Keycloak the UserLifecycle controller calls (the admin API, e.g. http://keycloak-service.keycloak-system.svc:8080 in cluster); this chart cannot derive it" (join ", " $deact)) -}}
+{{- end -}}
+{{- $ulApi := "identity.krateo.io/v1alpha1/UserLifecycle" -}}
+{{- if not ($.Capabilities.APIVersions.Has $ulApi) -}}
+{{- fail (printf "users[].deactivated needs the kind %s, which this cluster does not serve: install identity-lifecycle (its CRDs chart) first. For an offline render (helm template) pass --api-versions %s" $ulApi $ulApi) -}}
 {{- end -}}
 {{- end -}}
 {{- if $withGroups -}}

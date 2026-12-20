@@ -22,7 +22,8 @@ spec:
   {{- include "kr.configurationRef" $ | nindent 2 }}
   realm: {{ $v.realm.name | quote }}
   username: {{ .username | quote }}
-  enabled: {{ if hasKey . "enabled" }}{{ .enabled }}{{ else }}true{{ end }}
+  {{- /* deactivated wins: kr.check has refused an explicit enabled: true beside it. */}}
+  enabled: {{ if .deactivated }}false{{ else if hasKey . "enabled" }}{{ .enabled }}{{ else }}true{{ end }}
   {{- with .firstName }}
   firstName: {{ . | quote }}
   {{- end }}
@@ -41,7 +42,7 @@ spec:
      and so does an uninstall. spec.username and spec.group are immutable, so a changed group is a different object, which
      Helm creates and deletes: that is the update path. The user label lets a UserLifecycle (leaver) delete them too.
      kr.check has already refused an undeclared group, a disabled identityLifecycle, an empty baseURL and an unserved kind. */}}
-{{- range .groups }}
+{{- range (ternary (list) (.groups | default list) (default false .deactivated)) }}
 ---
 apiVersion: identity.krateo.io/v1alpha1
 kind: GroupMembership
@@ -59,6 +60,34 @@ metadata:
 spec:
   username: {{ $user.username | quote }}
   group: {{ . | quote }}
+  identityProvider:
+    type: keycloak
+    baseURL: {{ $v.identityLifecycle.baseURL | quote }}
+    realm: {{ $v.realm.name | quote }}
+    clientID: {{ $v.identityLifecycle.clientId | quote }}
+    clientSecretRef:
+      name: {{ $v.identityLifecycle.secret.name | quote }}
+      key: {{ $v.identityLifecycle.secret.key | quote }}
+      namespace: {{ $.Release.Namespace | quote }}
+{{- end }}
+{{- end }}
+{{- /* users[].deactivated: the leaver, one UserLifecycle per deactivated user, everything derived from identityLifecycle (the same baseURL,
+realm, client and Secret the GroupMemberships use). No identityResources and no targetNamespaces: memberships are removed
+declaratively (none is rendered above), and identity-lifecycle's RBAC scan uses the user label cluster-wide. Not kept on uninstall or when the
+entry is dropped: the controller disabled the account and logged the sessions out once, and removing this object enables nothing. */}}
+{{- range $v.users }}
+{{- if .deactivated }}
+---
+apiVersion: identity.krateo.io/v1alpha1
+kind: UserLifecycle
+metadata:
+  name: {{ include "kr.idpObjName" (list "userlifecycle" $v.realm.name .username) }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $ | nindent 4 }}
+spec:
+  username: {{ .username | quote }}
+  state: Deactivated
   identityProvider:
     type: keycloak
     baseURL: {{ $v.identityLifecycle.baseURL | quote }}
