@@ -8,6 +8,8 @@ Steps (argv[1]); each prints `CHECK <id> PASS|FAIL` and exits non-zero if any FA
   signin       both users sign in through the portal client (authorization code + PKCE) and hold a refresh token; both are enabled in
                Keycloak, the leaver is in groups admins and devs and the control user in admins (the chart's GroupMemberships)
   deactivated  after `users[leaver].deactivated: true` was applied
+       (the KOG treats a KeycloakUser's `enabled` as create-only, so a flipped CR reports Ready=False SpecChangeOutsideCompareScope and the
+        account is disabled by the UserLifecycle: nothing here asserts the CR's Ready condition, only the spec and Keycloak)
        k1  the KeycloakUser CR of the leaver has enabled false, and the control user's is untouched (true)
        k2  Keycloak: the leaver is disabled, the control user is enabled
        k3  the UserLifecycle (Deactivated, derived provider) exists, reaches phase Deprovisioned, and has the events
@@ -190,6 +192,9 @@ def step_signin():
     fd = os.open(RT_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(rts, f)
+    end = time.time() + 240
+    while time.time() < end and not (kc_groups(kc_user(LEAVER)) == ["/admins", "/devs"] and kc_groups(kc_user(CONTROL)) == ["/admins"]):
+        time.sleep(5)
     lv, ct = kc_user(LEAVER), kc_user(CONTROL)
     gl, gc = kc_groups(lv), kc_groups(ct)
     print("    Keycloak: %s enabled=%s groups=%s; %s enabled=%s groups=%s" % (LEAVER, lv["enabled"], gl, CONTROL, ct["enabled"], gc))
@@ -222,7 +227,7 @@ def step_deactivated():
         reasons = set()
         end = time.time() + 120
         while time.time() < end and not {"IdentityProviderUserDisabled", "BackChannelLogoutFired"} <= reasons:
-            reasons = {e.get("reason") for e in kjson("get", "events")["items"]
+            reasons = {e.get("reason") for e in kjson("get", "events", "-A")["items"]
                        if e.get("involvedObject", {}).get("kind") == "UserLifecycle" and e["involvedObject"].get("name") == name}
             time.sleep(5)
         print("    UserLifecycle %s: spec.state=%s phase=%s sessionsLoggedOutAt=%s events=%s" % (

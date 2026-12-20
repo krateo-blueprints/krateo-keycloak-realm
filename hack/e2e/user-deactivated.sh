@@ -292,7 +292,6 @@ YAML
 hm upgrade krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/realm-values.yaml > $WK/r2.log 2>&1 \
   && pass "helm upgrade: users" || { fail "helm upgrade users"; tail -20 $WK/r2.log; exit 1; }
 waitfor 90 kc -n $NS wait --for=condition=Ready keycloakuser.keycloak.ogen.krateo.io -l app.kubernetes.io/name=krateo-keycloak-realm --timeout=5s && pass "chart users Ready" || { fail "chart users not Ready"; kc -n $NS get keycloakuser -o yaml | sed -n '/status:/,$p' | head -30; }
-waitfor 90 kc -n $NS wait --for=condition=Ready usergroupmembership.keycloak.ogen.krateo.io --all --timeout=5s && pass "memberships Ready" || { fail "memberships not Ready"; }
 
 step "port-forwards"
 pf() { while true; do kc port-forward "$@" >/dev/null 2>&1; sleep 1; done; }

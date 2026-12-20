@@ -248,7 +248,8 @@ users: []
 #                                 # identityLifecycle) disables the account, fires the back-channel logout and revokes the user's
 #                                 # grants. Needs identityLifecycle.enabled, identityLifecycle.baseURL and identity-lifecycle's CRDs
 #                                 # (the render fails naming the kind otherwise). Dropping the entry later removes the UserLifecycle and
-#                                 # keeps the KeycloakUser (it stays disabled in Keycloak: re-enable it with enabled: true).
+#                                 # keeps the KeycloakUser (it stays disabled in Keycloak). The KOG treats a KeycloakUser's enabled as create-only, so on an existing user the CR
+#                                 # reports Ready=False SpecChangeOutsideCompareScope and the UserLifecycle is what disables the account; this chart does not re-enable.
 #    groups:                      # required while sign-in is group-restricted; [] opts out (see above)
 #      - tenants
 

@@ -133,8 +133,8 @@ try:
                                      "clientSecretRef": {"name": "identity-lifecycle-idp", "key": "clientSecret", "namespace": "krateo-system"}}}
         if ul["spec"] != want:
             errors.append(f"render ({label}): UserLifecycle spec {ul['spec']} != {want}")
-        if ul["apiVersion"] != "identity.krateo.io/v1alpha1" or ul["metadata"]["namespace"] != "krateo-system":
-            errors.append(f"render ({label}): UserLifecycle apiVersion/namespace {ul['apiVersion']} {ul['metadata']['namespace']}")
+        if ul["apiVersion"] != "identity.krateo.io/v1alpha1" or "namespace" in ul["metadata"]:
+            errors.append(f"render ({label}): UserLifecycle is cluster-scoped: apiVersion {ul['apiVersion']}, namespace {ul['metadata'].get('namespace')}")
         if not re.fullmatch(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?", ul["metadata"]["name"]) or len(ul["metadata"]["name"]) > 63:
             errors.append(f"render ({label}): UserLifecycle name {ul['metadata']['name']!r} is not a DNS-1123 label")
         closed = copy.deepcopy(SCHEMA)

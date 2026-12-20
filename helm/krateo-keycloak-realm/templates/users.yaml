@@ -72,7 +72,8 @@ spec:
 {{- end }}
 {{- end }}
 {{- /* users[].deactivated: the leaver, one UserLifecycle per deactivated user, everything derived from identityLifecycle (the same baseURL,
-realm, client and Secret the GroupMemberships use). No identityResources and no targetNamespaces: memberships are removed
+realm, client and Secret the GroupMemberships use). A UserLifecycle is CLUSTER-scoped (identity-lifecycle's CRD): no namespace, and the Secret
+it reads is named with its namespace. No identityResources and no targetNamespaces: memberships are removed
 declaratively (none is rendered above), and identity-lifecycle's RBAC scan uses the user label cluster-wide. Not kept on uninstall or when the
 entry is dropped: the controller disabled the account and logged the sessions out once, and removing this object enables nothing. */}}
 {{- range $v.users }}
@@ -82,7 +83,6 @@ apiVersion: identity.krateo.io/v1alpha1
 kind: UserLifecycle
 metadata:
   name: {{ include "kr.idpObjName" (list "userlifecycle" $v.realm.name .username) }}
-  namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
 spec:
