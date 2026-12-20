@@ -62,6 +62,8 @@ offline `helm template` passes
 
 ## Brokered identity providers
 
+`groups[].children` (off by default) declares subgroups: each `{name, attributes?, children?}` renders a `KeycloakSubGroup` whose parent is the full path of its ancestors (up to 6 levels), needs keycloak-config-kog >= 0.27.0 (the render fails, naming it, where the kind is not served), adopts a subgroup that already exists, and never deletes one when it is removed from values (`deletionPolicy` and `helm.sh/resource-policy: keep`; see `docs/log.md`).
+
 `identityProviders[]` (off by default, empty renders nothing) lets the realm broker sign-in from upstream identity providers,
 OIDC or SAML, with attribute or claim to group mappers, entirely from values. Each provider renders a `KeycloakIdentityProvider`
 and each mapper a `KeycloakIdentityProviderMapper`, with the `KeycloakIdentityProviderConfiguration` (and the mapper one, when

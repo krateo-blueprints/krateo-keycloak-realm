@@ -37,6 +37,8 @@ annotations:
   # fails, naming it, where that kind is not served. The minimum below stays 0.16.0 for everything that is on by default.
   # realm.emailTheme (0.11.0, off by default) needs keycloak-config-kog >= 0.20.0, whose KeycloakRealm CRD declares emailTheme;
   # realm.loginTheme has long been declared. Checked against hack/testdata by hack/check-realm-themes.py.
+  # groups[].children (off by default) renders KeycloakSubGroup and needs keycloak-config-kog >= 0.27.0. The annotation below stays at
+  # >= 0.26.0 because an annotation cannot be conditional; the render fails, naming the kind and keycloak-config-kog >= 0.27.0, where it is not served.
   # identityProviders[] (0.18.0, off by default) renders the KeycloakIdentityProvider and KeycloakIdentityProviderMapper kinds, served since
   # keycloak-config-kog 0.1.0; 0.10.0 keeps Keycloak's own mapper config keys across an update. Both are under the minimum below, and
   # the render fails, naming the kind, where its Configuration is not served.

@@ -374,6 +374,13 @@
                 "type": "string"
               }
             }
+          },
+          "children": {
+            "type": "array",
+            "description": "Subgroups of this group (KeycloakSubGroup, keycloak-config-kog >= 0.27.0), up to 6 levels deep. See values.yaml.",
+            "items": {
+              "$ref": "#/definitions/groupChild1"
+            }
           }
         }
       }
@@ -1404,6 +1411,187 @@
         }
       },
       "additionalProperties": false
+    }
+  },
+  "definitions": {
+    "groupChild6": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "One subgroup at level 6 below a top-level group: rendered as a KeycloakSubGroup (keycloak-config-kog >= 0.27.0) whose parent is the full path of its ancestors. name is one path segment (no \"/\"), unique among its siblings.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attributes": {
+          "description": "Keycloak group attributes: each key maps to a list of strings.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "groupChild5": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "One subgroup at level 5 below a top-level group: rendered as a KeycloakSubGroup (keycloak-config-kog >= 0.27.0) whose parent is the full path of its ancestors. name is one path segment (no \"/\"), unique among its siblings.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attributes": {
+          "description": "Keycloak group attributes: each key maps to a list of strings.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "children": {
+          "type": "array",
+          "description": "Subgroups of this subgroup (level 6 of 6).",
+          "items": {
+            "$ref": "#/definitions/groupChild6"
+          }
+        }
+      }
+    },
+    "groupChild4": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "One subgroup at level 4 below a top-level group: rendered as a KeycloakSubGroup (keycloak-config-kog >= 0.27.0) whose parent is the full path of its ancestors. name is one path segment (no \"/\"), unique among its siblings.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attributes": {
+          "description": "Keycloak group attributes: each key maps to a list of strings.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "children": {
+          "type": "array",
+          "description": "Subgroups of this subgroup (level 5 of 6).",
+          "items": {
+            "$ref": "#/definitions/groupChild5"
+          }
+        }
+      }
+    },
+    "groupChild3": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "One subgroup at level 3 below a top-level group: rendered as a KeycloakSubGroup (keycloak-config-kog >= 0.27.0) whose parent is the full path of its ancestors. name is one path segment (no \"/\"), unique among its siblings.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attributes": {
+          "description": "Keycloak group attributes: each key maps to a list of strings.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "children": {
+          "type": "array",
+          "description": "Subgroups of this subgroup (level 4 of 6).",
+          "items": {
+            "$ref": "#/definitions/groupChild4"
+          }
+        }
+      }
+    },
+    "groupChild2": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "One subgroup at level 2 below a top-level group: rendered as a KeycloakSubGroup (keycloak-config-kog >= 0.27.0) whose parent is the full path of its ancestors. name is one path segment (no \"/\"), unique among its siblings.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attributes": {
+          "description": "Keycloak group attributes: each key maps to a list of strings.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "children": {
+          "type": "array",
+          "description": "Subgroups of this subgroup (level 3 of 6).",
+          "items": {
+            "$ref": "#/definitions/groupChild3"
+          }
+        }
+      }
+    },
+    "groupChild1": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "One subgroup at level 1 below a top-level group: rendered as a KeycloakSubGroup (keycloak-config-kog >= 0.27.0) whose parent is the full path of its ancestors. name is one path segment (no \"/\"), unique among its siblings.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attributes": {
+          "description": "Keycloak group attributes: each key maps to a list of strings.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "children": {
+          "type": "array",
+          "description": "Subgroups of this subgroup (level 2 of 6).",
+          "items": {
+            "$ref": "#/definitions/groupChild2"
+          }
+        }
+      }
     }
   }
 }
