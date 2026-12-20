@@ -61,7 +61,7 @@ jobs:
           {
             echo "### publicClients[], Keycloak ${{ matrix.kc }}"
             echo '```'
-            grep -hE '^(PASS|FAIL) |^SUMMARY|^CHECK |^RESULT |^    (cli|portal|gold|max_age|password grant|redirect_uri|no code|code_challenge|client_credentials|INFO|default scopes|mappers|/strategies|Keycloak server)|^rendered CR|^flow bindings|^OIDCConfigs' "$RUNNER_TEMP/e2e.log" 2>/dev/null || echo "no log"
+            grep -hE '^(PASS|FAIL) |^SUMMARY|^CHECK |^RESULT |^    (iss|aud|waiting|cli|portal|gold|max_age|password grant|redirect_uri|no code|code_challenge|client_credentials|INFO|default scopes|mappers|/strategies|Keycloak server)|^rendered CR|^flow bindings|^OIDCConfigs' "$RUNNER_TEMP/e2e.log" 2>/dev/null || echo "no log"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

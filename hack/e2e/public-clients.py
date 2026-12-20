@@ -19,6 +19,10 @@ entry with stepUp and an OIDCConfig, listed = the entry whose OIDCConfig is list
   d2  CONTROL: a redirect_uri that is not in the list is refused (no redirect, no code)
   d3  CONTROL: an authorization request without code_challenge, and one with code_challenge_method=plain, produce no code
   d4  CONTROL: client_credentials and the device grant are refused
+  f1  authn's identity is [oidc, iss, sub]: signing the same user in through cli and through the portal client gives the SAME iss and sub
+  f2  aud of cli's ID token is cli's clientId (and the portal's is the portal's), and the step-up (gold) ID token carries auth_time
+  f3  max_age below 300 is honoured, as a pair: with max_age=240 a session whose auth_time is older than 240 s is made to re-authenticate
+      (the password is asked), and a session signed in just now is not (a code at once)
   e1  the OIDCConfig of cli exists with the expected spec (portal's issuer and discoveryURL, clientID, no clientSecret, the portal's
       allowedGroups, the redirectURI, the stepUp, listed false, no graphics)
   e2  authn's /strategies lists the portal's entry and the listed entry and does NOT list cli's (the listed entry is the control that
@@ -364,6 +368,49 @@ def check_e():
         verdict("e2", False, "/strategies: %s" % e)
 
 
+OLD = []  # (session, signed-in at): the session f3 ages while the other checks run
+
+
+def aud_of(c):
+    a = c.get("aud")
+    return a if isinstance(a, list) else [a]
+
+
+def check_f():
+    try:
+        rp, cp = signin(Session(PORTAL, PORTAL_REDIRECT))
+        rc, cc = signin(Session(CLI, CLI_REDIRECT))
+        print("    iss portal=%s cli=%s; sub portal=%s cli=%s" % (cp.get("iss"), cc.get("iss"), cp.get("sub"), cc.get("sub")))
+        verdict("f1", bool(cc.get("iss")) and cc.get("iss") == cp.get("iss") and bool(cc.get("sub")) and cc.get("sub") == cp.get("sub"),
+                "the same user signed in through cli and through the portal client has the same iss and sub")
+        s = Session(CLI, CLI_REDIRECT)
+        signin(s)
+        r2, c2 = signin(s, "gold", 300)
+        print("    aud cli=%s portal=%s; step-up token auth_time=%s acr=%s" % (cc.get("aud"), cp.get("aud"), c2.get("auth_time"), c2.get("acr")))
+        verdict("f2", aud_of(cc) == [CLI] and aud_of(cp) == [PORTAL] and isinstance(c2.get("auth_time"), int) and c2.get("acr") == "gold",
+                "aud is the client's own clientId, and the step-up (gold) ID token carries auth_time")
+    except Exception as e:
+        verdict("f2", False, "claims: %s" % e)
+
+
+def check_f3():
+    try:
+        sess, t0 = OLD[0]
+        wait = 245 - (time.time() - t0)
+        if wait > 0:
+            print("    waiting %d s so the session's auth_time is older than 240 s" % wait, flush=True)
+            time.sleep(wait)
+        r = drive(sess, sess.authorize(None, 240))
+        fresh = Session(CLI, CLI_REDIRECT)
+        signin(fresh)
+        rf = drive(fresh, fresh.authorize(None, 240))
+        print("    max_age=240 on a 245 s old session: prompts=%s; on a fresh one: prompts=%s code=%s" % (r["prompts"], rf["prompts"], bool(rf.get("code"))))
+        verdict("f3", bool(r["prompts"]) and r["prompts"][0] == "password" and rf["prompts"] == [] and bool(rf.get("code")),
+                "max_age=240 re-authenticates a session older than 240 s and leaves a fresh one alone")
+    except Exception as e:
+        verdict("f3", False, "max_age=240: %s" % e)
+
+
 def main():
     global PUBLIC
     PUBLIC = discover_public_base()
@@ -372,11 +419,16 @@ def main():
     ver = json.loads(b)["systemInfo"]["version"] if s == 200 else "?"
     print("    Keycloak server version: %s (expected %s*); issuer base %s; this runner reaches Keycloak at %s" % (ver, EXPECT_KC, PUBLIC, KC))
     verdict("v", not EXPECT_KC or ver.startswith(EXPECT_KC), "Keycloak is the expected version")
+    s0 = Session(CLI, CLI_REDIRECT)
+    signin(s0)
+    OLD.append((s0, time.time()))
     check_a()
     check_b()
     check_c()
     check_d()
     check_e()
+    check_f()
+    check_f3()
     print("RESULT %s" % ("FAIL (%s)" % ",".join(failures) if failures else "PASS"), flush=True)
     sys.exit(1 if failures else 0)
 
