@@ -213,9 +213,25 @@ api() { # api METHOD PATH [curl args]
   local m=$1 p=$2; shift 2
   curl -sS -X "$m" -H "Authorization: Bearer $(admin_token)" -H 'Content-Type: application/json' "$LOCAL/admin/realms/$REALM$p" "$@"
 }
+# Strict Ready: at every poll of every wait, each KeycloakSubGroup is read once (Ready and status.found together, never torn). Ready=True while
+# status.found is not true is a VIOLATION: a FAIL with oasgen >= 1.16.0 (STAMP_EXPECT=fixed), a labelled KNOWN-FAIL (oasgen#1282) before it.
+RF_TOTAL=0; RF_BAD=0; RF_ABSENT=0
+rf_sample() {
+  local l
+  l=$(kc -n $NS get $SG -o json 2>/dev/null | jq -r '.items[]? | [.metadata.name, ([.status.conditions[]? | select(.type=="Ready")][0].status // "none"), ((.status.found // "unset") | tostring)] | @tsv') || return 0
+  while IFS=$'\t' read -r n r f; do
+    [ -n "$n" ] || continue
+    RF_TOTAL=$((RF_TOTAL+1)); [ "$f" != true ] && RF_ABSENT=$((RF_ABSENT+1))
+    if [ "$r" = True ] && [ "$f" != true ]; then
+      RF_BAD=$((RF_BAD+1))
+      if [ "${STAMP_EXPECT:-}" = fixed ]; then echo "READY-SAMPLE $n ($(date -u +%H:%M:%SZ)): ready=$r found=$f VIOLATION (STAMP_EXPECT=fixed)"
+      else echo "KNOWN-FAIL (oasgen#1282): READY-SAMPLE $n ($(date -u +%H:%M:%SZ)): ready=$r found=$f"; fi
+    fi
+  done <<< "$l"
+}
 until_cmd() { # until_cmd TRIES SLEEP CMD...: a poll, success on the first zero exit
   local t=$1 s=$2; shift 2
-  for _ in $(seq 1 "$t"); do "$@" >/dev/null 2>&1 && return 0; sleep "$s"; done
+  for _ in $(seq 1 "$t"); do rf_sample; "$@" >/dev/null 2>&1 && return 0; sleep "$s"; done
   return 1
 }
 ready() { [ "$(kc -n $NS get "$1" "$2" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
@@ -327,5 +343,12 @@ chk_refusal 'duplicate siblings' '[{"name":"tenants","children":[{"name":"a"},{"
 chk_refusal 'duplicate nested' '[{"name":"tenants","children":[{"name":"a","children":[{"name":"z"},{"name":"z"}]}]}]' 'groups[0].children[0].children[1].name "z" is declared twice under /tenants/a'
 out=$(realm_helm upgrade "$DEL" --dry-run 2>&1) && pass "control: the valid input passes a dry run" || fail "valid input refused: $(echo "$out" | head -3)"
 
+echo "READY-SAMPLES total=$RF_TOTAL absent=$RF_ABSENT violations=$RF_BAD STAMP_EXPECT=${STAMP_EXPECT:-unset}"
+[ "$RF_ABSENT" -gt 0 ] && pass "instrument: $RF_ABSENT samples saw an object with status.found not true" || fail "instrument saw no absent sample (total=$RF_TOTAL)"
+if [ "${STAMP_EXPECT:-}" = fixed ]; then
+  [ "$RF_BAD" = 0 ] && pass "STRICT-READY: none of $RF_TOTAL samples had Ready=True while status.found was not true (STAMP_EXPECT=fixed)" || fail "STRICT-READY: $RF_BAD of $RF_TOTAL samples had Ready=True while status.found was not true"
+else
+  pass "READY (relaxed, oasgen < 1.16.0): $RF_BAD of $RF_TOTAL samples had Ready=True while status.found was not true (KNOWN-FAIL oasgen#1282 when > 0)"
+fi
 echo; echo "SUMMARY fails=$FAILS keycloak=$KCVER kog=$KOGV"
 exit $FAILS
