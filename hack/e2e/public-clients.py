@@ -24,7 +24,7 @@ entry with stepUp and an OIDCConfig, listed = the entry whose OIDCConfig is list
   f2  aud of cli's ID token is cli's clientId (and the portal's is the portal's), and the step-up (gold) ID token carries auth_time
   f3  max_age below 300 is honoured, as a pair: with max_age=240 a session whose auth_time is older than 240 s is made to re-authenticate
       (the password is asked), and a session signed in just now is not (a code at once)
-  a3  after the sign-ins, across two KOG resyncs (a $RESYNC_WINDOW s wait, default 420) both KeycloakClient CRs keep metadata.generation and Ready=True and
+  a4  after the sign-ins, across two KOG resyncs (a $RESYNC_WINDOW s wait, default 420) both KeycloakClient CRs keep metadata.generation and Ready=True and
       their stored protocol-mapper config (the groups mapper's multivalued true, added by Keycloak at first token issuance) is unchanged; each client's
       mapper config is printed before and after
   e1  the OIDCConfig of cli exists with the expected spec (portal's issuer and discoveryURL, clientID, no clientSecret, the portal's
@@ -441,10 +441,10 @@ def check_a3():
         grp = any("group" in n.lower() for n in after[CLI]["mappers"])
         same = all(before[c]["generation"] == after[c]["generation"] and before[c]["mappers"] == after[c]["mappers"]
                    and before[c]["ready"] == after[c]["ready"] == "True" for c in (PORTAL, CLI))
-        verdict("a3", same and mv and grp, "across %d s (two KOG resyncs) both KeycloakClient CRs keep their generation and Ready=True, and the stored mapper config "
+        verdict("a4", same and mv and grp, "across %d s (two KOG resyncs) both KeycloakClient CRs keep their generation and Ready=True, and the stored mapper config "
                 "(groups mapper multivalued true) is unchanged: the KOG does not fight Keycloak's first-issuance write" % WINDOW)
     except Exception as e:
-        verdict("a3", False, "stability check: %s" % e)
+        verdict("a4", False, "stability check: %s" % e)
 
 
 OLD = []  # (session, signed-in at): the session f3 ages while the other checks run
