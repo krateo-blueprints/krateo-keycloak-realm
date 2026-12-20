@@ -266,9 +266,14 @@ CHILDREN='[{"name":"tenants","children":[{"name":"pre"},{"name":"test","attribut
 realm_helm upgrade "$CHILDREN" > $WK/r2.log 2>&1 && pass "helm upgrade with children" || { fail "upgrade with children"; tail -20 $WK/r2.log; exit 1; }
 kc -n $NS get keycloaksubgroupconfiguration.keycloak.ogen.krateo.io keycloak-admin >/dev/null 2>&1 && pass "KeycloakSubGroupConfiguration rendered" || fail "no KeycloakSubGroupConfiguration"
 [ "$(kc -n $NS get $SG -o name | wc -l | tr -d ' ')" = 3 ] && pass "exactly three KeycloakSubGroup objects" || fail "KeycloakSubGroup count $(kc -n $NS get $SG -o name | wc -l)"
-until_cmd 120 5 sg_ready /tenants test && pass "/tenants/test Ready" || { fail "test not Ready"; kc -n $NS get $SG -o json | jq -c '.items[]|{n:.metadata.name,s:.status}' | head -5; }
-until_cmd 120 5 sg_ready /tenants/test env && pass "/tenants/test/env Ready" || fail "env not Ready"
-until_cmd 120 5 sg_ready /tenants pre && pass "/tenants/pre Ready" || fail "pre not Ready"
+# The three objects are created together, so env's first apply finds no /tenants/test and is a no-op; rest-dynamic-controller applies it again
+# only at its resync (60 to 165 s measured), and oasgen <= 1.15.0 shows Ready=True for a moment right after that no-op while status.found is
+# false (oasgen#1282). So the wait is on the REAL state (the group exists in Keycloak and the object reports found), never on Ready alone.
+until_cmd 90 5 has_group tenants/test && until_cmd 90 5 has_group tenants/test/env && pass "/tenants/test and /tenants/test/env exist in Keycloak (waited for the group, not for Ready)" || { fail "a declared subgroup was not created within 450 s"; kc -n $NS get $SG -o json | jq -c '.items[]|{n:.metadata.name,s:.status}' | head -5; }
+sg_found() { local c; c=$(sgcr "$1" "$2"); [ -n "$c" ] && [ "$(kc -n $NS get $SG "$c" -o jsonpath='{.status.found}')" = true ] && ready $SG "$c"; }
+until_cmd 60 5 sg_found /tenants test && pass "/tenants/test Ready with status.found true" || fail "test not Ready with found"
+until_cmd 60 5 sg_found /tenants/test env && pass "/tenants/test/env Ready with status.found true" || fail "env not Ready with found"
+until_cmd 60 5 sg_found /tenants pre && pass "/tenants/pre Ready with status.found true" || fail "pre not Ready with found"
 [ "$(nkids tenants test)" = 1 ] && [ "$(nkids tenants/test env)" = 1 ] && pass "/tenants/test and /tenants/test/env exist exactly once" || fail "counts: $(kids tenants) / $(kids tenants/test)"
 [ "$(gattrs tenants/test)" = '{"tier":["gold"]}' ] && pass "/tenants/test attributes $(gattrs tenants/test)" || fail "test attributes $(gattrs tenants/test)"
 [ "$(gattrs tenants/test/env)" = '{"stage":["dev"]}' ] && pass "/tenants/test/env attributes $(gattrs tenants/test/env)" || fail "env attributes $(gattrs tenants/test/env)"
@@ -287,6 +292,7 @@ ready $KG gc-tenants && pass "the top-level KeycloakGroup is still Ready" || fai
 
 step "d. removing a child from values leaves its group (and object) in place"
 ENV_ID=$(gid tenants/test/env); TEST_ID=$(gid tenants/test)
+[ -n "$ENV_ID" ] && [ -n "$TEST_ID" ] && pass "the ids of test and env are known (non-empty) before the removal steps" || fail "empty ids: a removal step below would compare nothing with nothing"
 NOENV='[{"name":"tenants","children":[{"name":"pre"},{"name":"test","attributes":{"tier":["gold"]}}]},{"name":"bystander","attributes":{"owner":["chart"]}}]'
 realm_helm upgrade "$NOENV" > $WK/r3.log 2>&1 && pass "helm upgrade without env" || { fail "upgrade without env"; tail -20 $WK/r3.log; }
 sleep 20
@@ -304,7 +310,7 @@ kc -n $NS delete $SG "$(sgcr /tenants/test env)" --timeout=300s >/dev/null && pa
 step "e. control: with deletionPolicy delete the same deletion removes the group (the annotation is what protected it)"
 DEL='[{"name":"tenants","children":[{"name":"pre"},{"name":"test","children":[{"name":"env","attributes":{"stage":["dev"]}}]}]},{"name":"bystander","attributes":{"owner":["chart"]}}]'
 realm_helm upgrade "$DEL" --set deletionPolicy=delete > $WK/r5.log 2>&1 && pass "helm upgrade with deletionPolicy=delete and env declared again" || { fail "upgrade with delete"; tail -20 $WK/r5.log; }
-until_cmd 120 5 sg_ready /tenants/test env && pass "env Ready again (adopted by the re-created object)" || fail "env not Ready again"
+until_cmd 60 5 sg_found /tenants/test env && pass "env Ready again with status.found true (adopted by the re-created object)" || fail "env not Ready again"
 [ "$(gid tenants/test/env)" = "$ENV_ID" ] && pass "the same env group (same id)" || fail "env group replaced"
 [ "$(kc -n $NS get $SG "$(sgcr /tenants/test env)" -o jsonpath='{.metadata.annotations.krateo\.io/deletion-policy}')" = delete ] && pass "env object carries deletion-policy delete" || fail "annotation not delete"
 kc -n $NS delete $SG "$(sgcr /tenants/test env)" --timeout=300s >/dev/null && pass "kubectl delete of the env object (policy delete)" || fail "env delete hung"
