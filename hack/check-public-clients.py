@@ -151,8 +151,8 @@ try:
                 errors.append(f"client ({label}) {entry['clientId']}: differs from the portal client in {d}")
             if s["redirectUris"] != entry["redirectUris"]:
                 errors.append(f"client ({label}) {entry['clientId']}: redirectUris {s['redirectUris']} != {entry['redirectUris']}")
-            if "webOrigins" in s:
-                errors.append(f"client ({label}) {entry['clientId']}: webOrigins rendered by default: {s['webOrigins']}")
+            if s.get("webOrigins") != []:
+                errors.append(f"client ({label}) {entry['clientId']}: webOrigins is not an explicit empty list (Keycloak would derive origins from the redirect URIs): {s.get('webOrigins')}")
             flags = (s["publicClient"], s["standardFlowEnabled"], s["implicitFlowEnabled"], s["directAccessGrantsEnabled"], s["serviceAccountsEnabled"])
             if flags != (True, True, False, False, False) or s["attributes"].get("pkce.code.challenge.method") != "S256":
                 errors.append(f"client ({label}) {entry['clientId']}: flags/PKCE wrong: {flags} {s['attributes']}")

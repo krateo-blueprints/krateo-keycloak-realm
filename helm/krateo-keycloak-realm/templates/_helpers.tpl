@@ -754,7 +754,7 @@ PKCE S256 only (no implicit, direct access grant or service account; device, CIB
 off), the `groups` mapper, and no client scopes or mappers of its own beyond that, so it gets the realm's default scopes (acr,
 profile, email, ...) exactly as the portal client does. The portal client (client.yaml) and publicClients[] both render through
 this helper, which is what keeps the two from drifting.
-Args: v, clientId, name, redirectUris, webOrigins (optional), rootUrl (optional), postLogout (optional; the attribute is rendered
+Args: v, clientId, name, redirectUris, webOrigins (optional), noWebOrigins (optional; when the key is present and webOrigins is empty, `webOrigins: []` is rendered, because Keycloak otherwise derives the origins from redirectUris when it creates a client), rootUrl (optional), postLogout (optional; the attribute is rendered
 when the key is present), claim (the groups claim name). */ -}}
 {{- define "kr.signInClientSpec" -}}
 realm: {{ .v.realm.name | quote }}
@@ -772,9 +772,11 @@ rootUrl: {{ . | quote }}
 {{- end }}
 redirectUris:
   {{- toYaml .redirectUris | nindent 2 }}
-{{- with .webOrigins }}
+{{- if .webOrigins }}
 webOrigins:
-  {{- toYaml . | nindent 2 }}
+  {{- toYaml .webOrigins | nindent 2 }}
+{{- else if hasKey . "noWebOrigins" }}
+webOrigins: []
 {{- end }}
 attributes:
   pkce.code.challenge.method: S256
