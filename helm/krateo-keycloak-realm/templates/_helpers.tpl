@@ -115,6 +115,7 @@ Input: dict realm, username. */ -}}
 {{- define "kr.check" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
 {{- include "kr.checkIdentityProviders" . -}}
+{{- include "kr.checkGroupChildren" . -}}
 {{- /* users[].groups renders one identity-lifecycle GroupMembership per (user, group). Every precondition fails the render,
 naming the key: a skipped membership would leave a persona without the group and nothing would say so. Only when at least
 one user declares a group, so a release without any renders exactly as before. */ -}}
@@ -714,4 +715,93 @@ the CRD prunes an undeclared field silently, so the policy would never reach Key
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+
+{{- /* groups[].children: every precondition fails the render, naming the key path. Nothing runs when no group declares children.
+A subgroup is identified by its full path, which a name containing "/" would make ambiguous, and two siblings of one name are one
+Keycloak group (Keycloak answers 409), so both are refused here instead of at the first reconcile. The KeycloakSubGroup kind is served
+by keycloak-config-kog >= 0.27.0; the chart's own floor stays 0.26.0 (an annotation cannot be conditional), so this check is what
+refuses an older KOG. */ -}}
+{{- define "kr.checkGroupChildren" -}}
+{{- $v := include "kr.values" . | fromYaml -}}
+{{- $any := false -}}
+{{- range $v.groups -}}{{- if .children -}}{{- $any = true -}}{{- end -}}{{- end -}}
+{{- if $any -}}
+{{- $sgApi := printf "%s/v1alpha1/KeycloakSubGroupConfiguration" $v.resourceGroup -}}
+{{- if not ($.Capabilities.APIVersions.Has $sgApi) -}}
+{{- fail (printf "groups[].children needs the kind %s, which this cluster does not serve: install keycloak-config-kog >= 0.27.0 first. For an offline render (helm template) pass --api-versions %s" $sgApi $sgApi) -}}
+{{- end -}}
+{{- range $i, $g := $v.groups -}}
+{{- if and $g.children (contains "/" $g.name) -}}
+{{- fail (printf "groups[%d].name %q contains \"/\" and has children: a subgroup's parent is addressed by the full path, so the name of a group that has children must not contain \"/\"" $i $g.name) -}}
+{{- end -}}
+{{- if $g.children -}}
+{{- include "kr.checkGroupChildrenOf" (dict "key" (printf "groups[%d].children" $i) "path" (printf "/%s" $g.name) "children" $g.children) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* Input: dict key (the values key path, for the message), path (the parent's full path), children. Recursive. */ -}}
+{{- define "kr.checkGroupChildrenOf" -}}
+{{- $seen := dict -}}
+{{- range $i, $c := .children -}}
+{{- $key := printf "%s[%d]" $.key $i -}}
+{{- if not $c.name -}}
+{{- fail (printf "%s.name is required" $key) -}}
+{{- end -}}
+{{- if contains "/" $c.name -}}
+{{- fail (printf "%s.name %q contains \"/\": a name is one path segment (nest it under children to make a deeper subgroup)" $key $c.name) -}}
+{{- end -}}
+{{- if or (eq $c.name ".") (eq $c.name "..") -}}
+{{- fail (printf "%s.name %q is not allowed (a path segment can't be \".\" or \"..\")" $key $c.name) -}}
+{{- end -}}
+{{- if gt (len $c.name) 255 -}}
+{{- fail (printf "%s.name is longer than 255 characters" $key) -}}
+{{- end -}}
+{{- if hasKey $seen $c.name -}}
+{{- fail (printf "%s.name %q is declared twice under %s (sibling names are unique; remove the duplicate)" $key $c.name $.path) -}}
+{{- end -}}
+{{- $_ := set $seen $c.name true -}}
+{{- $full := printf "%s/%s" $.path $c.name -}}
+{{- if gt (len $.path) 1024 -}}
+{{- fail (printf "%s: the parent path %s is longer than 1024 characters" $key $.path) -}}
+{{- end -}}
+{{- if $c.children -}}
+{{- include "kr.checkGroupChildrenOf" (dict "key" (printf "%s.children" $key) "path" $full "children" $c.children) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* groups[].children: one KeycloakSubGroup per child, depth first. Input: dict root (the chart context), values, path (the
+parent's full path), children. Recursive. */ -}}
+{{- define "kr.subGroups" -}}
+{{- $root := .root -}}
+{{- $v := .values -}}
+{{- $path := .path -}}
+{{- range .children }}
+---
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakSubGroup
+metadata:
+  name: {{ include "kr.idpObjName" (list $v.realm.name "subgroup" (printf "%s/%s" $path .name)) }}
+  namespace: {{ $root.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $root | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" $root | nindent 4 }}
+    helm.sh/resource-policy: keep
+spec:
+  {{- include "kr.configurationRef" $root | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  parent: {{ $path | quote }}
+  name: {{ .name | quote }}
+  {{- with .attributes }}
+  attributes:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- if .children }}
+{{- include "kr.subGroups" (dict "root" $root "values" $v "path" (printf "%s/%s" $path .name) "children" .children) }}
+{{- end }}
+{{- end }}
 {{- end -}}

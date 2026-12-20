@@ -103,6 +103,8 @@ jobs:
           python3 hack/check-allowed-groups-reserved.py
           # identityProviders[]: upstream OIDC/SAML brokering as KOG CRs. Default render byte-identical to origin/main, fields declared by the KOG's own schema, secret by reference only, every refusal with its message
           python3 hack/check-identity-providers.py
+          # groups[].children: KeycloakSubGroup per child, full-path parents, keep + deletion policy, schema as a chain of definitions (no recursive $ref, no $defs: crdgen), every refusal with its message. Default render byte-identical to origin/main
+          python3 hack/check-group-children.py
           # users[] usernames: a GroupMembership label is the raw username when it is a label value, else usernames.Bounded + the username annotation; KeycloakUser default names valid; byte-identical to 0.18.0 for label-safe usernames
           python3 hack/check-username-labels.py
           # NEGATIVE CONTROL: the same checks on the 0.18.0 chart must FAIL on the e-mail user's label, proving the gate catches the bug

@@ -205,6 +205,23 @@ realm:
 # no mapping layer in between. They must therefore match the RBAC subjects: on Krateo, admins, devs and
 # sre (bound by the portal's RBAC), plus tenants for tenant self-service. They must not start with "/"
 # (that is a group PATH) or "system:" (reserved for Kubernetes).
+#
+# children (optional, recursive, to any depth) declares SUBGROUPS: each child {name, attributes?, children?} renders one
+# KeycloakSubGroup (keycloak-config-kog >= 0.27.0; the render fails, naming the kind, where it is not served) whose parent is the
+# full path of its ancestors, e.g. tenants -> test -> env gives /tenants/test and /tenants/test/env. A name is one path segment (no "/")
+# and unique among its siblings; both are checked at render, naming the key path. A subgroup that already exists in Keycloak is
+# ADOPTED (same id, nothing changed). Each is rendered with the chart's deletionPolicy and helm.sh/resource-policy: keep, so removing a
+# child from values never deletes the group: the Kubernetes object stays too (delete it by hand, and with deletionPolicy orphan the
+# Keycloak group still stays). Only deletionPolicy: delete plus a kubectl delete of that object deletes the Keycloak group, and Keycloak
+# deletes its own children with it. Members are not declared here (out of scope: users[].groups takes top-level names only).
+#   groups:
+#     - name: tenants
+#       children:
+#         - name: test
+#           attributes:
+#             tier: [gold]
+#           children:
+#             - name: env
 groups:
   - name: admins
   - name: devs
