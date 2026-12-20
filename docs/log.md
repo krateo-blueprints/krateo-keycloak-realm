@@ -24,6 +24,18 @@ into helpers shared with the portal's OIDCConfig (`kr.allowedGroups`, `kr.checkS
 `oidcConfig.listed` needs authn-crds >= 0.63.0. The keycloak-config-kog floor is unchanged: every kind it renders (`KeycloakClient`,
 `KeycloakClientFlowBinding`) is already served by 0.26.0.
 
+## 2026-12-20 — `groups[].children`: subgroups declared in values
+
+**What.** `groups[].children` is a list of `{name, attributes?, children?}`, nested up to 6 levels below a top-level group. Each child renders one `KeycloakSubGroup` (keycloak-config-kog >= 0.27.0): `realm` is the chart's realm, `parent` the full path built from its ancestors, `name` the child. Empty by default: the default render is byte-identical to the release before (gated by `hack/check-group-children.py`, with a positive control).
+
+**Render checks, naming the key path.** A `/` in a name, `.` or `..`, a duplicate sibling name, a `/` in the name of a group that has children, and `KeycloakSubGroupConfiguration` not served (the message names the kind and `keycloak-config-kog >= 0.27.0`). The `requires-keycloak-config-kog` annotation stays at `>= 0.26.0` (annotations cannot be conditional); the render check is what refuses an older KOG.
+
+**Removal.** Every `KeycloakSubGroup` carries the chart's `deletionPolicy` annotation and `helm.sh/resource-policy: keep`. Removing a child from values therefore deletes nothing: helm leaves the object in the cluster (it is no longer managed by values) and the group stays in Keycloak. Deleting that object by hand also leaves the group while `deletionPolicy` is `orphan` (the default); only `deletionPolicy: delete` plus a deletion of the object deletes the Keycloak group, and Keycloak deletes the subgroup's own children with it. The `e2e-group-children` workflow proves each of these, on Keycloak 26.6.3 and 26.8.3.
+
+**Schema.** The children shape is a chain of six `definitions` (`#/definitions/groupChildN`, each referencing the next), not a recursive `$ref` and not `$defs`: core-provider's crdgen resolves only `#/definitions/...`, and cuts a recursive `$ref` off at the second level with `items: {}`, which is not a structural CRD schema (measured). A seventh level is refused by the schema, naming the key path.
+
+**Not here.** `users[].groups` still names top-level groups only; pointing it at a subgroup path is a follow-up.
+
 ## 2026-12-20 — `users[].deactivated`: the leaver, declaratively
 
 **Why.** A person who leaves must lose access at once and stay out: the account disabled, their sessions ended, their group memberships and grants removed.

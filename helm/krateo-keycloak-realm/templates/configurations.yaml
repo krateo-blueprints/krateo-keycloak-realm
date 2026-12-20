@@ -68,6 +68,12 @@ Configuration by its kog.configurationRef. Rendered with identityLifecycle, so t
 {{- $kinds = append $kinds "KeycloakIdentityProviderMapperConfiguration" }}
 {{- end }}
 {{- end }}
+{{- /* groups[].children: KeycloakSubGroupConfiguration, only when a group declares children. KeycloakSubGroup is served since keycloak-config-kog 0.27.0 (kr.checkGroupChildren refuses a cluster that does not serve it). */ -}}
+{{- $anyChildren := false }}
+{{- range $v.groups }}{{- if .children }}{{- $anyChildren = true }}{{- end }}{{- end }}
+{{- if $anyChildren }}
+{{- $kinds = append $kinds "KeycloakSubGroupConfiguration" }}
+{{- end }}
 {{- range $kinds }}
 ---
 # How the KOG's {{ trimSuffix "Configuration" . }} controller authenticates: the bearer token that
