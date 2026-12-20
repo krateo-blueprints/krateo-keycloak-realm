@@ -251,4 +251,26 @@ spec:
   clientId: {{ $v.parentClient.clientId | quote }}
   type: browser
   flowAlias: {{ $alias | quote }}
+{{- range $c := $v.publicClients }}
+{{- if $c.stepUp }}
+---
+# The same flow bound to the public client {{ $c.clientId }} (publicClients[].stepUp), so acr_values and max_age behave as for the portal.
+# This client's KeycloakClient declares no authenticationFlowBindingOverrides (one writer per key).
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakClientFlowBinding
+metadata:
+  name: {{ printf "%s-pc-%s" $p (include "kr.objName" $c.clientId) | trunc 63 | trimSuffix "-" }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $ | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" $ | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" $ | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  clientId: {{ $c.clientId | quote }}
+  type: browser
+  flowAlias: {{ $alias | quote }}
+{{- end }}
+{{- end }}
 {{- end }}

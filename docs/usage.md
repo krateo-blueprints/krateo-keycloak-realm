@@ -355,3 +355,41 @@ Measured on GKE (authn 0.41.0, Keycloak 26.6.3, installed through a CompositionD
 core-provider 2.13.82, in-cluster https discovery with a public issuer): the OIDCConfig is rendered;
 a member of `tenants` signs in with PKCE and gets username `alice` and groups `[tenants]`; a user in
 no allowed group is refused with 403.
+
+## Public clients for native and command-line apps
+
+`publicClients[]` adds public OIDC clients (no secret) for apps that open the system browser and listen on a loopback port. Each entry renders
+a `KeycloakClient` through the same helper as the portal client: authorization code with PKCE S256, no direct access grant, implicit or service
+account, the `groups` claim in the realm-wide shape (`groupsFullPath`), and the realm's default client scopes, so the ID token carries `groups`,
+`preferred_username`, `email` and `acr` as the portal's does.
+
+```yaml
+stepUpLadder:
+  enabled: true
+realm:
+  attributes:
+    acr.loa.map: '{"silver":1,"gold":2}'
+publicClients:
+  - clientId: example-cli
+    name: Example CLI
+    redirectUris:
+      - http://127.0.0.1:8250/callback
+    stepUp: true
+    oidcConfig:
+      enabled: true
+      name: example-cli
+      redirectURI: http://127.0.0.1:8250/callback
+      stepUp:
+        acrValues:
+          - gold
+```
+
+- `redirectUris` are exact; a wildcard is refused (a public client has no secret, so the redirect URI is what keeps a code from another page).
+  For a loopback URI Keycloak matches the port loosely (RFC 8252 section 7.3), so the port in the list is not binding.
+- `stepUp: true` binds the ladder's browser flow to the client as well; `acr_values=gold` then asks the OTP and `max_age` is honoured.
+- `oidcConfig` renders an authn `OIDCConfig` with the portal's issuer and discovery URL (so `oidcConfig.keycloakUrl` is required), the entry's
+  `clientID`, no secret, and the portal's `allowedGroups` unless overridden. `listed` defaults to `false`: `GET /strategies` does not advertise
+  it, so the portal shows no button for it, while `/oidc/login` and `/oidc/stepup` still serve it by name. The CRD field `listed` exists from
+  authn-crds 0.63.0; on an older authn CRD it would be pruned.
+- Checked in CI by `hack/check-public-clients.py` (render, refusals, the default render equal to the previous release's) and end to end on kind
+  against Keycloak 26.6.3 and 26.8.3 by `hack/e2e/public-clients.sh`.

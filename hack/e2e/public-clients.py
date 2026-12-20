@@ -1,0 +1,384 @@
+"""Acceptance of publicClients[], driven with plain HTTP from the CI runner. Prints verdicts and claims only.
+
+Never prints a token, a password, an OTP seed or any other Secret value: the test user's password, the OTP seed and the admin token are
+read from Secrets through kubectl into memory, sent to Keycloak, and nothing derived from them except the decoded id_token claims named
+below (acr, groups, preferred_username, sub) is written to stdout.
+
+Checks (each prints `CHECK <id> PASS|FAIL`; the exit code is non-zero if any FAIL). Names: portal = parentClient, cli = the publicClients
+entry with stepUp and an OIDCConfig, listed = the entry whose OIDCConfig is listed.
+  a1  Keycloak stores cli as a public client, standard flow only (no implicit, direct access grants, service account, bearer-only),
+      PKCE S256, no device / CIBA / token exchange, no web origins, and EXACTLY the entry's redirect URIs
+  a2  cli has the same default and optional client scopes, the same attributes (but post.logout.redirect.uris) and the same protocol
+      mappers (name, mapper type, config) as the portal client
+  a3  the flow binding: cli's browser override is the step-up flow's id, as the portal's is
+  b1  a plain sign-in of cli returns an ID token with the same groups, preferred_username and sub as the portal's, and an acr
+  b2  the sign-in asked only for the password (no OTP below level 2) and returned acr silver
+  c1  acr_values=gold in a session already signed in asks ONLY for the OTP and returns acr gold; in a fresh session password then OTP
+  c2  max_age=0 forces re-authentication: the password is asked again
+  d1  CONTROL: a password grant (direct access) on cli is refused
+  d2  CONTROL: a redirect_uri that is not in the list is refused (no redirect, no code)
+  d3  CONTROL: an authorization request without code_challenge, and one with code_challenge_method=plain, produce no code
+  d4  CONTROL: client_credentials and the device grant are refused
+  e1  the OIDCConfig of cli exists with the expected spec (portal's issuer and discoveryURL, clientID, no clientSecret, the portal's
+      allowedGroups, the redirectURI, the stepUp, listed false, no graphics)
+  e2  authn's /strategies lists the portal's entry and the listed entry and does NOT list cli's (the listed entry is the control that
+      proves the listing is read)
+"""
+import base64, hashlib, hmac, html, http.cookiejar, json, os, re, struct, subprocess, sys, time
+import urllib.error, urllib.parse, urllib.request
+
+E = os.environ
+KC = E["KC_URL"].rstrip("/")
+AUTHN = E["AUTHN_URL"].rstrip("/")
+NS, REALM, FLOW_ALIAS, USER = E["NS"], E["REALM"], E["FLOW_ALIAS"], E["TEST_USER"]
+PORTAL, PORTAL_REDIRECT, PORTAL_OIDC = E["PORTAL_CLIENT"], E["PORTAL_REDIRECT"], E["PORTAL_OIDC"]
+CLI, CLI_REDIRECT, CLI_OIDC = E["CLI_CLIENT"], E["CLI_REDIRECT"], E["CLI_OIDC"]
+LISTED_OIDC = E["LISTED_OIDC"]
+EXPECT_KC = E.get("EXPECT_KC", "")
+PUBLIC = ""
+failures = []
+
+
+def verdict(n, ok, text):
+    print("CHECK %s %s  %s" % (n, "PASS" if ok else "FAIL", text), flush=True)
+    if not ok:
+        failures.append(str(n))
+
+
+def secret(name, key):
+    out = subprocess.run(["kubectl", "-n", NS, "get", "secret", name, "-o", "go-template={{index .data \"%s\"}}" % key], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise RuntimeError("secret %s/%s not readable" % (name, key))
+    return base64.b64decode(out.stdout).decode()
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def call(opener, method, url, data=None, headers=None):
+    req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
+    try:
+        r = opener.open(req, timeout=60)
+        return r.status, r.headers, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read().decode("utf-8", "replace")
+
+
+def admin_get(path):
+    s, _, b = call(urllib.request.build_opener(), "GET", KC + "/admin/realms/" + REALM + path,
+                   headers={"Authorization": "Bearer " + secret("keycloak-admin-token", "token")})
+    return s, (json.loads(b) if s == 200 else None)
+
+
+def discover_public_base():
+    s, _, b = call(urllib.request.build_opener(), "GET", "%s/realms/%s/.well-known/openid-configuration" % (KC, REALM))
+    if s != 200:
+        raise RuntimeError("discovery document: HTTP %d" % s)
+    iss = json.loads(b)["issuer"].rstrip("/")
+    suffix = "/realms/" + REALM
+    return iss[:-len(suffix)] if iss.endswith(suffix) else iss
+
+
+def to_kc(url):
+    url = html.unescape(url)
+    if url.startswith("/"):
+        return KC + url
+    return KC + url[len(PUBLIC):] if PUBLIC and url.startswith(PUBLIC) else url
+
+
+def claims(jwt):
+    p = jwt.split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
+
+
+def show(who, c):
+    print("    %s id_token claims: %s" % (who, json.dumps({k: c.get(k) for k in ("acr", "groups", "preferred_username", "sub")}, sort_keys=True)), flush=True)
+
+
+last_step = [0]
+
+
+def totp():
+    """A 6-digit TOTP (RFC 6238, HMAC-SHA1, 30 s) over the raw seed; never reuses a time step (Keycloak refuses a replay)."""
+    while int(time.time()) // 30 <= last_step[0]:
+        time.sleep(1)
+    step = int(time.time()) // 30
+    last_step[0] = step
+    h = hmac.new(secret("pc-test", "otp-seed").encode(), struct.pack(">Q", step), hashlib.sha1).digest()
+    o = h[-1] & 0x0F
+    return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 1000000)
+
+
+def pkce():
+    verifier = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
+    return verifier, base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+
+
+class Session:
+    """One browser: a cookie jar (Keycloak marks its cookies Secure for its https hostname; this runner speaks http)."""
+
+    def __init__(self, client, redirect):
+        jar = http.cookiejar.CookieJar(http.cookiejar.DefaultCookiePolicy(secure_protocols=("http", "https")))
+        self.op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), NoRedirect)
+        self.client, self.redirect, self.verifier = client, redirect, None
+
+    def authorize(self, acr=None, max_age=None, redirect=None, challenge=True, method="S256"):
+        self.verifier, ch = pkce()
+        q = {"client_id": self.client, "response_type": "code", "scope": "openid", "redirect_uri": redirect or self.redirect, "state": "st", "nonce": "no"}
+        if challenge:
+            q.update({"code_challenge": ch if method == "S256" else self.verifier, "code_challenge_method": method})
+        if acr:
+            q["acr_values"] = acr
+        if max_age is not None:
+            q["max_age"] = str(max_age)
+        return call(self.op, "GET", "%s/realms/%s/protocol/openid-connect/auth?%s" % (KC, REALM, urllib.parse.urlencode(q)))
+
+    def post(self, body, fields):
+        m = re.search(r'<form[^>]*action="([^"]+)"', body)
+        if not m:
+            raise RuntimeError("no form to submit")
+        return call(self.op, "POST", to_kc(m.group(1)), urllib.parse.urlencode(fields).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
+
+
+def classify(body):
+    if 'name="otp"' in body:
+        return "otp"
+    if 'name="totp"' in body:
+        return "configure-totp"
+    if 'name="password-new"' in body:
+        return "update-password"
+    if 'name="password"' in body:
+        return "password"
+    return "unknown"
+
+
+def drive(sess, resp):
+    """Answer the forms Keycloak shows until it redirects. Returns dict(prompts, code, location)."""
+    prompts = []
+    for _ in range(8):
+        s, h, b = resp
+        if s in (302, 303):
+            loc = h.get("Location", "")
+            if "/login-actions/" in loc and (loc.startswith("/") or (PUBLIC and loc.startswith(PUBLIC))):
+                resp = call(sess.op, "GET", to_kc(loc))
+                continue
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(loc).query)
+            return {"prompts": prompts, "code": q.get("code", [None])[0], "error": q.get("error", [None])[0], "location": loc}
+        if s != 200:
+            raise RuntimeError("HTTP %d after prompts %s" % (s, prompts))
+        kind = classify(b)
+        if kind == "unknown":
+            title = re.search(r"<title>(.*?)</title>", b, re.S)
+            raise RuntimeError("unexpected page after prompts %s: title=%r" % (prompts, title.group(1).strip() if title else None))
+        prompts.append(kind)
+        if kind == "password":
+            resp = sess.post(b, {"username": USER, "password": secret("pc-test", "password"), "credentialId": ""})
+        elif kind == "otp":
+            resp = sess.post(b, {"otp": totp(), "login": "Sign In"})
+        else:
+            raise RuntimeError("prompted for %s, which this test does not answer (prompts %s)" % (kind, prompts))
+    raise RuntimeError("too many forms: %s" % prompts)
+
+
+def exchange(sess, code):
+    s, _, b = call(urllib.request.build_opener(), "POST", "%s/realms/%s/protocol/openid-connect/token" % (KC, REALM),
+                   urllib.parse.urlencode({"grant_type": "authorization_code", "code": code, "redirect_uri": sess.redirect,
+                                           "client_id": sess.client, "code_verifier": sess.verifier}).encode(),
+                   {"Content-Type": "application/x-www-form-urlencoded"})
+    j = json.loads(b) if b.startswith("{") else {}
+    if "id_token" not in j:
+        raise RuntimeError("token exchange failed: HTTP %d %s" % (s, j.get("error_description") or j.get("error")))
+    return claims(j["id_token"])
+
+
+def signin(sess, acr=None, max_age=None):
+    r = drive(sess, sess.authorize(acr, max_age))
+    if not r.get("code"):
+        raise RuntimeError("no authorization code (prompts %s, location %s)" % (r["prompts"], r.get("location")))
+    return r, exchange(sess, r["code"])
+
+
+def client_rep(cid):
+    s, cl = admin_get("/clients?clientId=" + urllib.parse.quote(cid))
+    if s != 200 or len(cl or []) != 1:
+        raise RuntimeError("client %s not readable (HTTP %s)" % (cid, s))
+    return cl[0]
+
+
+def scopes(rep, kind):
+    s, l = admin_get("/clients/%s/%s-client-scopes" % (rep["id"], kind))
+    if s != 200:
+        raise RuntimeError("%s scopes of %s: HTTP %s" % (kind, rep["clientId"], s))
+    return sorted(x["name"] for x in l)
+
+
+def mappers(rep):
+    return sorted(({"name": m["name"], "protocol": m["protocol"], "protocolMapper": m["protocolMapper"], "consentRequired": m.get("consentRequired"),
+                    "config": m.get("config")} for m in rep.get("protocolMappers") or []), key=lambda m: m["name"])
+
+
+def check_a():
+    cli, portal = client_rep(CLI), client_rep(PORTAL)
+    attrs = cli.get("attributes") or {}
+    flags = {k: cli.get(k) for k in ("publicClient", "standardFlowEnabled", "implicitFlowEnabled", "directAccessGrantsEnabled", "serviceAccountsEnabled", "bearerOnly")}
+    print("    cli flags=%s pkce=%s device=%s ciba=%s token-exchange=%s webOrigins=%s redirectUris=%s" % (
+        json.dumps(flags, sort_keys=True), attrs.get("pkce.code.challenge.method"), attrs.get("oauth2.device.authorization.grant.enabled"),
+        attrs.get("oidc.ciba.grant.enabled"), attrs.get("standard.token.exchange.enabled"), cli.get("webOrigins"), cli.get("redirectUris")))
+    ok = (flags == {"publicClient": True, "standardFlowEnabled": True, "implicitFlowEnabled": False, "directAccessGrantsEnabled": False,
+                    "serviceAccountsEnabled": False, "bearerOnly": False}
+          and attrs.get("pkce.code.challenge.method") == "S256"
+          and all(attrs.get(k) in (None, "false") for k in ("oauth2.device.authorization.grant.enabled", "oidc.ciba.grant.enabled", "standard.token.exchange.enabled"))
+          and not cli.get("webOrigins") and sorted(cli.get("redirectUris") or []) == [CLI_REDIRECT])
+    verdict("a1", ok, "cli is public, standard flow only, PKCE S256, no device/CIBA/token exchange, no web origins, exactly its redirect URI")
+    pa = {k: v for k, v in (portal.get("attributes") or {}).items() if k != "post.logout.redirect.uris"}
+    ca = {k: v for k, v in attrs.items() if k != "post.logout.redirect.uris"}
+    ds = (scopes(cli, "default"), scopes(portal, "default"))
+    os_, op = scopes(cli, "optional"), scopes(portal, "optional")
+    mc, mp = mappers(cli), mappers(portal)
+    print("    default scopes cli=%s portal=%s; optional scopes cli=%s portal=%s" % (ds[0], ds[1], os_, op))
+    print("    mappers cli=%s portal=%s" % ([m["name"] for m in mc], [m["name"] for m in mp]))
+    verdict("a2", ds[0] == ds[1] and os_ == op and mc == mp and bool(mc) and "acr" in ds[0] and ca == pa,
+            "cli has the same default and optional scopes (acr among them), mappers and attributes as the portal client")
+    if ca != pa:
+        print("    attribute diff: cli-only=%s portal-only=%s" % (sorted(set(ca) - set(pa)), sorted(set(pa) - set(ca))))
+    flows = admin_get("/authentication/flows")[1] or []
+    want = [f["id"] for f in flows if f["alias"] == FLOW_ALIAS]
+    ov, ovp = cli.get("authenticationFlowBindingOverrides") or {}, portal.get("authenticationFlowBindingOverrides") or {}
+    verdict("a3", len(want) == 1 and ov.get("browser") == want[0] == ovp.get("browser"),
+            "the browser override of cli (%s) and of the portal client is the id of flow %r" % ("set" if ov.get("browser") else "unset", FLOW_ALIAS))
+
+
+def check_b():
+    try:
+        rp, cp = signin(Session(PORTAL, PORTAL_REDIRECT))
+        rc, cc = signin(Session(CLI, CLI_REDIRECT))
+        show("portal", cp)
+        show("cli   ", cc)
+        verdict("b1", bool(cc.get("groups")) and sorted(cc.get("groups")) == sorted(cp.get("groups") or []) and cc.get("preferred_username") == cp.get("preferred_username") == USER
+                and cc.get("sub") == cp.get("sub") and cc.get("acr") is not None,
+                "cli's ID token carries the portal's groups, preferred_username and sub, and an acr")
+        verdict("b2", rc["prompts"] == ["password"] and cc.get("acr") == "silver",
+                "plain cli sign-in: prompts=%s acr=%s (want ['password'], silver)" % (rc["prompts"], cc.get("acr")))
+    except Exception as e:
+        verdict("b1", False, "sign-in: %s" % e)
+
+
+def check_c():
+    try:
+        s = Session(CLI, CLI_REDIRECT)
+        signin(s)
+        r2, c2 = signin(s, "gold", 300)
+        f = Session(CLI, CLI_REDIRECT)
+        r3, c3 = signin(f, "gold")
+        print("    gold in a signed-in session: prompts=%s acr=%s; gold in a fresh session: prompts=%s acr=%s" % (r2["prompts"], c2.get("acr"), r3["prompts"], c3.get("acr")))
+        verdict("c1", r2["prompts"] == ["otp"] and c2.get("acr") == "gold" and r3["prompts"] == ["password", "otp"] and c3.get("acr") == "gold",
+                "acr_values=gold asks the OTP (only it in a signed-in session) and returns acr gold")
+    except Exception as e:
+        verdict("c1", False, "step-up: %s" % e)
+    try:
+        s = Session(CLI, CLI_REDIRECT)
+        signin(s)
+        time.sleep(3)
+        r = drive(s, s.authorize(None, 0))
+        print("    max_age=0 in a signed-in session: prompts=%s" % r["prompts"])
+        verdict("c2", bool(r["prompts"]) and r["prompts"][0] == "password", "max_age=0 forces re-authentication (the password is asked again)")
+    except Exception as e:
+        verdict("c2", False, "max_age=0: %s" % e)
+
+
+def refused_form(s, b):
+    """Keycloak refused the request: a 400, or a redirect carrying error= and no code."""
+    return s == 400 or (s in (302, 303) and "error=" in b and "code=" not in b)
+
+
+def check_d():
+    tok = KC + "/realms/%s/protocol/openid-connect/token" % REALM
+    form = {"Content-Type": "application/x-www-form-urlencoded"}
+    try:
+        s, _, b = call(urllib.request.build_opener(), "POST", tok, urllib.parse.urlencode(
+            {"grant_type": "password", "client_id": CLI, "username": USER, "password": secret("pc-test", "password")}).encode(), form)
+        j = json.loads(b) if b.startswith("{") else {}
+        print("    password grant on cli: HTTP %s error=%s" % (s, j.get("error")))
+        verdict("d1", s in (400, 401) and "access_token" not in j and bool(j.get("error")), "a password grant on cli is refused")
+    except Exception as e:
+        verdict("d1", False, "password grant: %s" % e)
+    try:
+        s = Session(CLI, CLI_REDIRECT)
+        st, h, b = s.authorize(redirect="http://127.0.0.1:8250/not-listed")
+        print("    redirect_uri not in the list: HTTP %s Location=%s" % (st, "set" if h.get("Location") else "none"))
+        verdict("d2", st == 400 and not h.get("Location"), "a redirect_uri that is not in the list is refused with no redirect")
+        st2, h2, _ = s.authorize(redirect="http://127.0.0.1:8999/callback")
+        print("    INFO another loopback port, same path: HTTP %s (a 200 login page = Keycloak matched the 127.0.0.1 port loosely)" % st2)
+    except Exception as e:
+        verdict("d2", False, "redirect_uri control: %s" % e)
+    try:
+        res = []
+        for label, kw in (("no code_challenge", {"challenge": False}), ("code_challenge_method=plain", {"method": "plain"})):
+            s = Session(CLI, CLI_REDIRECT)
+            st, h, b = s.authorize(**kw)
+            res.append((label, st, refused_form(st, h.get("Location", "") if st in (302, 303) else "")))
+            print("    %s: HTTP %s %s" % (label, st, "refused" if res[-1][2] else "NOT refused"))
+        verdict("d3", all(r[2] for r in res), "an authorization request without code_challenge, and with method plain, is refused")
+    except Exception as e:
+        verdict("d3", False, "PKCE control: %s" % e)
+    try:
+        codes = []
+        s, _, b = call(urllib.request.build_opener(), "POST", tok, urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": CLI}).encode(), form)
+        codes.append(s)
+        s2, _, b2 = call(urllib.request.build_opener(), "POST", KC + "/realms/%s/protocol/openid-connect/auth/device" % REALM,
+                         urllib.parse.urlencode({"client_id": CLI}).encode(), form)
+        codes.append(s2)
+        print("    client_credentials HTTP %s, device authorization HTTP %s" % (s, s2))
+        verdict("d4", all(c in (400, 401) for c in codes) and "access_token" not in b and "device_code" not in b2, "client_credentials and the device grant are refused")
+    except Exception as e:
+        verdict("d4", False, "grants control: %s" % e)
+
+
+def kubectl_json(*args):
+    o = subprocess.run(["kubectl", "-n", NS, "get", *args, "-o", "json"], capture_output=True, text=True)
+    if o.returncode:
+        raise RuntimeError(o.stderr.strip()[:200])
+    return json.loads(o.stdout)
+
+
+def check_e():
+    try:
+        p = kubectl_json("oidcconfig", PORTAL_OIDC)["spec"]
+        c = kubectl_json("oidcconfig", CLI_OIDC)["spec"]
+        print("    cli OIDCConfig spec: %s" % json.dumps(c, sort_keys=True))
+        verdict("e1", c.get("issuer") == p.get("issuer") and c.get("discoveryURL") == p.get("discoveryURL") and c.get("clientID") == CLI
+                and c.get("redirectURI") == CLI_REDIRECT and "clientSecret" not in c and c.get("allowedGroups") == p.get("allowedGroups")
+                and c.get("stepUp") == {"acrValues": ["gold"], "maxAge": "5m", "ttl": "15m"} and c.get("listed") is False and "graphics" not in c,
+                "cli's OIDCConfig has the portal's issuer/discoveryURL/allowedGroups, its own clientID/redirectURI/stepUp, no secret, listed false")
+    except Exception as e:
+        verdict("e1", False, "OIDCConfig: %s" % e)
+    try:
+        s, _, b = call(urllib.request.build_opener(), "GET", AUTHN + "/strategies")
+        names = sorted(x.get("name") for x in json.loads(b) if x.get("kind") == "oidc") if s == 200 else []
+        print("    /strategies oidc entries: %s" % names)
+        verdict("e2", PORTAL_OIDC in names and LISTED_OIDC in names and CLI_OIDC not in names,
+                "/strategies lists %s and %s, and not %s (listed false)" % (PORTAL_OIDC, LISTED_OIDC, CLI_OIDC))
+    except Exception as e:
+        verdict("e2", False, "/strategies: %s" % e)
+
+
+def main():
+    global PUBLIC
+    PUBLIC = discover_public_base()
+    token = secret("keycloak-admin-token", "token")
+    s, _, b = call(urllib.request.build_opener(), "GET", KC + "/admin/serverinfo", headers={"Authorization": "Bearer " + token})
+    ver = json.loads(b)["systemInfo"]["version"] if s == 200 else "?"
+    print("    Keycloak server version: %s (expected %s*); issuer base %s; this runner reaches Keycloak at %s" % (ver, EXPECT_KC, PUBLIC, KC))
+    verdict("v", not EXPECT_KC or ver.startswith(EXPECT_KC), "Keycloak is the expected version")
+    check_a()
+    check_b()
+    check_c()
+    check_d()
+    check_e()
+    print("RESULT %s" % ("FAIL (%s)" % ",".join(failures) if failures else "PASS"), flush=True)
+    sys.exit(1 if failures else 0)
+
+
+main()

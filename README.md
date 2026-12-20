@@ -32,6 +32,17 @@ outgoing mail is off until `realm.smtp.enabled`.
 adds the OTP, and a user without an authenticator is sent to `CONFIGURE_TOTP`. It needs keycloak-config-kog >= 0.19.0 and
 `realm.attributes["acr.loa.map"]` naming levels 1 and 2; see [docs/usage.md](docs/usage.md#the-step-up-ladder-080).
 
+## Public clients for native and command-line apps
+
+`publicClients[]` (off by default, empty list) renders additional **public** OIDC clients that sign users in exactly like the portal client: no
+secret, authorization code with PKCE S256 only (no direct access grant, implicit, service account, device, CIBA or token exchange), the same
+`groups` claim (the `groupsFullPath` shape) and the same default client scopes (`acr`, `profile`, `email`), rendered through the same helper
+as the portal client so they cannot drift. Redirect URIs are exact (a loopback URI such as `http://127.0.0.1:8250/callback` needs no wildcard for
+its port); a wildcard is refused. Per entry, `stepUp: true` also binds the step-up ladder's browser flow (so `acr_values=gold` asks the OTP and
+`max_age` is honoured), and `oidcConfig.enabled` renders an authn `OIDCConfig` next to the portal's, with the portal's issuer, discovery URL and
+allowed groups, no secret, and `listed: false` by default (not a button on the portal's sign-in page; authn >= 0.63.0's CRD declares `listed`).
+See [docs/usage.md](docs/usage.md#public-clients-for-native-and-command-line-apps) and the comments in `values.yaml`.
+
 ## Group memberships
 
 ### Keycloak >= 26.8.2: the Admin REST API needs the `kc-admin-api` scope

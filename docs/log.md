@@ -9,6 +9,21 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-20 — `publicClients[]`: public clients for native and command-line apps
+
+**Why.** A native or command-line app signs users in through the system browser (authorization code + PKCE, a loopback redirect) and needs
+the same identity the portal gets: the `groups` claim, `preferred_username`, `acr`, and the step-up ladder.
+
+**What.** `publicClients[]` (default `[]`) renders one public `KeycloakClient` per entry through `kr.signInClientSpec`, the helper the portal client now
+renders through too, so flags, PKCE, scopes and the `groups` mapper cannot drift. Exact redirect URIs only (a wildcard is refused), no web origins by default.
+`stepUp: true` adds a `KeycloakClientFlowBinding` of the ladder's flow; `oidcConfig` adds an authn `OIDCConfig` (portal's issuer and discovery URL,
+no secret, the portal's allowed groups unless overridden, `listed: false` by default). The allowed-groups derivation and the `stepUp` validation moved
+into helpers shared with the portal's OIDCConfig (`kr.allowedGroups`, `kr.checkStepUp`), with unchanged output and messages.
+
+**Upgrading.** Nothing renders differently with `publicClients: []` (gated against the previous release by `hack/check-public-clients.py`).
+`oidcConfig.listed` needs authn-crds >= 0.63.0. The keycloak-config-kog floor is unchanged: every kind it renders (`KeycloakClient`,
+`KeycloakClientFlowBinding`) is already served by 0.26.0.
+
 ## 2026-12-19 — identity-lifecycle's client gets `kc-admin-api` (Keycloak >= 26.8.2)
 
 **Why.** Keycloak 26.8.2 (CVE-2026-19688) enforces an audience and scope check on the Admin REST API: a token needs the built-in `kc-admin-api` scope,

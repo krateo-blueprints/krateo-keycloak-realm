@@ -112,6 +112,50 @@ Input: dict realm, username. */ -}}
 {{- add (mul $h 3600) (mul $m 60) $s -}}
 {{- end -}}
 
+{{- /* The checks on an authn OIDCConfig spec.stepUp, for oidcConfig.stepUp and for publicClients[].oidcConfig.stepUp (one
+rule set, so the two cannot drift). Args: v (the effective values), path (the values key, named in every error), stepUp (the map). */ -}}
+{{- define "kr.checkStepUp" -}}
+{{- $v := .v -}}{{- $path := .path -}}{{- $s := .stepUp -}}
+{{- if not $s.acrValues -}}
+{{- fail (printf "%s.acrValues is required and needs at least one value (remove %s to leave step-up off)" $path $path) -}}
+{{- end -}}
+{{- /* authn's resolveStepUp/validate (stepup.go): maxAge must be positive and ttl at least MinStepUpTTL = 10m
+(the Kubernetes CSR API's minimum, stepup.go:45), else authn marks the config misconfigured and advertises
+no step-up. The schema limits both to a simple duration (h, m, s); the seconds are computed here. */ -}}
+{{- $maxAge := $s.maxAge | default "5m" -}}
+{{- $ttl := $s.ttl | default "15m" -}}
+{{- if le (include "kr.durationSeconds" $maxAge | int) 0 -}}
+{{- fail (printf "%s.maxAge %q must be greater than zero (authn refuses a step-up config with maxAge <= 0)" $path $maxAge) -}}
+{{- end -}}
+{{- if lt (include "kr.durationSeconds" $ttl | int) 600 -}}
+{{- fail (printf "%s.ttl %q is under 10m: authn's MinStepUpTTL is 10m (the Kubernetes CSR API's minimum) and it refuses a shorter ttl, so no step-up would be advertised. Use 10m or more" $path $ttl) -}}
+{{- end -}}
+{{- $loa := index ($v.realm.attributes | default dict) "acr.loa.map" -}}
+{{- if $loa -}}
+{{- $map := $loa | fromJson -}}
+{{- if hasKey $map "Error" -}}
+{{- fail (printf "realm.attributes[\"acr.loa.map\"] is not a JSON object: %s" $map.Error) -}}
+{{- end -}}
+{{- range $s.acrValues -}}
+{{- if not (hasKey $map .) -}}
+{{- fail (printf "%s.acrValues: %q is not a key of realm.attributes[\"acr.loa.map\"] (%s); Keycloak would never issue that acr. Add it to the map or remove it from acrValues" $path . (keys $map | sortAlpha | join ", ")) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* With stepUpLadder.enabled the ladder asks for the OTP only at level 2, so a step-up acr of any other level would be
+satisfied by the password. Args: v, path, acrValues. */ -}}
+{{- define "kr.checkStepUpLevel2" -}}
+{{- $lmap := index (.v.realm.attributes | default dict) "acr.loa.map" | fromJson -}}
+{{- $path := .path -}}
+{{- range .acrValues -}}
+{{- if ne (printf "%v" (index $lmap .)) "2" -}}
+{{- fail (printf "%s.acrValues: %q must map to level 2 in realm.attributes[\"acr.loa.map\"] when stepUpLadder.enabled (it maps to %v): the ladder asks for the OTP only at level 2, so a step-up for any other acr would be satisfied by the password" $path . (index $lmap .)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "kr.check" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
 {{- include "kr.checkIdentityProviders" . -}}
@@ -191,32 +235,7 @@ acr.loa.map (the realm's acr -> level map), every acr value authn would accept m
 Keycloak would never issue that acr and no step-up could succeed. Without acr.loa.map nothing is checked:
 the acr may come from elsewhere (a flow's own acr, an identity provider). */ -}}
 {{- with $v.oidcConfig.stepUp -}}
-{{- if not .acrValues -}}
-{{- fail "oidcConfig.stepUp.acrValues is required and needs at least one value (remove oidcConfig.stepUp to leave step-up off)" -}}
-{{- end -}}
-{{- /* authn's resolveStepUp/validate (stepup.go): maxAge must be positive and ttl at least MinStepUpTTL = 10m
-(the Kubernetes CSR API's minimum, stepup.go:45), else authn marks the config misconfigured and advertises
-no step-up. The schema limits both to a simple duration (h, m, s); the seconds are computed here. */ -}}
-{{- $maxAge := .maxAge | default "5m" -}}
-{{- $ttl := .ttl | default "15m" -}}
-{{- if le (include "kr.durationSeconds" $maxAge | int) 0 -}}
-{{- fail (printf "oidcConfig.stepUp.maxAge %q must be greater than zero (authn refuses a step-up config with maxAge <= 0)" $maxAge) -}}
-{{- end -}}
-{{- if lt (include "kr.durationSeconds" $ttl | int) 600 -}}
-{{- fail (printf "oidcConfig.stepUp.ttl %q is under 10m: authn's MinStepUpTTL is 10m (the Kubernetes CSR API's minimum) and it refuses a shorter ttl, so no step-up would be advertised. Use 10m or more" $ttl) -}}
-{{- end -}}
-{{- $loa := index ($v.realm.attributes | default dict) "acr.loa.map" -}}
-{{- if $loa -}}
-{{- $map := $loa | fromJson -}}
-{{- if hasKey $map "Error" -}}
-{{- fail (printf "realm.attributes[\"acr.loa.map\"] is not a JSON object: %s" $map.Error) -}}
-{{- end -}}
-{{- range .acrValues -}}
-{{- if not (hasKey $map .) -}}
-{{- fail (printf "oidcConfig.stepUp.acrValues: %q is not a key of realm.attributes[\"acr.loa.map\"] (%s); Keycloak would never issue that acr. Add it to the map or remove it from acrValues" . (keys $map | sortAlpha | join ", ")) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
+{{- include "kr.checkStepUp" (dict "v" $v "path" "oidcConfig.stepUp" "stepUp" .) -}}
 {{- end -}}
 {{- /* stepUpLadder: the ladder grants level 1 (password) and level 2 (OTP) and Keycloak turns a reached level into an acr
 through realm.attributes["acr.loa.map"], so the map must name both levels, and authn's step-up must ask for an acr that
@@ -250,11 +269,7 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- end -}}
 {{- end -}}
 {{- with $v.oidcConfig.stepUp -}}
-{{- range .acrValues -}}
-{{- if ne (printf "%v" (index $lmap .)) "2" -}}
-{{- fail (printf "oidcConfig.stepUp.acrValues: %q must map to level 2 in realm.attributes[\"acr.loa.map\"] when stepUpLadder.enabled (it maps to %v): the ladder asks for the OTP only at level 2, so a step-up for any other acr would be satisfied by the password" . (index $lmap .)) -}}
-{{- end -}}
-{{- end -}}
+{{- include "kr.checkStepUpLevel2" (dict "v" $v "path" "oidcConfig.stepUp" "acrValues" .acrValues) -}}
 {{- end -}}
 {{- end -}}
 {{- $ids := dict -}}
@@ -282,6 +297,7 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- $_ := set $ids $c.clientId true -}}
 {{- end -}}
 {{- end -}}
+{{- include "kr.checkPublicClients" (dict "v" $v "ids" $ids) -}}
 {{- $users := dict -}}
 {{- range $v.users -}}
 {{- $k := lower .username -}}
@@ -687,6 +703,172 @@ the CRD prunes an undeclared field silently, so the policy would never reach Key
 {{- range $k := $.keys -}}{{- if not (hasKey $props $k) -}}{{- $missing = append $missing $k -}}{{- end -}}{{- end -}}
 {{- if $missing -}}
 {{- fail (printf "the KeycloakRealm CRD installed in this cluster (%s/v1) does not declare spec.%s, which realm.passwordPolicy / realm.bruteForce / realm.sessions render: it would prune them silently and the policy would never reach Keycloak. Fix: upgrade keycloak-config-kog to a release whose KeycloakRealm declares them (the passwordPolicy and brute-force fields arrive with krateo-blueprints/keycloak-provider-kog#144), or unset those values" $.group (join ", spec." $missing)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* The groups authn admits at sign-in, as a JSON list: `explicit` (oidcConfig.allowedGroups, or a public client's own list) or,
+when that is empty, every name in groups[]. authn matches them against the groups claim verbatim: under groupsFullPath a name
+becomes "/name" (an entry that already starts with "/" is a full path and stays as is), and under groupsFullPathTransition
+(the dual window of a flip) each group is admitted in BOTH forms it can appear in while the mappers are being reconciled,
+bare name first. A bare name or a top-level path ("/admins") had a bare form: render "admins" and "/admins". A nested path
+("/org-a/dev") never had one: path only. One helper for the portal's OIDCConfig and the public clients', so they cannot drift.
+Args: v (the effective values), explicit (a list, possibly empty). */ -}}
+{{- define "kr.allowedGroups" -}}
+{{- $v := .v -}}
+{{- $groups := .explicit | default list -}}
+{{- if not $groups -}}{{- range $v.groups -}}{{- $groups = append $groups .name -}}{{- end -}}{{- end -}}
+{{- if eq (toString $v.groupsFullPath) "true" -}}
+{{- $both := eq (toString $v.groupsFullPathTransition) "true" -}}
+{{- $paths := list -}}
+{{- range $groups -}}
+{{- $path := ternary . (printf "/%s" .) (hasPrefix "/" .) -}}
+{{- if and $both (not (contains "/" (trimPrefix "/" $path))) -}}{{- $paths = append $paths (trimPrefix "/" $path) -}}{{- end -}}
+{{- $paths = append $paths $path -}}
+{{- end -}}
+{{- $groups = $paths | uniq -}}
+{{- end -}}
+{{- toJson $groups -}}
+{{- end -}}
+
+{{- /* The `groups` protocol mapper every sign-in client of this chart carries (the portal and publicClients[]), as one list
+item at column 0: the group membership in the shape groupsFullPath sets, in the ID token, the access token and userinfo.
+Args: v (the effective values), claim (the claim name). */ -}}
+{{- define "kr.groupsMapper" -}}
+- name: groups
+  protocol: openid-connect
+  protocolMapper: oidc-group-membership-mapper
+  consentRequired: false
+  config:
+    full.path: {{ ternary "true" "false" (eq (toString .v.groupsFullPath) "true") | quote }}
+    claim.name: {{ .claim | quote }}
+    id.token.claim: "true"
+    access.token.claim: "true"
+    userinfo.token.claim: "true"
+{{- end -}}
+
+{{- /* The spec of a public sign-in client, from `realm:` on, at column 0: a public client (no secret), authorization code with
+PKCE S256 only (no implicit, direct access grant or service account; device, CIBA and token exchange stay at Keycloak's defaults,
+off), the `groups` mapper, and no client scopes or mappers of its own beyond that, so it gets the realm's default scopes (acr,
+profile, email, ...) exactly as the portal client does. The portal client (client.yaml) and publicClients[] both render through
+this helper, which is what keeps the two from drifting.
+Args: v, clientId, name, redirectUris, webOrigins (optional), rootUrl (optional), postLogout (optional; the attribute is rendered
+when the key is present), claim (the groups claim name). */ -}}
+{{- define "kr.signInClientSpec" -}}
+realm: {{ .v.realm.name | quote }}
+clientId: {{ .clientId | quote }}
+name: {{ .name | quote }}
+enabled: true
+protocol: openid-connect
+publicClient: true
+standardFlowEnabled: true
+implicitFlowEnabled: false
+directAccessGrantsEnabled: false
+serviceAccountsEnabled: false
+{{- with .rootUrl }}
+rootUrl: {{ . | quote }}
+{{- end }}
+redirectUris:
+  {{- toYaml .redirectUris | nindent 2 }}
+{{- with .webOrigins }}
+webOrigins:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+attributes:
+  pkce.code.challenge.method: S256
+  {{- if hasKey . "postLogout" }}
+  post.logout.redirect.uris: {{ .postLogout | quote }}
+  {{- end }}
+protocolMappers:
+  {{- include "kr.groupsMapper" (dict "v" .v "claim" .claim) | nindent 2 }}
+{{- end -}}
+
+{{- /* The KeycloakClient object name of a client of this chart. */ -}}
+{{- define "kr.clientObjName" -}}
+{{- printf "%s-%s" (include "kr.objName" .realm) (include "kr.objName" .clientId) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- /* publicClients[]: every precondition fails the render, naming the entry and the key. Args: v, ids (the clientIds of the
+chart's other clients, as a dict; this adds the entries'). */ -}}
+{{- define "kr.checkPublicClients" -}}
+{{- $v := .v -}}
+{{- $ids := .ids -}}
+{{- $objs := dict -}}
+{{- range $id, $unused := $ids -}}{{- $_ := set $objs (include "kr.clientObjName" (dict "realm" $v.realm.name "clientId" $id)) $id -}}{{- end -}}
+{{- $cfgNames := dict -}}
+{{- if $v.oidcConfig.name -}}{{- $_ := set $cfgNames $v.oidcConfig.name "oidcConfig.name" -}}{{- end -}}
+{{- range $i, $c := $v.publicClients -}}
+{{- $w := printf "publicClients[%d]" $i -}}
+{{- if not $c.clientId -}}
+{{- fail (printf "%s.clientId is required" $w) -}}
+{{- end -}}
+{{- $w = printf "publicClients[%s]" $c.clientId -}}
+{{- if hasKey $ids $c.clientId -}}
+{{- fail (printf "%s: clientId %q is already used by another client of this chart (parentClient, clients[], identityLifecycle, ideClient, hermesClient, emailActionsClient or another publicClients entry)" $w $c.clientId) -}}
+{{- end -}}
+{{- $obj := include "kr.clientObjName" (dict "realm" $v.realm.name "clientId" $c.clientId) -}}
+{{- if hasKey $objs $obj -}}
+{{- fail (printf "%s: clientId %q renders the KeycloakClient object name %q, which client %q already has (Kubernetes object names fold case, `_` and spaces); choose a clientId that differs by more than that" $w $c.clientId $obj (get $objs $obj)) -}}
+{{- end -}}
+{{- $_ := set $ids $c.clientId true -}}
+{{- $_ := set $objs $obj $c.clientId -}}
+{{- if not $c.redirectUris -}}
+{{- fail (printf "%s.redirectUris is required: the native app's exact redirect URIs (e.g. http://127.0.0.1:8250/callback)" $w) -}}
+{{- end -}}
+{{- $seenUri := dict -}}
+{{- range $c.redirectUris -}}
+{{- if or (not .) (regexMatch "\\s" .) -}}
+{{- fail (printf "%s.redirectUris: %q is empty or holds whitespace" $w .) -}}
+{{- end -}}
+{{- if contains "*" . -}}
+{{- fail (printf "%s.redirectUris: %q holds a wildcard. A public client has no secret, so a redirect URI is the only thing that keeps an authorization code from another page: list each exact URI. A loopback URI such as http://127.0.0.1:8250/callback needs no wildcard for its port (Keycloak matches the port of a 127.0.0.1 redirect loosely, RFC 8252 section 7.3)" $w .) -}}
+{{- end -}}
+{{- if hasKey $seenUri . -}}
+{{- fail (printf "%s.redirectUris: %q is listed twice" $w .) -}}
+{{- end -}}
+{{- $_ := set $seenUri . true -}}
+{{- end -}}
+{{- range $c.webOrigins -}}
+{{- if contains "*" . -}}
+{{- fail (printf "%s.webOrigins: %q holds a wildcard; list each exact origin (or leave webOrigins empty, the default)" $w .) -}}
+{{- end -}}
+{{- end -}}
+{{- if and $c.stepUp (not $v.stepUpLadder.enabled) -}}
+{{- fail (printf "%s.stepUp needs stepUpLadder.enabled: the step-up browser flow it binds the client to is rendered only then" $w) -}}
+{{- end -}}
+{{- $o := $c.oidcConfig | default dict -}}
+{{- if $o.enabled -}}
+{{- if not $o.name -}}
+{{- fail (printf "%s.oidcConfig.name is required when oidcConfig.enabled (the authn OIDCConfig object name; it must differ from oidcConfig.name %q)" $w $v.oidcConfig.name) -}}
+{{- end -}}
+{{- if hasKey $cfgNames $o.name -}}
+{{- fail (printf "%s.oidcConfig.name %q is already used by %s: every OIDCConfig of this chart needs its own name" $w $o.name (get $cfgNames $o.name)) -}}
+{{- end -}}
+{{- $_ := set $cfgNames $o.name (printf "another publicClients entry") -}}
+{{- if not $v.oidcConfig.keycloakUrl -}}
+{{- fail (printf "%s.oidcConfig.enabled needs oidcConfig.keycloakUrl: its issuer is the portal OIDCConfig's, <keycloakUrl>/realms/<realm.name>" $w) -}}
+{{- end -}}
+{{- if not $o.redirectURI -}}
+{{- fail (printf "%s.oidcConfig.redirectURI is required when oidcConfig.enabled: one of redirectUris (%s)" $w (join ", " $c.redirectUris)) -}}
+{{- end -}}
+{{- if not (has $o.redirectURI $c.redirectUris) -}}
+{{- fail (printf "%s.oidcConfig.redirectURI %q is not one of the client's redirectUris (%s): Keycloak would refuse the sign-in" $w $o.redirectURI (join ", " $c.redirectUris)) -}}
+{{- end -}}
+{{- range $o.allowedGroups -}}
+{{- $bare := trimPrefix "/" (toString .) -}}
+{{- if or (hasPrefix "system:" $bare) (hasPrefix "krateo:" $bare) -}}
+{{- fail (printf "%s.oidcConfig.allowedGroups entry %q: after one leading \"/\" it starts with \"system:\" (reserved for Kubernetes) or \"krateo:\" (reserved for authn). Remove it" $w .) -}}
+{{- end -}}
+{{- end -}}
+{{- with $o.stepUp -}}
+{{- include "kr.checkStepUp" (dict "v" $v "path" (printf "%s.oidcConfig.stepUp" $w) "stepUp" .) -}}
+{{- if $v.stepUpLadder.enabled -}}
+{{- if not $c.stepUp -}}
+{{- fail (printf "%s.oidcConfig.stepUp needs %s.stepUp: true while stepUpLadder.enabled, or the client is not bound to the ladder and Keycloak would never ask the second factor it advertises" $w $w) -}}
+{{- end -}}
+{{- include "kr.checkStepUpLevel2" (dict "v" $v "path" (printf "%s.oidcConfig.stepUp" $w) "acrValues" .acrValues) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

@@ -873,6 +873,130 @@
         }
       }
     },
+    "publicClients": {
+      "type": "array",
+      "description": "Additional public (PKCE) OIDC clients for native and command-line apps that sign in exactly like the portal client.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "clientId",
+          "redirectUris"
+        ],
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "redirectUris": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Exact redirect URIs, no wildcard. A loopback URI such as http://127.0.0.1:8250/callback needs none for its port."
+          },
+          "webOrigins": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stepUp": {
+            "type": "boolean",
+            "default": false,
+            "description": "Bind the stepUpLadder browser flow to this client (needs stepUpLadder.enabled)."
+          },
+          "oidcConfig": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "An authn OIDCConfig for this client; issuer and discoveryURL are the portal OIDCConfig's.",
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "default": false
+              },
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+              },
+              "redirectURI": {
+                "type": "string",
+                "minLength": 1,
+                "description": "One of the entry's redirectUris."
+              },
+              "allowedGroups": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Default: oidcConfig.allowedGroups."
+              },
+              "additionalScopes": {
+                "type": "string"
+              },
+              "stepUp": {
+                "type": "object",
+                "description": "authn OIDCConfig spec.stepUp (authn-crds 0.31.0 or later). Unset: no stepUp key is rendered.",
+                "additionalProperties": false,
+                "properties": {
+                  "acrValues": {
+                    "type": "array",
+                    "minItems": 1,
+                    "description": "ID token acr values that prove the higher assurance level; each non-empty, no whitespace.",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^\\S+$"
+                    }
+                  },
+                  "maxAge": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$",
+                    "description": "How long ago the user may have authenticated; authn defaults to 5m and refuses zero. Only hours, minutes and seconds in that order, e.g. 10m, 1h, 1h30m or 90s; fractions and other units are refused."
+                  },
+                  "ttl": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$",
+                    "description": "Lifetime of the step-up credential; authn defaults to 15m and refuses under 10m (checked at render). Only hours, minutes and seconds in that order, e.g. 10m, 1h, 1h30m or 90s; fractions and other units are refused."
+                  }
+                }
+              },
+              "listed": {
+                "type": "boolean",
+                "default": false,
+                "description": "Whether authn's GET /strategies advertises it (authn-crds >= 0.63.0)."
+              },
+              "graphics": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Only rendered when listed is true.",
+                "properties": {
+                  "displayName": {
+                    "type": "string"
+                  },
+                  "icon": {
+                    "type": "string"
+                  },
+                  "backgroundColor": {
+                    "type": "string"
+                  },
+                  "textColor": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "groupsFullPathTransition": {
       "description": "Only with groupsFullPath true: oidcConfig allowedGroups admit both the bare name and the full path of each top-level group (nested paths: path only), for the window while the mappers of a live realm are reconciled. Set it false in a second roll after one authn certificate lifetime.",
       "type": "boolean",

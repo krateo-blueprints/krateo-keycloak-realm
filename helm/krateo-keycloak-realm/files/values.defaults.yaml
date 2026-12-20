@@ -418,6 +418,49 @@ emailActionsClient:
 #         url: http://horizon-int.openstack.svc.cluster.local/auth/backchannel-logout/
 clients: []
 
+# Additional PUBLIC OIDC clients for native and command-line apps that sign users in exactly like the portal client: no secret, authorization
+# code with PKCE S256 only (no direct access grant, implicit, service account, device, CIBA or token exchange), the same `groups` claim
+# as the portal's (the shape of groupsFullPath, in the ID token, the access token and userinfo) and the realm's default client scopes
+# (acr, profile, email, ...). Rendered through the SAME helper as the portal client (kr.signInClientSpec), so the two cannot drift.
+# Each entry:
+#   clientId       REQUIRED; unique among every client of this chart (the portal's, clients[], ideClient, ...).
+#   name           display name; defaults to clientId.
+#   redirectUris   REQUIRED, exact URIs, never a wildcard (a public client has no secret: its redirect URI is what keeps a code from another
+#                  page). A loopback URI such as http://127.0.0.1:8250/callback needs no wildcard for its port: Keycloak matches the port of a
+#                  127.0.0.1 redirect loosely (RFC 8252 section 7.3).
+#   webOrigins     default none (a native app is not a browser origin); no wildcard.
+#   stepUp         default false. true binds the stepUpLadder browser flow to this client too (one more KeycloakClientFlowBinding), so
+#                  acr_values=gold asks the OTP via realm.attributes["acr.loa.map"] and max_age is honoured, as for the portal. The render
+#                  fails if it is true while stepUpLadder.enabled is false.
+#   oidcConfig     an optional authn OIDCConfig for this client, next to the portal's (needs oidcConfig.keycloakUrl; rendered only where authn's
+#                  OIDCConfig API exists; `listed` needs authn-crds >= 0.63.0, which declares it):
+#     enabled         default false.
+#     name            REQUIRED when enabled: the OIDCConfig's object name; unique, and not oidcConfig.name.
+#     redirectURI     REQUIRED when enabled: one of this entry's redirectUris.
+#     allowedGroups   default: oidcConfig.allowedGroups (else every name in groups[]), rendered the same way (paths under groupsFullPath).
+#     additionalScopes default: oidcConfig.additionalScopes.
+#     stepUp          {acrValues, maxAge, ttl}, validated like oidcConfig.stepUp (and, with the ladder on, needs this entry's stepUp: true
+#                     and acrValues that map to level 2).
+#     listed          default false: GET /strategies leaves it out (it is not a portal sign-in button); /oidc/login and /oidc/stepup still serve
+#                     it by name. true advertises it, with graphics {displayName (default: the client's name), icon (default key),
+#                     backgroundColor, textColor}.
+#   issuer and discoveryURL are the portal OIDCConfig's (derived from oidcConfig), clientID is the entry's clientId, and there is no clientSecret.
+# Example:
+#   publicClients:
+#     - clientId: example-cli
+#       name: Example CLI
+#       redirectUris:
+#         - http://127.0.0.1:8250/callback
+#       stepUp: true
+#       oidcConfig:
+#         enabled: true
+#         name: example-cli
+#         redirectURI: http://127.0.0.1:8250/callback
+#         stepUp:
+#           acrValues:
+#             - gold
+publicClients: []
+
 # identity-lifecycle's own client (access requests): confidential, service account only, its secret
 # generated once into the Secret `secret.name` (key `secret.key`) in the release namespace, which
 # identity-lifecycle mounts (accessRequest.keycloak.clientSecretRef). Its service account holds EXACTLY

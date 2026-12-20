@@ -1,0 +1,36 @@
+# Test fixture for hack/e2e/public-clients.sh (never part of the chart): one user in group admins, one of the groups the chart's OIDCConfig admits.
+# The password and the OTP seed come only from Secret pc-test, which the script generated; the CR carries names, never values.
+# The KeycloakUserConfiguration is the chart's own (named keycloak-admin).
+apiVersion: keycloak.ogen.krateo.io/v1
+kind: KeycloakUser
+metadata:
+  name: pc-user
+  namespace: krateo-system
+  labels:
+    app.kubernetes.io/part-of: public-clients-e2e
+spec:
+  configurationRef:
+    name: keycloak-admin
+    namespace: krateo-system
+  realm: krateo
+  username: pc-user
+  enabled: true
+  emailVerified: true
+  firstName: Public
+  lastName: Clients
+  email: pc-user@example.test
+  groups:
+    - admins
+  requiredActions: []
+  credentials:
+    - type: password
+      temporary: false
+      valueSecretRef:
+        name: pc-test
+        key: password
+    - type: otp
+      userLabel: pc-test
+      credentialData: '{"subType":"totp","digits":6,"period":30,"algorithm":"HmacSHA1"}'
+      secretDataSecretRef:
+        name: pc-test
+        key: otp-secret-data
