@@ -9,6 +9,21 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-20 — `publicClients[]`: public clients for native and command-line apps
+
+**Why.** A native or command-line app signs users in through the system browser (authorization code + PKCE, a loopback redirect) and needs
+the same identity the portal gets: the `groups` claim, `preferred_username`, `acr`, and the step-up ladder.
+
+**What.** `publicClients[]` (default `[]`) renders one public `KeycloakClient` per entry through `kr.signInClientSpec`, the helper the portal client now
+renders through too, so flags, PKCE, scopes and the `groups` mapper cannot drift. Exact redirect URIs only (a wildcard is refused), no web origins by default.
+`stepUp: true` adds a `KeycloakClientFlowBinding` of the ladder's flow; `oidcConfig` adds an authn `OIDCConfig` (portal's issuer and discovery URL,
+no secret, the portal's allowed groups unless overridden, `listed: false` by default). The allowed-groups derivation and the `stepUp` validation moved
+into helpers shared with the portal's OIDCConfig (`kr.allowedGroups`, `kr.checkStepUp`), with unchanged output and messages.
+
+**Upgrading.** Nothing renders differently with `publicClients: []` (gated against the previous release by `hack/check-public-clients.py`).
+`oidcConfig.listed` needs authn-crds >= 0.63.0. The keycloak-config-kog floor is unchanged: every kind it renders (`KeycloakClient`,
+`KeycloakClientFlowBinding`) is already served by 0.26.0.
+
 ## 2026-12-20 — `groups[].children`: subgroups declared in values
 
 **What.** `groups[].children` is a list of `{name, attributes?, children?}`, nested up to 6 levels below a top-level group. Each child renders one `KeycloakSubGroup` (keycloak-config-kog >= 0.27.0): `realm` is the chart's realm, `parent` the full path built from its ancestors, `name` the child. Empty by default: the default render is byte-identical to the release before (gated by `hack/check-group-children.py`, with a positive control).

@@ -1,0 +1,20 @@
+{{- $v := include "kr.values" . | fromYaml }}
+{{- include "kr.check" . }}
+{{- range $c := $v.publicClients }}
+---
+# A public native/CLI relying party (publicClients[]): signs users in exactly like the portal client (kr.signInClientSpec renders both):
+# public (no secret), authorization code with PKCE S256 only, the same `groups` mapper (groupsFullPath honoured) and the realm's default
+# client scopes (acr, profile, email, ...). No direct access grant, implicit, service account, device, CIBA or token exchange.
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakClient
+metadata:
+  name: {{ include "kr.clientObjName" (dict "realm" $v.realm.name "clientId" $c.clientId) }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $ | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" $ | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" $ | nindent 2 }}
+  {{- include "kr.signInClientSpec" (dict "v" $v "clientId" $c.clientId "name" ($c.name | default $c.clientId) "redirectUris" $c.redirectUris "webOrigins" $c.webOrigins "noWebOrigins" true "claim" $v.parentClient.groupsClaim) | nindent 2 }}
+{{- end }}

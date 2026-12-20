@@ -1,0 +1,73 @@
+name: e2e-public-clients
+
+# Kind end-to-end of publicClients[]: Keycloak 26.8.3 (keycloak chart 0.10.0) and 26.6.3 (0.4.2), authn 0.63.0 (the first release whose OIDCConfig
+# declares `listed`), oasgen-provider, the published keycloak-config-kog chart, and THIS chart from the working tree with stepUpLadder.enabled and
+# two publicClients entries. hack/e2e/public-clients.py reads Keycloak back (public, standard flow only, PKCE S256, the portal's scopes and mappers,
+# the flow binding), plays authorization-code + PKCE sign-ins with plain HTTP (groups/preferred_username/acr, the OTP for acr_values=gold, max_age=0),
+# runs the controls (password grant, an unlisted redirect_uri, no code_challenge) and checks the OIDCConfig and authn's /strategies.
+# No secrets: Keycloak runs in the cluster and every credential is generated inside it.
+on:
+  pull_request:
+    paths:
+      - "helm/krateo-keycloak-realm/**"
+      - "hack/e2e/public-clients.*"
+      - "hack/e2e/fixtures/public-clients.yaml"
+      - ".github/workflows/e2e-public-clients.yaml"
+  workflow_dispatch:
+    inputs:
+      kog_version:
+        description: "keycloak-config-kog chart"
+        default: "0.26.0"
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: keycloak ${{ matrix.kc }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kc: "26.8.3"
+            kc_chart: "0.10.0"
+          - kc: "26.6.3"
+            kc_chart: "0.4.2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      # Installs the kind binary only; the script creates its own cluster with an explicit kubeconfig.
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: End-to-end
+        timeout-minutes: 40
+        env:
+          OUT: ${{ runner.temp }}/out
+          KC_CHART_VERSION: ${{ matrix.kc_chart }}
+          EXPECT_KC: ${{ matrix.kc }}
+          KOG_VERSION: ${{ inputs.kog_version || '0.26.0' }}
+          OASGEN_VERSION: "1.15.0"
+        run: hack/e2e/public-clients.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
+
+      - name: Summary (verdicts and claims only)
+        if: always()
+        run: |
+          {
+            echo "### publicClients[], Keycloak ${{ matrix.kc }}"
+            echo '```'
+            grep -hE '^(PASS|FAIL) |^SUMMARY|^CHECK |^RESULT |^    (iss|aud|waiting|cli|portal|gold|max_age|password grant|redirect_uri|no code|code_challenge|client_credentials|INFO|default scopes|mappers|/strategies|Keycloak server)|^rendered CR|^flow bindings|^OIDCConfigs' "$RUNNER_TEMP/e2e.log" 2>/dev/null || echo "no log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-public-clients-kc-${{ matrix.kc }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn

@@ -1,0 +1,58 @@
+{{- $v := include "kr.values" . | fromYaml }}
+{{- include "kr.check" . }}
+{{- $o := $v.oidcConfig }}
+{{- if .Capabilities.APIVersions.Has "oidc.authn.krateo.io/v1alpha1/OIDCConfig" }}
+{{- range $c := $v.publicClients }}
+{{- $p := $c.oidcConfig | default dict }}
+{{- if $p.enabled }}
+{{- $base := required "oidcConfig.keycloakUrl is required" $o.keycloakUrl | trimSuffix "/" }}
+{{- $issuer := printf "%s/realms/%s" $base $v.realm.name }}
+{{- $groups := include "kr.allowedGroups" (dict "v" $v "explicit" ($p.allowedGroups | default $o.allowedGroups)) | fromJsonArray }}
+{{- $scopes := ternary $p.additionalScopes $o.additionalScopes (hasKey $p "additionalScopes") }}
+{{- $listed := eq (toString $p.listed) "true" }}
+---
+# authn's sign-in strategy for the public client {{ $c.clientId }}: issuer and discoveryURL are the portal OIDCConfig's (derived from the same
+# top-level oidcConfig), clientID is the client's, no secret (authn then requires the caller's PKCE verifier), allowedGroups default to the portal's.
+# listed false (the default) keeps it out of GET /strategies (and so off the portal's sign-in buttons); /oidc/login and /oidc/stepup still serve it by name.
+apiVersion: oidc.authn.krateo.io/v1alpha1
+kind: OIDCConfig
+metadata:
+  name: {{ $p.name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $ | nindent 4 }}
+spec:
+  issuer: {{ $issuer | quote }}
+  discoveryURL: {{ $o.discoveryUrl | default (printf "%s/.well-known/openid-configuration" $issuer) | quote }}
+  clientID: {{ $c.clientId | quote }}
+  redirectURI: {{ $p.redirectURI | quote }}
+  {{- with $scopes }}
+  additionalScopes: {{ . | quote }}
+  {{- end }}
+  {{- with $groups }}
+  allowedGroups:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $p.stepUp }}
+  stepUp:
+    acrValues:
+      {{- toYaml .acrValues | nindent 6 }}
+    {{- with .maxAge }}
+    maxAge: {{ . | quote }}
+    {{- end }}
+    {{- with .ttl }}
+    ttl: {{ . | quote }}
+    {{- end }}
+  {{- end }}
+  listed: {{ $listed }}
+  {{- if $listed }}
+  {{- $g := $p.graphics | default dict }}
+  graphics:
+    displayName: {{ $g.displayName | default $c.name | default $c.clientId | quote }}
+    icon: {{ $g.icon | default "key" | quote }}
+    backgroundColor: {{ $g.backgroundColor | default "" | quote }}
+    textColor: {{ $g.textColor | default "" | quote }}
+  {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

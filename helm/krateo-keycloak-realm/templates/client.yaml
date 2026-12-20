@@ -16,37 +16,5 @@ metadata:
     {{- include "kr.deletionPolicy" . | nindent 4 }}
 spec:
   {{- include "kr.configurationRef" . | nindent 2 }}
-  realm: {{ $v.realm.name | quote }}
-  clientId: {{ $c.clientId | quote }}
-  name: {{ $c.name | quote }}
-  enabled: true
-  protocol: openid-connect
-  publicClient: true
-  standardFlowEnabled: true
-  implicitFlowEnabled: false
-  directAccessGrantsEnabled: false
-  serviceAccountsEnabled: false
-  {{- with $c.rootUrl }}
-  rootUrl: {{ . | quote }}
-  {{- end }}
-  redirectUris:
-    {{- toYaml $c.redirectUris | nindent 4 }}
-  {{- with $c.webOrigins }}
-  webOrigins:
-    {{- toYaml . | nindent 4 }}
-  {{- end }}
-  attributes:
-    pkce.code.challenge.method: S256
-    post.logout.redirect.uris: {{ include "kr.portalPostLogoutUris" $v | quote }}
-  protocolMappers:
-    - name: groups
-      protocol: openid-connect
-      protocolMapper: oidc-group-membership-mapper
-      consentRequired: false
-      config:
-        full.path: {{ ternary "true" "false" (eq (toString $v.groupsFullPath) "true") | quote }}
-        claim.name: {{ $c.groupsClaim | quote }}
-        id.token.claim: "true"
-        access.token.claim: "true"
-        userinfo.token.claim: "true"
+  {{- include "kr.signInClientSpec" (dict "v" $v "clientId" $c.clientId "name" $c.name "rootUrl" $c.rootUrl "redirectUris" $c.redirectUris "webOrigins" $c.webOrigins "postLogout" (include "kr.portalPostLogoutUris" $v) "claim" $c.groupsClaim) | nindent 2 }}
 {{- end }}
