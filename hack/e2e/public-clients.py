@@ -452,6 +452,7 @@ def main():
     s0 = Session(CLI, CLI_REDIRECT)
     signin(s0)
     OLD.append((s0, time.time()))
+    a2("after ONE cli sign-in, the portal client not yet signed in", "a2-mid")
     check_b()
     check_c()
     check_d()
