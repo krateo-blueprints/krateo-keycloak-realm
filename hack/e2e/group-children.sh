@@ -213,9 +213,25 @@ api() { # api METHOD PATH [curl args]
   local m=$1 p=$2; shift 2
   curl -sS -X "$m" -H "Authorization: Bearer $(admin_token)" -H 'Content-Type: application/json' "$LOCAL/admin/realms/$REALM$p" "$@"
 }
+# Strict Ready: at every poll of every wait, each KeycloakSubGroup is read once (Ready and status.found together, never torn). Ready=True while
+# status.found is not true is a VIOLATION: a FAIL with oasgen >= 1.16.0 (STAMP_EXPECT=fixed), a labelled KNOWN-FAIL (oasgen#1282) before it.
+RF_TOTAL=0; RF_BAD=0; RF_ABSENT=0
+rf_sample() {
+  local l
+  l=$(kc -n $NS get $SG -o json 2>/dev/null | jq -r '.items[]? | [.metadata.name, ([.status.conditions[]? | select(.type=="Ready")][0].status // "none"), ((.status.found // "unset") | tostring)] | @tsv') || return 0
+  while IFS=$'\t' read -r n r f; do
+    [ -n "$n" ] || continue
+    RF_TOTAL=$((RF_TOTAL+1)); [ "$f" != true ] && RF_ABSENT=$((RF_ABSENT+1))
+    if [ "$r" = True ] && [ "$f" != true ]; then
+      RF_BAD=$((RF_BAD+1))
+      if [ "${STAMP_EXPECT:-}" = fixed ]; then echo "READY-SAMPLE $n ($(date -u +%H:%M:%SZ)): ready=$r found=$f VIOLATION (STAMP_EXPECT=fixed)"
+      else echo "KNOWN-FAIL (oasgen#1282): READY-SAMPLE $n ($(date -u +%H:%M:%SZ)): ready=$r found=$f"; fi
+    fi
+  done <<< "$l"
+}
 until_cmd() { # until_cmd TRIES SLEEP CMD...: a poll, success on the first zero exit
   local t=$1 s=$2; shift 2
-  for _ in $(seq 1 "$t"); do "$@" >/dev/null 2>&1 && return 0; sleep "$s"; done
+  for _ in $(seq 1 "$t"); do rf_sample; "$@" >/dev/null 2>&1 && return 0; sleep "$s"; done
   return 1
 }
 ready() { [ "$(kc -n $NS get "$1" "$2" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
@@ -266,9 +282,14 @@ CHILDREN='[{"name":"tenants","children":[{"name":"pre"},{"name":"test","attribut
 realm_helm upgrade "$CHILDREN" > $WK/r2.log 2>&1 && pass "helm upgrade with children" || { fail "upgrade with children"; tail -20 $WK/r2.log; exit 1; }
 kc -n $NS get keycloaksubgroupconfiguration.keycloak.ogen.krateo.io keycloak-admin >/dev/null 2>&1 && pass "KeycloakSubGroupConfiguration rendered" || fail "no KeycloakSubGroupConfiguration"
 [ "$(kc -n $NS get $SG -o name | wc -l | tr -d ' ')" = 3 ] && pass "exactly three KeycloakSubGroup objects" || fail "KeycloakSubGroup count $(kc -n $NS get $SG -o name | wc -l)"
-until_cmd 120 5 sg_ready /tenants test && pass "/tenants/test Ready" || { fail "test not Ready"; kc -n $NS get $SG -o json | jq -c '.items[]|{n:.metadata.name,s:.status}' | head -5; }
-until_cmd 120 5 sg_ready /tenants/test env && pass "/tenants/test/env Ready" || fail "env not Ready"
-until_cmd 120 5 sg_ready /tenants pre && pass "/tenants/pre Ready" || fail "pre not Ready"
+# The three objects are created together, so env's first apply finds no /tenants/test and is a no-op; rest-dynamic-controller applies it again
+# only at its resync (60 to 165 s measured), and oasgen <= 1.15.0 shows Ready=True for a moment right after that no-op while status.found is
+# false (oasgen#1282). So the wait is on the REAL state (the group exists in Keycloak and the object reports found), never on Ready alone.
+until_cmd 90 5 has_group tenants/test && until_cmd 90 5 has_group tenants/test/env && pass "/tenants/test and /tenants/test/env exist in Keycloak (waited for the group, not for Ready)" || { fail "a declared subgroup was not created within 450 s"; kc -n $NS get $SG -o json | jq -c '.items[]|{n:.metadata.name,s:.status}' | head -5; }
+sg_found() { local c; c=$(sgcr "$1" "$2"); [ -n "$c" ] && [ "$(kc -n $NS get $SG "$c" -o jsonpath='{.status.found}')" = true ] && ready $SG "$c"; }
+until_cmd 60 5 sg_found /tenants test && pass "/tenants/test Ready with status.found true" || fail "test not Ready with found"
+until_cmd 60 5 sg_found /tenants/test env && pass "/tenants/test/env Ready with status.found true" || fail "env not Ready with found"
+until_cmd 60 5 sg_found /tenants pre && pass "/tenants/pre Ready with status.found true" || fail "pre not Ready with found"
 [ "$(nkids tenants test)" = 1 ] && [ "$(nkids tenants/test env)" = 1 ] && pass "/tenants/test and /tenants/test/env exist exactly once" || fail "counts: $(kids tenants) / $(kids tenants/test)"
 [ "$(gattrs tenants/test)" = '{"tier":["gold"]}' ] && pass "/tenants/test attributes $(gattrs tenants/test)" || fail "test attributes $(gattrs tenants/test)"
 [ "$(gattrs tenants/test/env)" = '{"stage":["dev"]}' ] && pass "/tenants/test/env attributes $(gattrs tenants/test/env)" || fail "env attributes $(gattrs tenants/test/env)"
@@ -287,6 +308,7 @@ ready $KG gc-tenants && pass "the top-level KeycloakGroup is still Ready" || fai
 
 step "d. removing a child from values leaves its group (and object) in place"
 ENV_ID=$(gid tenants/test/env); TEST_ID=$(gid tenants/test)
+[ -n "$ENV_ID" ] && [ -n "$TEST_ID" ] && pass "the ids of test and env are known (non-empty) before the removal steps" || fail "empty ids: a removal step below would compare nothing with nothing"
 NOENV='[{"name":"tenants","children":[{"name":"pre"},{"name":"test","attributes":{"tier":["gold"]}}]},{"name":"bystander","attributes":{"owner":["chart"]}}]'
 realm_helm upgrade "$NOENV" > $WK/r3.log 2>&1 && pass "helm upgrade without env" || { fail "upgrade without env"; tail -20 $WK/r3.log; }
 sleep 20
@@ -304,7 +326,7 @@ kc -n $NS delete $SG "$(sgcr /tenants/test env)" --timeout=300s >/dev/null && pa
 step "e. control: with deletionPolicy delete the same deletion removes the group (the annotation is what protected it)"
 DEL='[{"name":"tenants","children":[{"name":"pre"},{"name":"test","children":[{"name":"env","attributes":{"stage":["dev"]}}]}]},{"name":"bystander","attributes":{"owner":["chart"]}}]'
 realm_helm upgrade "$DEL" --set deletionPolicy=delete > $WK/r5.log 2>&1 && pass "helm upgrade with deletionPolicy=delete and env declared again" || { fail "upgrade with delete"; tail -20 $WK/r5.log; }
-until_cmd 120 5 sg_ready /tenants/test env && pass "env Ready again (adopted by the re-created object)" || fail "env not Ready again"
+until_cmd 60 5 sg_found /tenants/test env && pass "env Ready again with status.found true (adopted by the re-created object)" || fail "env not Ready again"
 [ "$(gid tenants/test/env)" = "$ENV_ID" ] && pass "the same env group (same id)" || fail "env group replaced"
 [ "$(kc -n $NS get $SG "$(sgcr /tenants/test env)" -o jsonpath='{.metadata.annotations.krateo\.io/deletion-policy}')" = delete ] && pass "env object carries deletion-policy delete" || fail "annotation not delete"
 kc -n $NS delete $SG "$(sgcr /tenants/test env)" --timeout=300s >/dev/null && pass "kubectl delete of the env object (policy delete)" || fail "env delete hung"
@@ -321,5 +343,12 @@ chk_refusal 'duplicate siblings' '[{"name":"tenants","children":[{"name":"a"},{"
 chk_refusal 'duplicate nested' '[{"name":"tenants","children":[{"name":"a","children":[{"name":"z"},{"name":"z"}]}]}]' 'groups[0].children[0].children[1].name "z" is declared twice under /tenants/a'
 out=$(realm_helm upgrade "$DEL" --dry-run 2>&1) && pass "control: the valid input passes a dry run" || fail "valid input refused: $(echo "$out" | head -3)"
 
+echo "READY-SAMPLES total=$RF_TOTAL absent=$RF_ABSENT violations=$RF_BAD STAMP_EXPECT=${STAMP_EXPECT:-unset}"
+[ "$RF_ABSENT" -gt 0 ] && pass "instrument: $RF_ABSENT samples saw an object with status.found not true" || fail "instrument saw no absent sample (total=$RF_TOTAL)"
+if [ "${STAMP_EXPECT:-}" = fixed ]; then
+  [ "$RF_BAD" = 0 ] && pass "STRICT-READY: none of $RF_TOTAL samples had Ready=True while status.found was not true (STAMP_EXPECT=fixed)" || fail "STRICT-READY: $RF_BAD of $RF_TOTAL samples had Ready=True while status.found was not true"
+else
+  pass "READY (relaxed, oasgen < 1.16.0): $RF_BAD of $RF_TOTAL samples had Ready=True while status.found was not true (KNOWN-FAIL oasgen#1282 when > 0)"
+fi
 echo; echo "SUMMARY fails=$FAILS keycloak=$KCVER kog=$KOGV"
 exit $FAILS
