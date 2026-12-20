@@ -246,7 +246,8 @@ def check_a():
     verdict("a2", ds[0] == ds[1] and os_ == op and mc == mp and bool(mc) and "acr" in ds[0] and ca == pa,
             "cli has the same default and optional scopes (acr among them), mappers and attributes as the portal client")
     if ca != pa:
-        print("    attribute diff: cli-only=%s portal-only=%s" % (sorted(set(ca) - set(pa)), sorted(set(pa) - set(ca))))
+        print("    attribute diff: cli-only=%s portal-only=%s differing values=%s" % (sorted(set(ca) - set(pa)), sorted(set(pa) - set(ca)),
+                                                                                  sorted(k for k in set(ca) & set(pa) if ca[k] != pa[k])))
     flows = admin_get("/authentication/flows")[1] or []
     want = [f["id"] for f in flows if f["alias"] == FLOW_ALIAS]
     ov, ovp = cli.get("authenticationFlowBindingOverrides") or {}, portal.get("authenticationFlowBindingOverrides") or {}
@@ -419,10 +420,10 @@ def main():
     ver = json.loads(b)["systemInfo"]["version"] if s == 200 else "?"
     print("    Keycloak server version: %s (expected %s*); issuer base %s; this runner reaches Keycloak at %s" % (ver, EXPECT_KC, PUBLIC, KC))
     verdict("v", not EXPECT_KC or ver.startswith(EXPECT_KC), "Keycloak is the expected version")
+    check_a()
     s0 = Session(CLI, CLI_REDIRECT)
     signin(s0)
     OLD.append((s0, time.time()))
-    check_a()
     check_b()
     check_c()
     check_d()
