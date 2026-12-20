@@ -849,6 +849,24 @@ chart's other clients, as a dict; this adds the entries'). */ -}}
 {{- fail (printf "%s.oidcConfig.name %q is already used by %s: every OIDCConfig of this chart needs its own name" $w $o.name (get $cfgNames $o.name)) -}}
 {{- end -}}
 {{- $_ := set $cfgNames $o.name (printf "another publicClients entry") -}}
+{{- /* `listed: false` (the default) is what keeps the entry's OIDCConfig out of authn's GET /strategies, i.e. off the portal's sign-in buttons. An
+OIDCConfig CRD older than authn-crds 0.63.0 has no `listed` field, so the API server would PRUNE it silently and authn (whose absent-`listed` default is
+"listed") would advertise a CLI client as a sign-in button. So where the cluster's CRD is readable and its served v1alpha1 schema lacks `listed`, the render
+fails. `lookup` returns nothing for `helm template` and `--dry-run=client` (no cluster), where nothing is applied, so the check skips there; every real
+install or upgrade renders against the cluster and is checked. */ -}}
+{{- if not (eq (toString $o.listed) "true") -}}
+{{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "oidcconfigs.oidc.authn.krateo.io" -}}
+{{- if $crd -}}
+{{- range $ver := $crd.spec.versions -}}
+{{- if and $ver.served (eq $ver.name "v1alpha1") -}}
+{{- $props := dig "schema" "openAPIV3Schema" "properties" "spec" "properties" (dict) $ver -}}
+{{- if not (hasKey $props "listed") -}}
+{{- fail (printf "publicClients[%d].oidcConfig.listed: the cluster's OIDCConfig CRD (oidcconfigs.oidc.authn.krateo.io) has no `listed` field, so the API server would prune listed: false and authn would advertise %q as a sign-in button. Install authn-crds >= 0.63.0 first, or remove publicClients[%d].oidcConfig" $i $c.clientId $i) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if not $v.oidcConfig.keycloakUrl -}}
 {{- fail (printf "%s.oidcConfig.enabled needs oidcConfig.keycloakUrl: its issuer is the portal OIDCConfig's, <keycloakUrl>/realms/<realm.name>" $w) -}}
 {{- end -}}

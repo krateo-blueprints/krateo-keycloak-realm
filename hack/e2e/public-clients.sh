@@ -11,6 +11,9 @@
 # prints PASS/FAIL lines for the setup. Every credential is generated inside this script and never printed. Exit status: the number of FAIL lines.
 set -uo pipefail
 OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.63.0} SNOWV=${SNOWPLOW_VERSION:-1.12.90} KCCHARTV=${KC_CHART_VERSION:-0.10.0} KOGV=${KOG_VERSION:?KOG_VERSION}
+# authn-crds 0.62.0 has no `listed` field on the OIDCConfig CRD (0.63.0 is the first release with it): the CRDs start at the old one, the chart must
+# REFUSE a publicClients entry there, and the CRDs are then upgraded to $AUTHNV.
+AUTHN_OLD=${AUTHN_OLD_VERSION:-0.62.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CHART=$ROOT/helm/krateo-keycloak-realm
@@ -69,7 +72,7 @@ mkdir -p $WK/pull && cd $WK/pull
 pull() { hm pull "$1" --version "$2" > $WK/pull.log 2>&1 || { fail "pull $1"; cat $WK/pull.log; exit 1; }; echo "$1 $2 $(grep -i '^Digest' $WK/pull.log)" | tee -a $OUT/versions.txt; }
 P=oci://ghcr.io/krateo-platformops/charts
 pull $P/oasgen-provider-crds $OASGENV; pull $P/oasgen-provider $OASGENV
-pull $P/authn-crds $AUTHNV; pull $P/authn $AUTHNV
+pull $P/authn-crds $AUTHNV; pull $P/authn-crds $AUTHN_OLD; pull $P/authn $AUTHNV
 pull $P/snowplow-crds $SNOWV; pull $P/snowplow $SNOWV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak-operator $KCCHARTV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak $KCCHARTV
@@ -152,7 +155,7 @@ kc -n keycloak-system get pods -o json | jq -r '.items[]|.metadata.name as $n|.s
 
 step "authn $AUTHNV, snowplow $SNOWV, oasgen-provider $OASGENV"
 openssl genrsa 2048 2>/dev/null | kc -n krateo-system create secret generic authn-jwt-signing-key --from-file=private.pem=/dev/stdin >/dev/null
-hm install authn-crds ./authn-crds-$AUTHNV.tgz -n krateo-system --wait > $WK/a1.log 2>&1 && pass "authn-crds" || { fail "authn-crds"; tail $WK/a1.log; exit 1; }
+hm install authn-crds ./authn-crds-$AUTHN_OLD.tgz -n krateo-system --wait > $WK/a1.log 2>&1 && pass "authn-crds $AUTHN_OLD (no OIDCConfig.spec.listed)" || { fail "authn-crds"; tail $WK/a1.log; exit 1; }
 hm install authn ./authn-$AUTHNV.tgz -n krateo-system > $WK/a2.log 2>&1 && pass "authn chart" || { fail "authn chart"; tail $WK/a2.log; exit 1; }
 kc -n krateo-system patch deploy authn --type json -p '[{"op":"add","path":"/spec/template/spec/containers/0/livenessProbe/initialDelaySeconds","value":90}]' >/dev/null 2>&1 || echo "(authn liveness patch n/a)"
 kc -n krateo-system rollout status deploy/authn --timeout=600s >/dev/null && pass "authn Ready" || { fail "authn not Ready"; kc -n krateo-system get pods; kc -n krateo-system logs deploy/authn --tail=40; exit 1; }
@@ -241,8 +244,28 @@ publicClients:
       graphics:
         displayName: Example (listed)
 YAML
+step "listed needs authn-crds >= 0.63.0: the realm release is refused on $AUTHN_OLD, then applies on $AUTHNV"
+kc get crd oidcconfigs.oidc.authn.krateo.io -o json | jq -e '.spec.versions[]|select(.name=="v1alpha1")|.schema.openAPIV3Schema.properties.spec.properties|has("listed")|not' >/dev/null \
+  && pass "the cluster's OIDCConfig CRD (authn-crds $AUTHN_OLD) has no spec.listed" || fail "the OIDCConfig CRD already has spec.listed"
+sed '/^publicClients:/,$d' $WK/realm-values.yaml > $WK/realm-values-nopc.yaml
+hm install pc-control $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/realm-values-nopc.yaml --dry-run=server > $WK/ctrl.log 2>&1 \
+  && pass "control: publicClients [] renders against the cluster on authn-crds $AUTHN_OLD (helm install --dry-run=server)" || { fail "control render"; tail -20 $WK/ctrl.log; }
+if hm install krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/realm-values.yaml > $WK/refuse.log 2>&1; then
+  fail "the realm release with publicClients was ACCEPTED on authn-crds $AUTHN_OLD"
+else
+  grep -F 'publicClients[0].oidcConfig.listed' $WK/refuse.log | grep -F 'authn-crds >= 0.63.0' | head -1 | cut -c1-300 | sed 's/^/refusal: /'
+  grep -q 'publicClients\[0\].oidcConfig.listed' $WK/refuse.log && grep -q 'authn-crds >= 0.63.0' $WK/refuse.log \
+    && pass "helm install of the realm with publicClients is REFUSED on authn-crds $AUTHN_OLD, naming publicClients[0].oidcConfig.listed and authn-crds >= 0.63.0" \
+    || { fail "refused, but not with the expected message"; tail -5 $WK/refuse.log; }
+fi
+hm status krateo-keycloak-realm -n $NS >/dev/null 2>&1 && fail "a release krateo-keycloak-realm exists after the refusal" || pass "no release exists after the refusal"
+[ -z "$(kc -n $NS get keycloakclient,keycloakrealm,oidcconfig -o name 2>/dev/null)" ] && pass "nothing was applied: no KeycloakRealm, KeycloakClient or OIDCConfig exists" || { fail "objects exist after the refusal"; kc -n $NS get keycloakclient,keycloakrealm,oidcconfig -o name; }
+hm upgrade authn-crds ./authn-crds-$AUTHNV.tgz -n krateo-system --wait > $WK/a3.log 2>&1 && pass "authn-crds upgraded to $AUTHNV" || { fail "authn-crds upgrade"; tail $WK/a3.log; exit 1; }
+kc get crd oidcconfigs.oidc.authn.krateo.io -o json | jq -e '.spec.versions[]|select(.name=="v1alpha1")|.schema.openAPIV3Schema.properties.spec.properties|has("listed")' >/dev/null \
+  && pass "the OIDCConfig CRD now has spec.listed" || fail "the OIDCConfig CRD still lacks spec.listed"
+kc -n $NS rollout status deploy/authn --timeout=300s >/dev/null && pass "authn Ready on the upgraded CRDs" || fail "authn not Ready after the CRD upgrade"
 hm install krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/realm-values.yaml > $WK/r1.log 2>&1 \
-  && pass "krateo-keycloak-realm (working tree)" || { fail "realm chart"; tail -20 $WK/r1.log; exit 1; }
+  && pass "krateo-keycloak-realm (working tree): the same values now render and apply on authn-crds $AUTHNV" || { fail "realm chart"; tail -20 $WK/r1.log; exit 1; }
 for t in keycloakrealm keycloakgroup keycloakclient keycloakrequiredaction keycloakauthenticationflow keycloakauthenticationexecution keycloakclientflowbinding; do
   waitfor 90 kc -n $NS wait --for=condition=Ready $t.keycloak.ogen.krateo.io -l app.kubernetes.io/name=krateo-keycloak-realm --timeout=5s \
     && pass "$t Ready" || { fail "$t not Ready"; kc -n $NS get $t.keycloak.ogen.krateo.io -o json | jq -r '.items[]|"  "+.kind+"/"+.metadata.name+": "+((.status.conditions // [])|map(select(.type=="Ready"))|.[0]|((.status // "-")+" "+(.reason // "")+" "+((.message // "")|.[0:300])))'; }
