@@ -4,7 +4,7 @@ description: >-
   A Keycloak parent realm for a Krateo platform, declared as keycloak-config-kog custom resources:
   realm settings (registration off, set-password and verify-email links by email, events), its
   groups, and the portal's public PKCE OIDC client with a groups claim, and the realm's user profile. Requires keycloak-config-kog
-  >= 0.7.0 installed and authenticated against the target Keycloak.
+  >= 0.26.0 installed and authenticated against the target Keycloak.
 type: application
 version: CHART_VERSION
 appVersion: "1.0.0"
@@ -44,7 +44,12 @@ annotations:
   # declares at the floor below: it needs nothing newer. realm.passwordPolicy and realm.bruteForce need the first
   # keycloak-config-kog release that carries krateo-blueprints/keycloak-provider-kog#144; the render fails, naming the fields, where the
   # installed KeycloakRealm CRD lacks any field it is about to render. hack/check-realm-security.py.
-  krateo.io/requires-keycloak-config-kog: ">= 0.16.0"
+  # keycloak-config-kog >= 0.26.0 since 0.19.0: with identityLifecycle on, identityLifecycle.extraDefaultClientScopes defaults
+  # to [kc-admin-api] and renders a KeycloakClientDefaultClientScope, first served by keycloak-config-kog 0.26.0 (Keycloak >= 26.8.2
+  # refuses the Admin API to a token without that scope). The render fails, naming the kind, where it is not served; this floor lets an
+  # installer's version gate see the same requirement before rendering. The floor rises for the whole chart, not only with
+  # identityLifecycle on, because an annotation cannot be conditional and identity-lifecycle is part of every Krateo platform.
+  krateo.io/requires-keycloak-config-kog: ">= 0.26.0"
   krateo.io/requires-oasgen-provider: ">= 0.67.0"
   # core-provider >= 2.13.172 renders the chart with this file (relative to the chart root, as `helm template -f`) to record its
   # images, since the chart's defaults alone are refused (parentClient.redirectUris has no default). The chart renders no image.
