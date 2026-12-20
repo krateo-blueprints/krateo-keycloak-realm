@@ -853,7 +853,8 @@ chart's other clients, as a dict; this adds the entries'). */ -}}
 OIDCConfig CRD older than authn-crds 0.63.0 has no `listed` field, so the API server would PRUNE it silently and authn (whose absent-`listed` default is
 "listed") would advertise a CLI client as a sign-in button. So where the cluster's CRD is readable and its served v1alpha1 schema lacks `listed`, the render
 fails. `lookup` returns nothing for `helm template` and `--dry-run=client` (no cluster), where nothing is applied, so the check skips there; every real
-install or upgrade renders against the cluster and is checked. */ -}}
+install or upgrade renders against the cluster and is checked. This is the same CRD `lookup` pattern kr.requireRealmFields already uses (keycloakrealms), which runs
+in every render that sets passwordPolicy without error. */ -}}
 {{- if not (eq (toString $o.listed) "true") -}}
 {{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "oidcconfigs.oidc.authn.krateo.io" -}}
 {{- if $crd -}}

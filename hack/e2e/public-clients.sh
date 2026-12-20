@@ -297,7 +297,7 @@ waitfor 30 curl -sf http://127.0.0.1:18080/realms/$REALM/.well-known/openid-conf
 waitfor 30 curl -sf http://127.0.0.1:18082/strategies && pass "authn reachable through the port-forward" || fail "authn not reachable"
 export KUBECONFIG=$KCFG NS REALM KC_URL=http://127.0.0.1:18080 AUTHN_URL=http://127.0.0.1:18082 FLOW_ALIAS=krateo-portal-stepup TEST_USER=pc-user \
        PORTAL_CLIENT=krateo-portal PORTAL_REDIRECT PORTAL_OIDC=keycloak CLI_CLIENT=example-cli CLI_REDIRECT CLI_OIDC=example-cli LISTED_OIDC=example-listed EXPECT_KC="${EXPECT_KC:-}"
-timeout 1200 python3 -I -u $HERE/public-clients.py 2>&1 | tee $OUT/accept.log
+timeout 1800 python3 -I -u $HERE/public-clients.py 2>&1 | tee $OUT/accept.log
 [ "${PIPESTATUS[0]}" = 0 ] && pass "acceptance" || fail "acceptance"
 echo; echo "SUMMARY FAILS=$FAILS keycloak=${EXPECT_KC:-?} kog=$KOGV authn=$AUTHNV"
 exit $FAILS

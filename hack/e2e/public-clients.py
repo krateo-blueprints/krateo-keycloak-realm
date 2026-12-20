@@ -24,6 +24,9 @@ entry with stepUp and an OIDCConfig, listed = the entry whose OIDCConfig is list
   f2  aud of cli's ID token is cli's clientId (and the portal's is the portal's), and the step-up (gold) ID token carries auth_time
   f3  max_age below 300 is honoured, as a pair: with max_age=240 a session whose auth_time is older than 240 s is made to re-authenticate
       (the password is asked), and a session signed in just now is not (a code at once)
+  a3  after the sign-ins, across two KOG resyncs (a $RESYNC_WINDOW s wait, default 420) both KeycloakClient CRs keep metadata.generation and Ready=True and
+      their stored protocol-mapper config (the groups mapper's multivalued true, added by Keycloak at first token issuance) is unchanged; each client's
+      mapper config is printed before and after
   e1  the OIDCConfig of cli exists with the expected spec (portal's issuer and discoveryURL, clientID, no clientSecret, the portal's
       allowedGroups, the redirectURI, the stepUp, listed false, no graphics)
   e2  authn's /strategies lists the portal's entry and the listed entry and does NOT list cli's (the listed entry is the control that
@@ -267,6 +270,9 @@ def a2(tag, vid, assert_=True):
             % (tag, "" if not diffs else ": " + "; ".join(diffs)))
 
 
+WINDOW = int(os.environ.get("RESYNC_WINDOW", "420"))
+
+
 def check_a():
     cli, portal = client_rep(CLI), client_rep(PORTAL)
     attrs = cli.get("attributes") or {}
@@ -402,6 +408,45 @@ def check_e():
         verdict("e2", False, "/strategies: %s" % e)
 
 
+def kc_cr_state():
+    """Per KeycloakClient CR (portal, cli): metadata.generation, Ready/Available, and the stored mapper config read from Keycloak."""
+    out = {}
+    items = kubectl_json("keycloakclient.keycloak.ogen.krateo.io")["items"]
+    for cid in (PORTAL, CLI):
+        cr = [d for d in items if (d.get("spec") or {}).get("clientId") == cid]
+        if len(cr) != 1:
+            raise RuntimeError("expected one KeycloakClient CR for %s, found %d" % (cid, len(cr)))
+        cr = cr[0]
+        conds = {c.get("type"): c.get("status") for c in (cr.get("status") or {}).get("conditions") or []}
+        out[cid] = {"cr": cr["metadata"]["name"], "generation": cr["metadata"].get("generation"), "ready": conds.get("Ready"),
+                    "mappers": {m["name"]: m.get("config") for m in mappers(client_rep(cid))}}
+    return out
+
+
+def check_a3():
+    """Keycloak adds multivalued=true to the groups mapper on first token issuance; the KOG must not fight it (no push-back loop): across two
+    resyncs both clients keep their generation, stay Ready, and keep the stored mapper config (multivalued true included)."""
+    try:
+        before = kc_cr_state()
+        for cid in (PORTAL, CLI):
+            print("    mapper config BEFORE %s (%s, generation %s, Ready=%s): %s" % (cid, before[cid]["cr"], before[cid]["generation"], before[cid]["ready"],
+                                                                                json.dumps(before[cid]["mappers"], sort_keys=True)), flush=True)
+        time.sleep(WINDOW)
+        after = kc_cr_state()
+        for cid in (PORTAL, CLI):
+            print("    mapper config AFTER  %s (%s, generation %s, Ready=%s): %s" % (cid, after[cid]["cr"], after[cid]["generation"], after[cid]["ready"],
+                                                                                json.dumps(after[cid]["mappers"], sort_keys=True)), flush=True)
+        mv = all(str((cfg or {}).get("multivalued")).lower() == "true" for cid in (PORTAL, CLI) for n, cfg in after[cid]["mappers"].items()
+                 if "group" in n.lower())
+        grp = any("group" in n.lower() for n in after[CLI]["mappers"])
+        same = all(before[c]["generation"] == after[c]["generation"] and before[c]["mappers"] == after[c]["mappers"]
+                   and before[c]["ready"] == after[c]["ready"] == "True" for c in (PORTAL, CLI))
+        verdict("a3", same and mv and grp, "across %d s (two KOG resyncs) both KeycloakClient CRs keep their generation and Ready=True, and the stored mapper config "
+                "(groups mapper multivalued true) is unchanged: the KOG does not fight Keycloak's first-issuance write" % WINDOW)
+    except Exception as e:
+        verdict("a3", False, "stability check: %s" % e)
+
+
 OLD = []  # (session, signed-in at): the session f3 ages while the other checks run
 
 
@@ -465,6 +510,7 @@ def main():
     check_f()
     check_f3()
     a2("after the sign-ins", "a2-post")
+    check_a3()
     print("RESULT %s" % ("FAIL (%s)" % ",".join(failures) if failures else "PASS"), flush=True)
     sys.exit(1 if failures else 0)
 
