@@ -1128,6 +1128,11 @@
           "enabled": {
             "type": "boolean"
           },
+          "deactivated": {
+            "type": "boolean",
+            "default": false,
+            "description": "The leaver: no GroupMembership is rendered and one identity-lifecycle UserLifecycle (state Deactivated) disables the account, fires the back-channel logout and revokes the user's grants. The KeycloakUser's spec is NOT changed (the KOG treats enabled as create-only). Needs identityLifecycle.enabled and baseURL."
+          },
           "name": {
             "type": "string",
             "description": "KeycloakUser object name; set it to adopt an existing CR in place. Default <realm>-<username>.",

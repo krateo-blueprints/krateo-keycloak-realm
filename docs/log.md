@@ -24,6 +24,18 @@ into helpers shared with the portal's OIDCConfig (`kr.allowedGroups`, `kr.checkS
 `oidcConfig.listed` needs authn-crds >= 0.63.0. The keycloak-config-kog floor is unchanged: every kind it renders (`KeycloakClient`,
 `KeycloakClientFlowBinding`) is already served by 0.26.0.
 
+## 2026-12-20 — `users[].deactivated`: the leaver, declaratively
+
+**Why.** A person who leaves must lose access at once and stay out: the account disabled, their sessions ended, their group memberships and grants removed.
+identity-lifecycle's `UserLifecycle` does that, but nothing rendered it from the realm's users.
+
+**What.** `users[].deactivated` (default `false`): no `GroupMembership` is rendered for the user, and one `UserLifecycle` (`state: Deactivated`) is rendered with its `identityProvider`
+derived from the chart's `identityLifecycle` values and `realm.name`, so nothing is repeated. It needs `identityLifecycle.enabled`, `baseURL` and the `UserLifecycle` kind served. The
+`KeycloakUser` spec is deliberately unchanged: the KOG treats `enabled` as create-only (another owner may change it, and that owner is the `UserLifecycle`), so flipping it would only make
+the CR report `Ready=False`. Dropping the entry removes the `UserLifecycle` and leaves the account disabled; re-enabling is outside the chart.
+
+**Upgrading.** Nothing renders differently unless a user sets `deactivated` (gated against the previous release by `hack/check-user-deactivated.py`). The keycloak-config-kog floor is unchanged.
+
 ## 2026-12-19 — identity-lifecycle's client gets `kc-admin-api` (Keycloak >= 26.8.2)
 
 **Why.** Keycloak 26.8.2 (CVE-2026-19688) enforces an audience and scope check on the Admin REST API: a token needs the built-in `kc-admin-api` scope,
