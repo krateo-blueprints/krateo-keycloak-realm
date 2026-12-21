@@ -423,9 +423,9 @@ idm() { api GET /identity-provider/instances/$1/mappers; }
 mappers_present() { [ "$(idm $1 | jq 'length')" = $2 ]; }
 step "render: per provider, two declared source mappers and ONE generated ancestor mapper, in the cluster and in Keycloak"
 for spec in upstream-oidc:3:oidc-advanced-group-idp-mapper:are.claim.values.regex:claims upstream-saml:6:saml-advanced-group-idp-mapper:are.attribute.values.regex:attributes; do
-  IFS=: read -r idp n mtype rxkey pairkey <<< "$spec"
-  until_cmd 120 5 mappers_present $idp $n && pass "$idp: Keycloak holds $n mappers" || { fail "$idp: mapper count in Keycloak: $(idm $idp | jq -c '[.[].name]')"; kc -n $NS get $IDMK; exit 1; }
-  [ "$(kc -n $NS get $IDMK -o json | jq --arg a $idp '[.items[] | select(.spec.alias == $a)] | length')" = $n ] && pass "render: $idp has exactly $n KeycloakIdentityProviderMapper objects" || fail "render: $idp object count differs"
+  IFS=: read -r idp want_n mtype rxkey pairkey <<< "$spec"
+  until_cmd 120 5 mappers_present $idp $want_n && pass "$idp: Keycloak holds $want_n mappers" || { fail "$idp: mapper count in Keycloak: $(idm $idp | jq -c '[.[].name]')"; kc -n $NS get $IDMK; exit 1; }
+  [ "$(kc -n $NS get $IDMK -o json | jq --arg a $idp '[.items[] | select(.spec.alias == $a)] | length')" = $want_n ] && pass "render: $idp has exactly $want_n KeycloakIdentityProviderMapper objects" || fail "render: $idp object count differs"
   kc -n $NS get $IDMK -o json | jq -e --arg a $idp '[.items[] | select(.spec.alias == $a) | .spec.name] | map(select(startswith("ancestor-"))) | length == 1 and (.[0] | startswith("ancestor-tenants-"))' >/dev/null \
     && pass "render: $idp has exactly one generated mapper, ancestor-tenants-<hash>" || fail "render: $idp generated mappers: $(kc -n $NS get $IDMK -o json | jq -c --arg a $idp '[.items[] | select(.spec.alias == $a) | .spec.name]')"
   idm $idp | jq -e --arg t $mtype --arg rk $rxkey --arg pk $pairkey '.[] | select(.name | startswith("ancestor-tenants-")) | .identityProviderMapper == $t and .config.group == "/tenants" and .config.syncMode == "FORCE"
