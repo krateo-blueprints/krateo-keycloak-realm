@@ -600,9 +600,11 @@ leading "/"; a value starting with "/" is a full path kept as is. */ -}}
 
 {{- /* identityProviders[].mappers[].includeAncestors: the extra mappers that make a brokered user an explicit member of every ancestor of
 the groups its includeAncestors mappers name. Consumers match group strings exactly (RBAC Group subjects, deny lists, allowedGroups),
-so /tenants/test alone misses every grant bound to /tenants. Under syncMode FORCE an advanced group mapper whose claims do not match
-makes the user LEAVE its group, so two mappers naming one group fight and the result depends on their order: the ancestor is ONE mapper
-per (provider, ancestor), its regex the anchored union of the source values, generated from the same mapper list so it cannot drift.
+so /tenants/test alone misses every grant bound to /tenants. The ancestor is ONE mapper per (provider, ancestor), its regex the anchored
+union of the source values, generated from the same mapper list: one source, so the ancestor list cannot drift from the subgroup mappers,
+and fail closed, so a source removed from values drops its value from the ancestor too. Mappers naming the same group OR together
+(Keycloak 26: AbstractClaimToGroupMapper.updateBrokeredUser and AbstractAttributeToGroupMapper skip a group another mapper already
+assigned, context.hasMapperAssignedGroup), so a declared mapper on a generated ancestor would be a second, hidden path into it: refused.
 Input: dict "i" (provider index) "p" (the provider). Output: JSON list of mappers shaped like declared ones (name, type, syncMode,
 group, claims or attributes, regex), empty when no mapper sets includeAncestors. Every refusal fails the render naming the key. */ -}}
 {{- define "kr.idpAncestors" -}}
@@ -648,12 +650,12 @@ group, claims or attributes, regex), empty when no mapper sets includeAncestors.
 {{- range $a := ($order | sortAlpha) -}}
 {{- $e := get $anc $a -}}
 {{- $name := printf "ancestor-%s" (include "groupName" $a) -}}
-{{- range $m := ($p.mappers | default list) -}}
+{{- range $dj, $m := ($p.mappers | default list) -}}
 {{- if eq $m.name $name -}}
 {{- fail (printf "identityProviders[%d].mappers: the generated ancestor mapper for %s is named %q (includeAncestors, sources: %s), which a declared mapper already uses; rename the declared mapper" $i $a $name $e.src) -}}
 {{- end -}}
 {{- if and $m.group (eq (include "kr.idpGroupPath" $m.group) $a) -}}
-{{- fail (printf "identityProviders[%d].mappers[%q].group targets %s, the ancestor that includeAncestors (mapper %q) already renders a mapper for. Under syncMode FORCE two mappers naming one group fight (a mapper whose claims do not match makes the user leave the group, so the result depends on their order). Remove this mapper: the generated one covers %s" $i $m.name $a $e.src $a) -}}
+{{- fail (printf "identityProviders[%d].mappers[%d] (%q) targets %s, which includeAncestors already manages for provider %q (mapper %q). Mappers on the same group OR together, so this would be a second path into %s that the generated mapper does not show. Add the value as an includeAncestors mapper into a subgroup of %s instead" $i $dj $m.name $a $p.alias $e.src $a $a) -}}
 {{- end -}}
 {{- end -}}
 {{- $vals := list -}}

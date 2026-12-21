@@ -142,9 +142,11 @@ nothing here creates subgroups; otherwise sign-ins through that mapper fail.
 A mapper into a subgroup (`/tenants/test`) puts the user in that group only, but consumers match group strings exactly, so a grant bound
 to `/tenants` misses them. `includeAncestors: true` on the mapper (default `false`) adds ONE generated mapper per provider and ancestor
 (`ancestor-tenants-<hash>`, group `/tenants`, regex `^(team-a|team-b)$` of the source values, sorted and escaped) from the same list, so it
-cannot drift. It has to be a single mapper because under `syncMode: FORCE` a mapper whose claims do not match makes the user leave its group:
-two mappers naming one group fight. The render fails for anything that would break that (see `values.yaml`), including a declared mapper that
-targets the ancestor itself.
+cannot drift. One source means the ancestor list cannot drift from the subgroup mappers, and it fails closed: a source removed from values drops its value
+from the ancestor too. Mappers on the same group OR together (Keycloak 26, `AbstractClaimToGroupMapper.updateBrokeredUser` and
+`AbstractAttributeToGroupMapper` skip a group another mapper already assigned), so a declared mapper on an ancestor this provider generates
+would be a second, hidden path into it; the render refuses it (a provider without `includeAncestors` may still map `/tenants`). The render
+also fails for the other combinations listed in `values.yaml`.
 
 Group membership by mapper is re-applied at every sign-in only with `syncMode: FORCE`. Brokering does not end a downstream
 session when the upstream user is removed or disabled; bound sessions with the realm's SSO timeouts.

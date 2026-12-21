@@ -187,9 +187,10 @@ try:
         # type can differ within a provider only between an oidc and a saml advanced mapper, which the provider-type checks refuse first
         ("mismatched type (oidc and saml mapper in one provider)", [prov([adv("a", "/tenants/test", "x"), adv("b", "/tenants/other", "y", kind="saml")])], "].attributes is for a saml provider"),
         ("name collision", [prov([adv("a", "/tenants/test", "x"), {"name": "ancestor-tenants-bd3790e4", "type": "oidc-hardcoded-group-idp-mapper"}])], 'named "ancestor-tenants-bd3790e4"'),
-        ("declared mapper on the ancestor", [prov([adv("a", "/tenants/test", "x"), {"name": "direct", "type": "oidc-hardcoded-group-idp-mapper", "group": "/tenants"}])], "two mappers naming one group fight"),
-        ("declared mapper on the ancestor (bare name)", [prov([adv("a", "/tenants/test", "x"), {"name": "direct", "type": "oidc-hardcoded-group-idp-mapper", "group": "tenants"}])], "two mappers naming one group fight"),
-        ("declared mapper on a middle ancestor", [prov([adv("a", "/a/b/c", "x"), adv("direct", "/a/b", "y", inc=False)])], "two mappers naming one group fight"),
+        ("declared mapper on the ancestor (index path)", [prov([adv("a", "/tenants/test", "x"), {"name": "direct", "type": "oidc-hardcoded-group-idp-mapper", "group": "/tenants"}])], "identityProviders[0].mappers[1] (\"direct\") targets /tenants, which includeAncestors already manages for provider \"up\""),
+        ("declared mapper on the ancestor", [prov([adv("a", "/tenants/test", "x"), {"name": "direct", "type": "oidc-hardcoded-group-idp-mapper", "group": "/tenants"}])], "Mappers on the same group OR together"),
+        ("declared mapper on the ancestor (bare name)", [prov([adv("a", "/tenants/test", "x"), {"name": "direct", "type": "oidc-hardcoded-group-idp-mapper", "group": "tenants"}])], "Mappers on the same group OR together"),
+        ("declared mapper on a middle ancestor", [prov([adv("a", "/a/b/c", "x"), adv("direct", "/a/b", "y", inc=False)])], "Mappers on the same group OR together"),
     ]
     for label, provs, text in neg:
         rc, _, err = helm(cur, provs, ["--skip-schema-validation"] if label in ("wrong type", "no group") else [])
@@ -211,6 +212,7 @@ try:
     check(helm(cur, [prov([base(inc="yes")])])[0] != 0, "schema: includeAncestors: \"yes\" (not a boolean) was accepted")
     # positive controls
     for label, provs in (("valid", [prov([base()])]), ("a declared mapper on a sibling group", [prov([base(), adv("o", "/tenants/other", "y", inc=False)])]),
+                         ("a declared mapper on /tenants in a provider WITHOUT includeAncestors", [prov([{"name": "d", "type": "oidc-hardcoded-group-idp-mapper", "group": "/tenants"}])]),
                          ("a declared mapper on another provider's ancestor", [prov([base()]), prov([{"name": "d", "type": "oidc-hardcoded-group-idp-mapper", "group": "/tenants"}], alias="up2")]),
                          ("the same mapper name under two providers", [prov([base()]), prov([base()], alias="up2")])):
         rc, _, err = helm(cur, provs)
