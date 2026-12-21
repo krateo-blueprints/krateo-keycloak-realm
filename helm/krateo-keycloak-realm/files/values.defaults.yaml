@@ -188,10 +188,9 @@ realm:
       # e.g. https://login.microsoftonline.com/<tenant-id>/oauth2/v2.0/token
       url: ""
       clientId: ""
-      # Microsoft documents https://outlook.office365.com/.default for SMTP client credentials; the
-      # Keycloak server admin guide's example shows https://outlook.office.com/.default. The default
-      # follows Microsoft.
-      scope: https://outlook.office365.com/.default
+      # The OAuth2 scope of the client-credentials token; the provider defines it, so there is no default and it is
+      # required when authType is token (Microsoft 365: see examples/microsoft-365, which sets it explicitly).
+      scope: ""
     # The SMTP credentials, as keys of one Secret in the release namespace. Placed by the operator of
     # the cluster; never chart values. userKey is the SMTP (SASL) user in both modes, e.g. the sending
     # mailbox for Microsoft 365; passwordKey is used by authType basic, clientSecretKey by token.
@@ -283,7 +282,7 @@ users: []
 # `claims` on a saml provider and `attributes` on an oidc one.
 # Both kinds are rendered with krateo.io/deletion-policy: delete whatever deletionPolicy says: they grant access, so removing a provider
 # or a mapper from here (or uninstalling) deletes it in Keycloak too (a provider's delete removes users' federated links, not the users).
-# A mapper's full-path group (/tenants/sub) must exist in Keycloak (nothing here creates subgroups); otherwise sign-ins through it fail.
+# A mapper's full-path group (/tenants/sub) must exist in Keycloak (declare it under groups[].children, or create it in Keycloak); otherwise sign-ins through it fail.
 identityProviders: []
 #  - alias: upstream-oidc          # required, unique, lowercase DNS-safe; immutable after create
 #    providerId: oidc              # required: oidc | saml

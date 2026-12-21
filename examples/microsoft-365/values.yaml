@@ -11,6 +11,7 @@ realm:
     token:
       url: https://login.microsoftonline.com/<tenant-id>/oauth2/v2.0/token
       clientId: <application-client-id>
+      scope: https://outlook.office365.com/.default   # Microsoft's documented SMTP client-credentials scope
 parentClient:
   redirectUris:
     - https://cmp.example.com/auth?kind=oidc
