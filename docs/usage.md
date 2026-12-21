@@ -221,6 +221,40 @@ $ read -rs -p 'client secret: ' CS && printf %s "$CS" | kubectl -n krateo-system
     keycloak-smtp --from-literal=username=noreply@example.com --from-file=clientSecret=/dev/stdin; unset CS
 ```
 
+### Producing the Secret with External Secrets Operator
+
+Instead of creating the Secret by hand, `realm.smtp.credentialsSecret.externalSecret` (off by default) renders ONE
+`ExternalSecret` (`external-secrets.io/v1`) named like the Secret, with `creationPolicy: Owner`, that produces it from a secret
+store. The username is written under `userKey`, and only the secret the `authType` uses: `password` under `passwordKey` (basic)
+or `clientSecret` under `clientSecretKey` (token). `key` is the REMOTE key in the store, `property` an optional field of it.
+
+```yaml
+realm:
+  smtp:
+    enabled: true
+    # ... host, from, authType ...
+    credentialsSecret:
+      name: keycloak-smtp
+      externalSecret:
+        enabled: true
+        secretStoreRef: {kind: ClusterSecretStore, name: example-store}
+        username: {key: example/smtp, property: user}
+        clientSecret: {key: example/smtp, property: client-secret}   # authType token; password for basic
+```
+
+The render is refused, naming the key path, when `realm.smtp.enabled` is off, `realm.smtp.auth` is not `"true"`, the store name is
+empty, the remote key of the user or of the secret the `authType` uses is missing, or the cluster does not serve
+`external-secrets.io/v1` `ExternalSecret` (offline: `--api-versions external-secrets.io/v1/ExternalSecret`).
+The ExternalSecret carries `helm.sh/resource-policy: keep`: identity-lifecycle reads the same Secret, so an uninstall must not drop it.
+
+**Taking over a Secret created by hand.** Switch the option on with the Secret still in place. With `creationPolicy: Owner`
+(External Secrets Operator 2.15.0, read from its source), an existing Secret that no other controller owns is updated in place,
+keeping its UID, and gets the owner reference; a Secret owned by another ExternalSecret is refused. The realm keeps referencing the same Secret name, so it stays Ready.
+
+**Rotating.** ESO re-reads the store every `refreshInterval` and updates the Secret in place, which the controller does not pick up
+(see Rotating credentials below). Rotate by changing `credentialsSecret.name` (the new ExternalSecret produces the new Secret), then delete
+the old ExternalSecret and Secret yourself: both are kept on removal.
+
 ## Rotating credentials
 
 Create a new Secret, set `realm.smtp.credentialsSecret.name` to it, upgrade, send a test email, then

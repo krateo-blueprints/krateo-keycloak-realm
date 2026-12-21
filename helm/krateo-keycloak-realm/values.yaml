@@ -196,6 +196,27 @@ realm:
       userKey: username
       passwordKey: password
       clientSecretKey: clientSecret
+      # Optional: have External Secrets Operator (external-secrets.io/v1) produce this Secret from a secret store, instead of
+      # creating it by hand. Off by default. Enabled, the chart renders ONE ExternalSecret named like the Secret
+      # (creationPolicy Owner, kept on uninstall because identity-lifecycle reads the same Secret) writing `username` under
+      # userKey and, by authType, `password` under passwordKey (basic) or `clientSecret` under clientSecretKey (token).
+      # `key` is the REMOTE key in the store, `property` an optional field of it. Needs realm.smtp.enabled and
+      # realm.smtp.auth "true". A Secret already created by hand under this name is taken over in place (see docs/usage.md).
+      externalSecret:
+        enabled: false
+        refreshInterval: 1h
+        secretStoreRef:
+          kind: ClusterSecretStore    # ClusterSecretStore | SecretStore
+          name: ""                    # required when enabled
+        username:
+          key: ""
+          property: ""
+        password:                     # authType basic
+          key: ""
+          property: ""
+        clientSecret:                 # authType token
+          key: ""
+          property: ""
 
 # Realm groups (top level). This declares the groups, not who is in them. Membership comes from one of two places, and a
 # user must come from exactly one: users the joiner flow creates get theirs from identity-lifecycle's GroupMembership;

@@ -9,6 +9,16 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — `realm.smtp.credentialsSecret.externalSecret`: an optional ExternalSecret for the SMTP Secret
+
+**Why.** `realm.smtp.credentialsSecret` names a Secret somebody had to create by hand before the first install.
+
+**What.** `realm.smtp.credentialsSecret.externalSecret` (`enabled` false by default, `refreshInterval` 1h, `secretStoreRef {kind, name}`, remote `username`, `password` (basic) or `clientSecret` (token), each `{key, property}`) renders ONE `ExternalSecret` (`external-secrets.io/v1`) named like the Secret: `creationPolicy: Owner`, `helm.sh/resource-policy: keep` (identity-lifecycle reads the same Secret), the username under `userKey` and only the secret the `authType` uses. Refused, naming the key path: without `realm.smtp.enabled`, with `auth` not `"true"`, an empty store name, a missing remote key, a cluster not serving the kind. The schema nodes are closed with `maxLength` on every string. A hand-made Secret of the same name is taken over in place (docs/usage.md).
+
+**Upgrading.** Nothing renders differently with it off (default). A rotation of the remote value updates the Secret in place, which the controller does not pick up (oasgen-provider#598): rotate by changing `credentialsSecret.name`.
+
+**Checks.** `hack/check-smtp-external-secret.py` (renders, refusals, schema bounds) in lint; an arm of `hack/e2e/stepup-ladder.sh` (ESO 2.15.0, kubernetes provider): from nothing the Secret appears with the right keys and the realm is Ready; a hand-made Secret with other values is taken over (same UID, new values, owner reference set, realm still Ready).
+
 ## Unreleased — `realm.smtp.token.scope` has no default (was a Microsoft URL)
 
 **Why.** The default `https://outlook.office365.com/.default` was one mail provider's scope in a provider-neutral chart; any other provider's token mode would silently send Microsoft's scope.
