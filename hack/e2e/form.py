@@ -8,6 +8,7 @@ Prints one JSON line: {"kind": "login" | "autosubmit" | "other", "action": URL, 
               environment variables BROKER_USER and BROKER_PASS filled in (secrets are never on a command line);
   autosubmit  a form that carries SAMLResponse, SAMLRequest or code: BODY_OUT receives every hidden input, urlencoded
               (the page a browser would submit by script);
+  profile     a form that asks for firstName and lastName (Keycloak's update-profile page, shown to a user whose profile lacks them);
   other       anything else (an error page, a first-broker-login form, ...): "error" is the visible text of the page's alert.
 """
 import html.parser
@@ -66,6 +67,8 @@ if {"username", "password"} <= names:
             continue
         body.append((n, v))
     open(sys.argv[2], "w").write(urllib.parse.urlencode(body))
+elif {"firstName", "lastName"} <= names:
+    out["kind"] = "profile"
 elif names & {"SAMLResponse", "SAMLRequest", "code"}:
     out["kind"] = "autosubmit"
     open(sys.argv[2], "w").write(urllib.parse.urlencode([(n, v) for n, v, t in p.fields if t == "hidden"]))

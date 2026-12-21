@@ -1,1 +1,3 @@
 helm/*/charts/
+__pycache__/
+*.pyc
