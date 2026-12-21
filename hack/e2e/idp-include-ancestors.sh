@@ -5,9 +5,9 @@
 #
 #   KC_CHART_VERSION=0.10.0 KOG_VERSION=0.27.0 OASGEN_VERSION=1.17.0 hack/e2e/idp-include-ancestors.sh
 #
-# Setup: groups tenants -> [test, other]; groupsFullPath true; one OIDC provider, FORCE, mappers team-a -> /tenants/test and
+# Setup: groups tenants -> [test, other]; groupsFullPath true; one OIDC and one SAML provider (same assertions for both), FORCE, mappers team-a -> /tenants/test and
 # team-b -> /tenants/other, both includeAncestors: true. Acceptance lines (PASS/FAIL), the exit status is the number of FAIL lines:
-#   render   exactly three KeycloakIdentityProviderMapper objects (two declared, one ancestor-tenants-<hash>), and Keycloak holds the
+#   render   per provider, exactly one generated ancestor-tenants-<hash> mapper next to the declared ones, and Keycloak holds the
 #            generated mapper with group /tenants, regex ^(team-a|team-b)$, syncMode FORCE
 #   signin   a team-a user's downstream id_token groups claim is exactly {/tenants, /tenants/test}; team-b's {/tenants, /tenants/other}
 #   controls a user in an upstream group nothing maps gets []; a user in upstream group team-a-ext gets [] (the regex is anchored);
@@ -269,6 +269,17 @@ c=$(uapi POST /clients --data-binary @$WK/up-client.json -o /dev/null -w '%{http
 [ "$c" = 201 ] && pass "upstream client downstream-broker created (confidential, groups claim without full paths)" || { fail "upstream client: HTTP $c"; exit 1; }
 # the same secret, by reference, for the provider under test
 kc -n $NS create secret generic upstream-oidc-client --from-file=clientSecret=$WK/up-secret >/dev/null && pass "Secret upstream-oidc-client created for clientSecretRef" || fail "client secret Secret"
+# the SAML client: its client id is the entity id the realm under test uses as a service provider (signed assertions, POST binding)
+jq -n --arg e "$KC_PUBLIC_URL/realms/$REALM" --arg acs "$KC_PUBLIC_URL/realms/$REALM/broker/upstream-saml/endpoint" \
+  '{clientId:$e,protocol:"saml",enabled:true,redirectUris:[$acs],
+    attributes:{"saml.server.signature":"true","saml.assertion.signature":"false","saml.force.post.binding":"true","saml.authnstatement":"true","saml.signature.algorithm":"RSA_SHA256","saml.client.signature":"false","saml_name_id_format":"username","saml_assertion_consumer_url_post":$acs,"saml_single_logout_service_url_post":($acs+"/logout_response")},
+    protocolMappers:[
+      {name:"email",protocol:"saml",protocolMapper:"saml-user-property-mapper",config:{"user.attribute":"email","attribute.name":"email","friendly.name":"email","attribute.nameformat":"Basic"}},
+      {name:"firstName",protocol:"saml",protocolMapper:"saml-user-property-mapper",config:{"user.attribute":"firstName","attribute.name":"firstName","friendly.name":"firstName","attribute.nameformat":"Basic"}},
+      {name:"lastName",protocol:"saml",protocolMapper:"saml-user-property-mapper",config:{"user.attribute":"lastName","attribute.name":"lastName","friendly.name":"lastName","attribute.nameformat":"Basic"}},
+      {name:"groups",protocol:"saml",protocolMapper:"saml-group-membership-mapper",config:{"attribute.name":"groups","friendly.name":"groups","full.path":"false","single":"false","attribute.nameformat":"Basic"}}]}' > $WK/up-saml.json
+c=$(uapi POST /clients --data-binary @$WK/up-saml.json -o /dev/null -w '%{http_code}'); rm -f $WK/up-saml.json
+[ "$c" = 201 ] && pass "upstream SAML client created (entity id = the realm under test, signed assertions, groups attribute without full paths)" || { fail "upstream SAML client: HTTP $c"; exit 1; }
 uid() { uapi GET "/users?username=$1&exact=true" | jq -r '.[0].id // empty'; }
 ugid() { uapi GET "/group-by-path/$1" | jq -r '.id // empty'; }
 mkuser() { # mkuser NAME GROUP-or-empty
@@ -281,6 +292,7 @@ mkuser() { # mkuser NAME GROUP-or-empty
   [ -z "$g" ] || uapi PUT /users/$id/groups/$(ugid $g) -o /dev/null
 }
 mkuser u-a team-a; mkuser u-rm team-a; mkuser u-b team-b; mkuser u-c team-c; mkuser u-ext team-a-ext; mkuser u-none ""
+mkuser s-a team-a; mkuser s-rm team-a; mkuser s-b team-b; mkuser s-c team-c; mkuser s-ext team-a-ext; mkuser s-none ""
 ugroups() { uapi GET "/users/$1/groups" | jq -c '[.[].name] | sort'; }
 [ "$(ugroups $(uid u-a))" = '["team-a"]' ] && [ "$(ugroups $(uid u-ext))" = '["team-a-ext"]' ] && [ "$(ugroups $(uid u-none))" = '[]' ] && pass "upstream users: u-a in team-a, u-ext in team-a-ext, u-none in no group" || fail "upstream users' groups differ"
 
@@ -344,6 +356,60 @@ identityProviders:
         claims:
           - key: groups
             value: team-b
+  - alias: upstream-saml
+    providerId: saml
+    trustEmail: true
+    firstBrokerLoginFlowAlias: first broker login
+    syncMode: FORCE
+    saml:
+      entityId: $KC_PUBLIC_URL/realms/$REALM
+      idpEntityId: $UPSTREAM_URL/realms/$UP
+      singleSignOnServiceUrl: $UPSTREAM_URL/realms/$UP/protocol/saml
+      validateSignature: true
+      wantAuthnRequestsSigned: false
+      postBindingAuthnRequest: true
+      postBindingResponse: true
+      nameIDPolicyFormat: urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified
+      principalType: SUBJECT
+    # No pinned certificate: Keycloak reads the upstream realm's signing keys from its descriptor.
+    config:
+      useMetadataDescriptorUrl: "true"
+      metadataDescriptorUrl: $UPSTREAM_URL/realms/$UP/protocol/saml/descriptor
+    mappers:
+      - name: team-a-to-group
+        type: saml-advanced-group-idp-mapper
+        syncMode: FORCE
+        group: /tenants/test
+        includeAncestors: true
+        attributes:
+          - key: groups
+            value: team-a
+      - name: team-b-to-group
+        type: saml-advanced-group-idp-mapper
+        syncMode: FORCE
+        group: /tenants/other
+        includeAncestors: true
+        attributes:
+          - key: groups
+            value: team-b
+      - name: import-email
+        type: saml-user-attribute-idp-mapper
+        syncMode: INHERIT
+        config:
+          attribute.name: email
+          user.attribute: email
+      - name: import-firstName
+        type: saml-user-attribute-idp-mapper
+        syncMode: INHERIT
+        config:
+          attribute.name: firstName
+          user.attribute: firstName
+      - name: import-lastName
+        type: saml-user-attribute-idp-mapper
+        syncMode: INHERIT
+        config:
+          attribute.name: lastName
+          user.attribute: lastName
 YAML
 hm install gc $CHARTTGZ -n $NS -f $WK/dn-values.yaml > $WK/r1.log 2>&1 && pass "release gc installed" || { fail "release gc"; tail -20 $WK/r1.log; exit 1; }
 until_cmd 120 5 ready keycloakrealm.keycloak.ogen.krateo.io gc && pass "realm gc Ready" || { fail "realm not Ready"; kc -n $NS get keycloakrealm; exit 1; }
@@ -352,19 +418,20 @@ until_cmd 120 5 ready $KG gc-tenants && pass "KeycloakGroup tenants Ready" || { 
 gid() { api GET "/group-by-path/$1" | jq -r '.id // empty'; }
 has_group() { [ -n "$(gid "$1")" ]; }
 until_cmd 90 5 has_group tenants/test && until_cmd 90 5 has_group tenants/other && pass "/tenants/test and /tenants/other exist in Keycloak" || { fail "a declared subgroup was not created"; exit 1; }
-# the mappers: wait for the state (Keycloak lists three), never for Ready alone
-idm() { api GET /identity-provider/instances/upstream-oidc/mappers; }
-mappers_present() { [ "$(idm | jq 'length')" = 3 ]; }
-until_cmd 120 5 ready $IDPK "$(kc -n $NS get $IDPK -o jsonpath='{.items[0].metadata.name}')" || true
-until_cmd 120 5 mappers_present && pass "Keycloak holds three mappers on upstream-oidc" || { fail "mapper count in Keycloak: $(idm | jq -c '[.[].name]')"; kc -n $NS get $IDMK; exit 1; }
-
-step "render: two declared mappers and ONE generated ancestor mapper, in the cluster and in Keycloak"
-[ "$(kc -n $NS get $IDMK -o name | wc -l | tr -d ' ')" = 3 ] && pass "render: exactly three KeycloakIdentityProviderMapper objects" || fail "render: $(kc -n $NS get $IDMK -o name | wc -l) mapper objects"
-kc -n $NS get $IDMK -o json | jq -e '[.items[] | .spec.name] | sort | (.[0] | startswith("ancestor-tenants-")) and (.[1:] == ["team-a-to-group","team-b-to-group"])' >/dev/null \
-  && pass "render: the objects are team-a-to-group, team-b-to-group and ancestor-tenants-<hash>" || fail "render: mapper names $(kc -n $NS get $IDMK -o json | jq -c '[.items[].spec.name]')"
-idm | jq -e '.[] | select(.name | startswith("ancestor-tenants-")) | .identityProviderMapper == "oidc-advanced-group-idp-mapper" and .config.group == "/tenants" and .config.syncMode == "FORCE"
-   and .config["are.claim.values.regex"] == "true" and (.config.claims | fromjson) == [{"key":"groups","value":"^(team-a|team-b)$"}]' >/dev/null \
-  && pass "render: Keycloak holds the ancestor mapper: group /tenants, syncMode FORCE, regex true, claim groups ^(team-a|team-b)\$" || fail "render: the ancestor mapper in Keycloak is $(idm | jq -c '.[] | select(.name | startswith("ancestor-"))')"
+# the mappers: wait for the state (Keycloak lists them all), never for Ready alone
+idm() { api GET /identity-provider/instances/$1/mappers; }
+mappers_present() { [ "$(idm $1 | jq 'length')" = $2 ]; }
+step "render: per provider, two declared source mappers and ONE generated ancestor mapper, in the cluster and in Keycloak"
+for spec in upstream-oidc:3:oidc-advanced-group-idp-mapper:are.claim.values.regex:claims upstream-saml:6:saml-advanced-group-idp-mapper:are.attribute.values.regex:attributes; do
+  IFS=: read -r idp n mtype rxkey pairkey <<< "$spec"
+  until_cmd 120 5 mappers_present $idp $n && pass "$idp: Keycloak holds $n mappers" || { fail "$idp: mapper count in Keycloak: $(idm $idp | jq -c '[.[].name]')"; kc -n $NS get $IDMK; exit 1; }
+  [ "$(kc -n $NS get $IDMK -o json | jq --arg a $idp '[.items[] | select(.spec.alias == $a)] | length')" = $n ] && pass "render: $idp has exactly $n KeycloakIdentityProviderMapper objects" || fail "render: $idp object count differs"
+  kc -n $NS get $IDMK -o json | jq -e --arg a $idp '[.items[] | select(.spec.alias == $a) | .spec.name] | map(select(startswith("ancestor-"))) | length == 1 and (.[0] | startswith("ancestor-tenants-"))' >/dev/null \
+    && pass "render: $idp has exactly one generated mapper, ancestor-tenants-<hash>" || fail "render: $idp generated mappers: $(kc -n $NS get $IDMK -o json | jq -c --arg a $idp '[.items[] | select(.spec.alias == $a) | .spec.name]')"
+  idm $idp | jq -e --arg t $mtype --arg rk $rxkey --arg pk $pairkey '.[] | select(.name | startswith("ancestor-tenants-")) | .identityProviderMapper == $t and .config.group == "/tenants" and .config.syncMode == "FORCE"
+     and .config[$rk] == "true" and (.config[$pk] | fromjson) == [{"key":"groups","value":"^(team-a|team-b)$"}]' >/dev/null \
+    && pass "render: $idp: Keycloak holds the ancestor mapper: group /tenants, syncMode FORCE, regex true, groups ^(team-a|team-b)\$" || fail "render: $idp: the ancestor mapper in Keycloak is $(idm $idp | jq -c '.[] | select(.name | startswith("ancestor-"))')"
+done
 
 step "brokered sign-in: a browser's exchange, played with curl and one cookie jar"
 # The sign-in needs the portal client and the provider in Keycloak: wait for that state itself (a sign-in before the client exists is HTTP 400).
@@ -379,7 +446,7 @@ drive() { # drive USER -> RESULT=callback | loginerror | stuck ; CODE
   local user=$1 url method=GET logins=0 i code loc kind action jar hdr page body out
   jar=$WK/jar-$user-$RANDOM; hdr=$WK/hdr; page=$WK/page.html; body=$WK/body
   : > $jar; RESULT=stuck; LAST_PAGE_ERR=; CODE=
-  url="$LOCAL/realms/$REALM/protocol/openid-connect/auth?client_id=downstream-app&response_type=code&scope=openid&redirect_uri=$CALLBACK&kc_idp_hint=upstream-oidc&code_challenge=$CHALLENGE&code_challenge_method=S256"
+  url="$LOCAL/realms/$REALM/protocol/openid-connect/auth?client_id=downstream-app&response_type=code&scope=openid&redirect_uri=$CALLBACK&kc_idp_hint=$IDP&code_challenge=$CHALLENGE&code_challenge_method=S256"
   for i in $(seq 1 25); do
     if [ "$method" = POST ]; then
       code=$(curl -sS -b $jar -c $jar -o $page -D $hdr -w '%{http_code}' -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data-binary @$body "$url")
@@ -425,17 +492,22 @@ signin() { # signin USER WANT-JSON LABEL: the token's groups claim and the downs
   [ "$got" = "$want" ] && pass "signin: $label: $u token groups claim == $want" || fail "signin: $label: $u token groups claim is $got, want $want"
   [ "$mem" = "$want" ] && pass "signin: $label: $u downstream group membership == $want" || fail "signin: $label: $u membership is $mem, want $want"
 }
-signin u-a '["/tenants","/tenants/test"]' "team-a"
-signin u-b '["/tenants","/tenants/other"]' "team-b"
-signin u-c '[]' "control: upstream group team-c, which nothing maps"
-signin u-ext '[]' "anchor control: upstream group team-a-ext (the ancestor regex is anchored)"
-signin u-none '[]' "control: no upstream group"
-
-step "leave: removing the user from team-a upstream, then signing in again"
-signin u-rm '["/tenants","/tenants/test"]' "before removal: u-rm in team-a"
-c=$(uapi DELETE /users/$(uid u-rm)/groups/$(ugid team-a) -o /dev/null -w '%{http_code}')
-[ "$c" = 204 ] && [ "$(ugroups $(uid u-rm))" = '[]' ] && pass "leave: u-rm removed from team-a upstream (upstream groups [])" || fail "leave: removal HTTP $c, groups $(ugroups $(uid u-rm))"
-signin u-rm '[]' "after removal: u-rm signs in again (FORCE removes /tenants/test AND /tenants)"
+legs() { # legs PREFIX IDP LABEL: the sign-in assertions of one protocol
+  local p=$1; IDP=$2
+  step "$3: brokered sign-ins through $IDP"
+  signin $p-a '["/tenants","/tenants/test"]' "$3 team-a"
+  signin $p-b '["/tenants","/tenants/other"]' "$3 team-b"
+  signin $p-c '[]' "$3 control: upstream group team-c, which nothing maps"
+  signin $p-ext '[]' "$3 anchor control: upstream group team-a-ext (the ancestor regex is anchored)"
+  signin $p-none '[]' "$3 control: no upstream group"
+  step "$3 leave: removing the user from team-a upstream, then signing in again"
+  signin $p-rm '["/tenants","/tenants/test"]' "$3 before removal: $p-rm in team-a"
+  local c; c=$(uapi DELETE /users/$(uid $p-rm)/groups/$(ugid team-a) -o /dev/null -w '%{http_code}')
+  [ "$c" = 204 ] && [ "$(ugroups $(uid $p-rm))" = '[]' ] && pass "$3 leave: $p-rm removed from team-a upstream (upstream groups [])" || fail "$3 leave: removal HTTP $c, groups $(ugroups $(uid $p-rm))"
+  signin $p-rm '[]' "$3 after removal: $p-rm signs in again (FORCE removes /tenants/test AND /tenants)"
+}
+legs u upstream-oidc oidc
+legs s upstream-saml saml
 
 echo; echo "SUMMARY fails=$FAILS keycloak=$KCVER kog=$KOGV"
 exit $FAILS
