@@ -485,6 +485,9 @@ authn_login() { # authn_login USER -> AUTHN_CODE (HTTP), body in $WK/authn.json;
   AUTHN_CODE=$(curl -sS -o $WK/authn.json -w '%{http_code}' -H @$WK/authn-h "$AUTHN_LOCAL/oidc/login?name=$OIDCNAME")
   rm -f $WK/authn-h
 }
+AUTHN_OWN=krateo:principal:human
+# authn_idp_groups LIST-JSON WANT-JSON: LIST is exactly WANT plus the one group authn issues itself (compared as whole sorted lists)
+authn_idp_groups() { [ "$(echo "$1" | jq -c --arg o "$AUTHN_OWN" 'map(select(. != $o))')" = "$2" ] && echo "$1" | jq -e --arg o "$AUTHN_OWN" 'map(select(startswith("krateo:"))) == [$o]' >/dev/null; }
 authn_admit() { # authn_admit USER WANT-JSON
   local u=$1 want=$2 rg jg jwt
   authn_login $u
@@ -494,9 +497,11 @@ authn_admit() { # authn_admit USER WANT-JSON
   jwt=$(jq -r '.accessToken // empty' $WK/authn.json)
   if [ -n "$jwt" ]; then jg=$(claims "$jwt" | jq -c '(.groups // []) | sort'); seen authn-jwt "$u" "$jg"; else jg=none; fi
   echo "  authn admitted $u ($(jq -r '.user.username // "?"' $WK/authn.json)): status $AUTHN_CODE, result groups $rg, JWT groups $jg"
-  [ "$rg" = "$want" ] && pass "A6: authn admitted $u (200); the groups in its result == $want" || fail "A6: authn admitted $u but its result groups are $rg, want $want"
+  # authn adds its own reserved principal group (krateo:principal:human, bare by design: docs/configuration.md, oidcConfig.allowedGroups reserved names)
+  # to what it returns. The identity provider's groups are everything else; the added group must be exactly that one, so nothing else can hide here.
+  authn_idp_groups "$rg" "$want" && pass "A6: authn admitted $u (200); the groups in its result are $want plus authn's own $AUTHN_OWN" || fail "A6: authn admitted $u but its result groups are $rg, want $want plus $AUTHN_OWN"
   if [ "$jg" = none ]; then echo "  (authn's result carries no accessToken; JWT comparison not applicable)"
-  else [ "$jg" = "$want" ] && pass "A6: the groups in authn's JWT for $u == $want" || fail "A6: the groups in authn's JWT for $u are $jg, want $want"; fi
+  else authn_idp_groups "$jg" "$want" && pass "A6: the groups in authn's JWT for $u are $want plus authn's own $AUTHN_OWN" || fail "A6: the groups in authn's JWT for $u are $jg, want $want plus $AUTHN_OWN"; fi
 }
 authn_admit fp-admin '["/admins"]'
 authn_admit fp-dev '["/devs"]'
@@ -517,10 +522,13 @@ step "A5: no groups entry lacks a leading /"
 N=$(jq -s '[.[].groups[]] | length' $WK/seen.jsonl); SRC=$(jq -sr '[.[].src] | unique | join(",")' $WK/seen.jsonl)
 echo "groups lists read: $(jq -s length $WK/seen.jsonl) (sources $SRC), $N entries"
 jq -c '{src,user,groups}' $WK/seen.jsonl
-if [ "${N:-0}" -ge 8 ] && jq -s -e '[.[].groups[] | select(startswith("/") | not)] | length == 0' $WK/seen.jsonl >/dev/null; then
-  pass "A5: all $N groups entries of every token read here (id tokens, authn results and JWTs) start with /"
+# id tokens carry the realm's groups only: every entry starts with /. authn's own lists add authn's one reserved group (bare by design).
+if [ "${N:-0}" -ge 8 ] && jq -s -e --arg o "$AUTHN_OWN" '[.[] | select(.src == "idtoken") | .groups[] | select(startswith("/") | not)] == []
+    and [.[] | select(.src != "idtoken") | .groups[] | select(startswith("/") | not) | select(. != $o)] == []
+    and ([.[] | select(.src == "idtoken")] | length) >= 5 and ([.[] | select(.src != "idtoken")] | length) >= 8' $WK/seen.jsonl >/dev/null; then
+  pass "A5: all $N groups entries read here start with / (id tokens: every entry; authn results and JWTs: every entry but authn's own $AUTHN_OWN)"
 else
-  fail "A5: $N entries read; without a leading /: $(jq -sc '[.[].groups[] | select(startswith("/") | not)]' $WK/seen.jsonl)"
+  fail "A5: $N entries read; without a leading /: $(jq -sc '[.[] | {src, bare: [.groups[] | select(startswith("/") | not)]} | select(.bare | length > 0)]' $WK/seen.jsonl)"
 fi
 
 step "A8: the allowedGroups of every OIDCConfig the chart created are full paths only"
