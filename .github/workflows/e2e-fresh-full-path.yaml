@@ -1,0 +1,71 @@
+name: e2e-fresh-full-path
+
+# Kind end-to-end of a FRESH install in full-path mode: an empty cluster, the published stack (keycloak chart 0.11.0, keycloak-config-kog 0.27.0,
+# authn, snowplow, oasgen-provider, identity-lifecycle) and THIS chart from the working tree installed ONCE with groupsFullPath true and
+# groupsFullPathTransition false. Real browser sign-ins (a local admin, a local user in tenants and tenants/test, a brokered user from a second realm)
+# are read: each id_token groups claim must equal its full-path list exactly; authn admits the allowed users and refuses one in no allowed group
+# (HTTP 403, GroupNotAllowed); a control proves the comparison can fail. See hack/e2e/fresh-full-path.sh.
+# No secrets: Keycloak runs in the cluster and every credential is generated inside it.
+on:
+  pull_request:
+    paths:
+      - "helm/krateo-keycloak-realm/**"
+      - "hack/e2e/fresh-full-path.sh"
+      - "hack/e2e/form.py"
+      - "hack/e2e/fixtures/postgres.yaml"
+      - ".github/workflows/e2e-fresh-full-path.yaml"
+  workflow_dispatch:
+    inputs:
+      kog_version:
+        description: "keycloak-config-kog chart (>= 0.27.0: KeycloakSubGroup and the identity provider kinds)"
+        default: "0.27.0"
+      kc_chart:
+        description: "keycloak and keycloak-operator charts"
+        default: "0.11.0"
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: fresh install, groupsFullPath true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      # Installs the kind binary only; the script creates its own cluster with an explicit kubeconfig.
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: End-to-end
+        timeout-minutes: 40
+        env:
+          OUT: ${{ runner.temp }}/out
+          KC_CHART_VERSION: ${{ inputs.kc_chart || '0.11.0' }}
+          KOG_VERSION: ${{ inputs.kog_version || '0.27.0' }}
+          OASGEN_VERSION: "1.17.0"
+          AUTHN_VERSION: "0.74.0"
+          SNOWPLOW_VERSION: "1.12.93"
+          IDENTITY_LIFECYCLE_VERSION: "0.12.0"
+        run: hack/e2e/fresh-full-path.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
+
+      - name: Summary (verdicts only)
+        if: always()
+        run: |
+          {
+            echo "### fresh-full-path"
+            echo '```'
+            grep -hE '^(PASS|FAIL) |^SUMMARY|^Keycloak server|^groups lists' "$RUNNER_TEMP/e2e.log" 2>/dev/null || echo "no log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-fresh-full-path
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn
