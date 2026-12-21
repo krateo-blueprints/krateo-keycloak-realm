@@ -587,6 +587,86 @@ leading "/"; a value starting with "/" is a full path kept as is. */ -}}
 {{- if hasPrefix "/" . -}}{{ . }}{{- else -}}/{{ . }}{{- end -}}
 {{- end -}}
 
+{{- /* The canonical group-name helper of docs/groups-full-path.md, copied verbatim (hack/check-include-ancestors.py holds the copy equal to the doc's). */ -}}
+{{- define "groupName" -}}
+{{- $g := . -}}
+{{- if not (contains "/" $g) -}}
+{{- $g -}}
+{{- else -}}
+{{- $s := regexReplaceAll "[^a-z0-9-]+" (lower $g) "-" | trimAll "-" | trunc 40 | trimSuffix "-" -}}
+{{- printf "%s-%s" (default "g" $s) (sha256sum $g | trunc 8) -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* identityProviders[].mappers[].includeAncestors: the extra mappers that make a brokered user an explicit member of every ancestor of
+the groups its includeAncestors mappers name. Consumers match group strings exactly (RBAC Group subjects, deny lists, allowedGroups),
+so /tenants/test alone misses every grant bound to /tenants. Under syncMode FORCE an advanced group mapper whose claims do not match
+makes the user LEAVE its group, so two mappers naming one group fight and the result depends on their order: the ancestor is ONE mapper
+per (provider, ancestor), its regex the anchored union of the source values, generated from the same mapper list so it cannot drift.
+Input: dict "i" (provider index) "p" (the provider). Output: JSON list of mappers shaped like declared ones (name, type, syncMode,
+group, claims or attributes, regex), empty when no mapper sets includeAncestors. Every refusal fails the render naming the key. */ -}}
+{{- define "kr.idpAncestors" -}}
+{{- $p := .p -}}
+{{- $i := .i -}}
+{{- $anc := dict -}}
+{{- $order := list -}}
+{{- range $j, $m := ($p.mappers | default list) -}}
+{{- if eq (toString $m.includeAncestors) "true" -}}
+{{- $at := printf "identityProviders[%d].mappers[%d].includeAncestors (provider %q, mapper %q)" $i $j $p.alias $m.name -}}
+{{- if not (has $m.type (list "oidc-advanced-group-idp-mapper" "saml-advanced-group-idp-mapper")) -}}
+{{- fail (printf "%s is only for type oidc-advanced-group-idp-mapper or saml-advanced-group-idp-mapper, not %q: only an advanced group mapper selects on a claim or attribute value that an ancestor mapper can union" $at $m.type) -}}
+{{- end -}}
+{{- $segs := list -}}
+{{- if hasPrefix "/" ($m.group | default "") -}}{{- $segs = splitList "/" (trimPrefix "/" $m.group) -}}{{- end -}}
+{{- if lt (len $segs) 2 -}}
+{{- fail (printf "%s needs a mapper whose group is a full path of depth 2 or more (e.g. /tenants/test); group %q has no ancestor" $at ($m.group | default "")) -}}
+{{- end -}}
+{{- $pairs := ternary ($m.claims | default list) ($m.attributes | default list) (eq $m.type "oidc-advanced-group-idp-mapper") -}}
+{{- if ne (len $pairs) 1 -}}
+{{- fail (printf "%s needs exactly one %s pair, found %d: the ancestor's regex is the union of ONE source value per mapper" $at (ternary "claims" "attributes" (eq $m.type "oidc-advanced-group-idp-mapper")) (len $pairs)) -}}
+{{- end -}}
+{{- if eq (toString $m.regex) "true" -}}
+{{- fail (printf "%s needs regex not true: the source value must be a literal, since the ancestor's regex quotes it" $at) -}}
+{{- end -}}
+{{- $pair := first $pairs -}}
+{{- $sync := $m.syncMode | default "" -}}
+{{- range $k := untilStep 1 (len $segs) 1 -}}
+{{- $a := printf "/%s" (join "/" (slice $segs 0 $k)) -}}
+{{- if not (hasKey $anc $a) -}}
+{{- $_ := set $anc $a (dict "type" $m.type "key" $pair.key "sync" $sync "src" $m.name "values" (list)) -}}
+{{- $order = append $order $a -}}
+{{- end -}}
+{{- $e := get $anc $a -}}
+{{- if or (ne $e.type $m.type) (ne $e.key $pair.key) (ne $e.sync $sync) -}}
+{{- fail (printf "%s: mappers %q and %q share the ancestor %s but differ in type, claim/attribute key or syncMode (%s/%s/%s against %s/%s/%s); an ancestor is one mapper, so its sources must agree" $at $e.src $m.name $a $e.type $e.key $e.sync $m.type $pair.key $sync) -}}
+{{- end -}}
+{{- $_ := set $e "values" (append $e.values $pair.value) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $out := list -}}
+{{- range $a := ($order | sortAlpha) -}}
+{{- $e := get $anc $a -}}
+{{- $name := printf "ancestor-%s" (include "groupName" $a) -}}
+{{- range $m := ($p.mappers | default list) -}}
+{{- if eq $m.name $name -}}
+{{- fail (printf "identityProviders[%d].mappers: the generated ancestor mapper for %s is named %q (includeAncestors, sources: %s), which a declared mapper already uses; rename the declared mapper" $i $a $name $e.src) -}}
+{{- end -}}
+{{- if and $m.group (eq (include "kr.idpGroupPath" $m.group) $a) -}}
+{{- fail (printf "identityProviders[%d].mappers[%q].group targets %s, the ancestor that includeAncestors (mapper %q) already renders a mapper for. Under syncMode FORCE two mappers naming one group fight (a mapper whose claims do not match makes the user leave the group, so the result depends on their order). Remove this mapper: the generated one covers %s" $i $m.name $a $e.src $a) -}}
+{{- end -}}
+{{- end -}}
+{{- $vals := list -}}
+{{- range ($e.values | uniq | sortAlpha) -}}{{- $vals = append $vals (regexQuoteMeta .) -}}{{- end -}}
+{{- $gen := dict "name" $name "type" $e.type "group" $a "regex" true -}}
+{{- if $e.sync -}}{{- $_ := set $gen "syncMode" $e.sync -}}{{- end -}}
+{{- $pair := list (dict "key" $e.key "value" (printf "^(%s)$" (join "|" $vals))) -}}
+{{- $_ := set $gen (ternary "claims" "attributes" (eq $e.type "oidc-advanced-group-idp-mapper")) $pair -}}
+{{- $out = append $out $gen -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end -}}
+
 {{- /* identityProviders[]: every precondition fails the render, naming the key. Nothing runs for an empty list. */ -}}
 {{- define "kr.checkIdentityProviders" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
@@ -658,6 +738,7 @@ leading "/"; a value starting with "/" is a full path kept as is. */ -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- $_ := include "kr.idpAncestors" (dict "i" $i "p" $p) -}}
 {{- end -}}
 {{- end -}}
 

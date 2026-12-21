@@ -108,6 +108,8 @@ jobs:
           python3 hack/check-identity-providers.py
           # groups[].children: KeycloakSubGroup per child, full-path parents, keep + deletion policy, schema as a chain of definitions (no recursive $ref, no $defs: crdgen), every refusal with its message. Default render byte-identical to origin/main
           python3 hack/check-group-children.py
+          # identityProviders[].mappers[].includeAncestors: one generated mapper per (provider, ancestor), regex the anchored union of the sources, every refusal, invariant source value in every ancestor regex. Default render byte-identical to origin/main
+          python3 hack/check-include-ancestors.py
           # users[] usernames: a GroupMembership label is the raw username when it is a label value, else usernames.Bounded + the username annotation; KeycloakUser default names valid; byte-identical to 0.18.0 for label-safe usernames
           python3 hack/check-username-labels.py
           # NEGATIVE CONTROL: the same checks on the 0.18.0 chart must FAIL on the e-mail user's label, proving the gate catches the bug

@@ -139,6 +139,13 @@ removing one from values (or uninstalling) removes it from Keycloak and ends the
 users' federated links, not the users). A mapper's full-path `group` (`/tenants/sub`) must already exist in Keycloak, since
 nothing here creates subgroups; otherwise sign-ins through that mapper fail.
 
+A mapper into a subgroup (`/tenants/test`) puts the user in that group only, but consumers match group strings exactly, so a grant bound
+to `/tenants` misses them. `includeAncestors: true` on the mapper (default `false`) adds ONE generated mapper per provider and ancestor
+(`ancestor-tenants-<hash>`, group `/tenants`, regex `^(team-a|team-b)$` of the source values, sorted and escaped) from the same list, so it
+cannot drift. It has to be a single mapper because under `syncMode: FORCE` a mapper whose claims do not match makes the user leave its group:
+two mappers naming one group fight. The render fails for anything that would break that (see `values.yaml`), including a declared mapper that
+targets the ancestor itself.
+
 Group membership by mapper is re-applied at every sign-in only with `syncMode: FORCE`. Brokering does not end a downstream
 session when the upstream user is removed or disabled; bound sessions with the realm's SSO timeouts.
 
