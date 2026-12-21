@@ -286,7 +286,11 @@ identityLifecycle:
   baseURL: $KC_URL
 users:
   # The first administrator: no password anywhere in values; it sets one through "Forgot password?" (step "the first administrator").
+  # firstName and lastName are declared: Keycloak 26's default user profile requires them, and without them the first sign-in after the reset stops at
+  # an update-profile page (measured in an earlier run of this test: "Please specify this field").
   - username: fp-admin
+    firstName: Full
+    lastName: Admin
     email: fp-admin@example.com
     emailVerified: true
     groups:
