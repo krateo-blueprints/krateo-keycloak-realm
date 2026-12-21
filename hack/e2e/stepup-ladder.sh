@@ -340,6 +340,99 @@ hm install identity-lifecycle ./identity-lifecycle-$ILV.tgz -n $NS \
   && pass "identity-lifecycle $ILV (secretRefs: identity-lifecycle-idp)" || { fail "identity-lifecycle chart"; tail $WK/il2.log; exit 1; }
 kc -n $NS rollout status deploy/identity-lifecycle-controller --timeout=300s >/dev/null && pass "identity-lifecycle controller Ready" || { fail "identity-lifecycle controller not Ready"; kc -n $NS get pods; kc -n $NS logs deploy/identity-lifecycle-controller --tail=40; exit 1; }
 
+step "realm.smtp.credentialsSecret.externalSecret: (1) from nothing, (2) taking over a hand-made Secret (ESO $ESOV, kubernetes provider; values never printed)"
+# The source: one Secret in this namespace read through a SecretStore of ESO's kubernetes provider (no external service).
+printf '%s\n' "user=$(openssl rand -hex 8)" "pass=$(openssl rand -hex 16)" | kc -n $NS create secret generic smtp-es-src --from-env-file=/dev/stdin >/dev/null \
+  && pass "ESO source Secret smtp-es-src created" || { fail "ESO source Secret"; exit 1; }
+kc -n $NS apply -f - >/dev/null <<YAML && pass "SecretStore smtp-es-store (kubernetes provider) and its RBAC applied" || { fail "SecretStore smtp-es-store"; exit 1; }
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: smtp-es-reader}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: smtp-es-reader}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [smtp-es-src]
+    verbs: [get, list, watch]
+  - apiGroups: [authorization.k8s.io]
+    resources: [selfsubjectrulesreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: smtp-es-reader}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: smtp-es-reader}
+subjects:
+  - {kind: ServiceAccount, name: smtp-es-reader, namespace: $NS}
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata: {name: smtp-es-store}
+spec:
+  provider:
+    kubernetes:
+      remoteNamespace: $NS
+      server:
+        caProvider: {type: ConfigMap, name: kube-root-ca.crt, key: ca.crt}
+      auth:
+        serviceAccount: {name: smtp-es-reader}
+YAML
+waitfor 60 kc -n $NS wait --for=condition=Ready secretstore/smtp-es-store --timeout=5s && pass "SecretStore smtp-es-store Ready" || { fail "SecretStore not Ready"; kc -n $NS get secretstore smtp-es-store -o jsonpath='{.status.conditions}'; }
+# A value of a Secret key, compared without printing it.
+sv() { kc -n $NS get secret "$1" -o json | jq -r --arg k "$2" '.data[$k] // empty' ; }
+same() { [ -n "$(sv "$1" "$2")" ] && [ "$(sv "$1" "$2")" = "$(sv "$3" "$4")" ]; }
+smtp_es_values() { # name  [extra --set ...]; basic auth to mailpit, the credentials Secret named $1
+  local n=$1; shift
+  cat > $WK/$n.yaml <<YAML
+realm:
+  smtp:
+    enabled: true
+    host: mailpit.$NS.svc.cluster.local
+    port: "1025"
+    from: keycloak@example.test
+    auth: "true"
+    starttls: "false"
+    ssl: "false"
+    authType: basic
+    credentialsSecret:
+      name: $n
+YAML
+}
+ES_SET=(--set realm.smtp.credentialsSecret.externalSecret.enabled=true --set realm.smtp.credentialsSecret.externalSecret.secretStoreRef.kind=SecretStore
+  --set realm.smtp.credentialsSecret.externalSecret.secretStoreRef.name=smtp-es-store
+  --set realm.smtp.credentialsSecret.externalSecret.username.key=smtp-es-src --set realm.smtp.credentialsSecret.externalSecret.username.property=user
+  --set realm.smtp.credentialsSecret.externalSecret.password.key=smtp-es-src --set realm.smtp.credentialsSecret.externalSecret.password.property=pass
+  --set realm.smtp.credentialsSecret.externalSecret.refreshInterval=10s)
+# (1) from nothing: no Secret exists; the chart renders the ExternalSecret; the Secret appears with the right keys; the realm is Ready.
+smtp_es_values smtp-es-new
+theme_realm smtp-es-new smtpes1 -f $WK/smtp-es-new.yaml "${ES_SET[@]}"
+waitfor 60 kc -n $NS get secret smtp-es-new && pass "(1) Secret smtp-es-new produced by ESO" || { fail "(1) Secret smtp-es-new missing"; kc -n $NS get externalsecret smtp-es-new -o jsonpath='{.status.conditions}'; }
+[ "$(kc -n $NS get secret smtp-es-new -o json | jq -c '.data|keys')" = '["password","username"]' ] && pass "(1) the Secret has exactly the keys username and password (authType basic)" || fail "(1) unexpected keys in smtp-es-new"
+same smtp-es-new username smtp-es-src user && same smtp-es-new password smtp-es-src pass && pass "(1) the values equal the source's (compared, not printed)" || fail "(1) values differ from the source"
+kc -n $NS get secret smtp-es-new -o json | jq -e '[.metadata.ownerReferences[]?|select(.kind=="ExternalSecret")]|length==1' >/dev/null && pass "(1) the Secret is owned by the ExternalSecret" || fail "(1) no ExternalSecret owner reference"
+kc -n $NS get externalsecret smtp-es-new -o json | jq -e '.metadata.annotations["helm.sh/resource-policy"]=="keep"' >/dev/null && pass "(1) the ExternalSecret carries helm.sh/resource-policy: keep" || fail "(1) no keep annotation"
+# control: a different source value is not equal (the comparison can fail)
+printf 'other-%s' "$(openssl rand -hex 8)" | kc -n $NS create secret generic smtp-es-ctl --from-file=user=/dev/stdin >/dev/null
+same smtp-es-ctl user smtp-es-src user && fail "(1) control: a different value compared equal" || pass "(1) control: the comparison tells a different value apart"
+# (2) takeover: a hand-made Secret with other values exists first; the release runs with the option OFF (realm Ready on it),
+# then the option is switched on with helm upgrade.
+{ printf 'username=hand-%s\n' "$(openssl rand -hex 8)"; printf 'password=hand-%s\n' "$(openssl rand -hex 16)"; } | kc -n $NS create secret generic smtp-es-take --from-env-file=/dev/stdin >/dev/null \
+  && pass "(2) hand-made Secret smtp-es-take created" || { fail "(2) hand-made Secret"; exit 1; }
+UID0=$(kc -n $NS get secret smtp-es-take -o jsonpath='{.metadata.uid}')
+smtp_es_values smtp-es-take
+theme_realm smtp-es-take smtpes2 -f $WK/smtp-es-take.yaml
+same smtp-es-take username smtp-es-src user && fail "(2) the hand-made Secret already equals the source" || pass "(2) before: the hand-made values differ from the source"
+hm upgrade smtp-es-take $WK/chart-on -n $NS --reuse-values "${ES_SET[@]}" > $WK/smtp-es-take-up.log 2>&1 \
+  && pass "(2) helm upgrade with externalSecret.enabled" || { fail "(2) upgrade"; tail -20 $WK/smtp-es-take-up.log; }
+waitfor 60 same smtp-es-take username smtp-es-src user && same smtp-es-take password smtp-es-src pass && pass "(2) the Secret now holds the source's values" || { fail "(2) the Secret was not updated"; kc -n $NS get externalsecret smtp-es-take -o jsonpath='{.status.conditions}'; }
+[ "$(kc -n $NS get secret smtp-es-take -o jsonpath='{.metadata.uid}')" = "$UID0" ] && pass "(2) same Secret UID (updated in place, not recreated)" || fail "(2) the Secret was recreated"
+kc -n $NS get secret smtp-es-take -o json | jq -e '[.metadata.ownerReferences[]?|select(.kind=="ExternalSecret")]|length==1' >/dev/null && pass "(2) the owner reference is set" || fail "(2) no owner reference after takeover"
+waitfor 60 kc -n $NS wait --for=condition=Ready keycloakrealm.keycloak.ogen.krateo.io/smtpes2 --timeout=5s && pass "(2) realm smtpes2 still Ready" || { fail "(2) realm not Ready after takeover"; dump_crs keycloakrealm.keycloak.ogen.krateo.io; }
+waitfor 60 kc -n $NS wait --for=condition=Ready keycloakrealm.keycloak.ogen.krateo.io/smtpes1 --timeout=5s && pass "(1) realm smtpes1 Ready" || { fail "(1) realm not Ready"; dump_crs keycloakrealm.keycloak.ogen.krateo.io; }
+
 step "port-forwards, acceptance"
 pf() { while true; do kc port-forward "$@" >/dev/null 2>&1; sleep 1; done; }
 pf -n keycloak-system svc/keycloak-service 18080:8080 &

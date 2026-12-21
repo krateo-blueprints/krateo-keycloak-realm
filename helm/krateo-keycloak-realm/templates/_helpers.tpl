@@ -452,6 +452,41 @@ above, and an entry "/krateo:x" (what groupsFullPath would render) is refused as
 {{- fail "realm.smtp.authType token needs realm.smtp.auth \"true\"" -}}
 {{- end -}}
 {{- end -}}
+{{- /* The optional ExternalSecret that produces the credentials Secret: every precondition fails the render, naming the key. */ -}}
+{{- $se := $v.realm.smtp.credentialsSecret.externalSecret | default dict -}}
+{{- if $se.enabled -}}
+{{- $sp := "realm.smtp.credentialsSecret.externalSecret" -}}
+{{- if not $v.realm.smtp.enabled -}}
+{{- fail (printf "%s.enabled needs realm.smtp.enabled: there is no SMTP credentials Secret to produce" $sp) -}}
+{{- end -}}
+{{- if ne ($v.realm.smtp.auth | toString) "true" -}}
+{{- fail (printf "%s.enabled needs realm.smtp.auth \"true\": with auth off no credentials Secret is used" $sp) -}}
+{{- end -}}
+{{- if not (dig "secretStoreRef" "name" "" $se) -}}
+{{- fail (printf "%s.secretStoreRef.name is required when %s.enabled" $sp $sp) -}}
+{{- end -}}
+{{- if not (has (dig "secretStoreRef" "kind" "ClusterSecretStore" $se) (list "ClusterSecretStore" "SecretStore")) -}}
+{{- fail (printf "%s.secretStoreRef.kind must be ClusterSecretStore or SecretStore" $sp) -}}
+{{- end -}}
+{{- $secretField := ternary "clientSecret" "password" (eq $v.realm.smtp.authType "token") -}}
+{{- range $f := list "username" $secretField -}}
+{{- if not (dig $f "key" "" $se) -}}
+{{- if eq $f "username" -}}
+{{- fail (printf "%s.username.key is required: the remote key of the SMTP user, written under credentialsSecret.userKey" $sp) -}}
+{{- end -}}
+{{- fail (printf "%s.%s.key is required when realm.smtp.authType is %s: the remote key of the %s" $sp $f $v.realm.smtp.authType (ternary "OAuth2 client secret" "SMTP password" (eq $f "clientSecret"))) -}}
+{{- end -}}
+{{- end -}}
+{{- range $f := list "username" "password" "clientSecret" -}}
+{{- if and (dig $f "property" "" $se) (not (dig $f "key" "" $se)) -}}
+{{- fail (printf "%s.%s.property is set without %s.%s.key: a property alone names nothing" $sp $f $sp $f) -}}
+{{- end -}}
+{{- end -}}
+{{- $esApi := "external-secrets.io/v1/ExternalSecret" -}}
+{{- if not ($.Capabilities.APIVersions.Has $esApi) -}}
+{{- fail (printf "%s.enabled needs the kind ExternalSecret (%s), which this cluster does not serve: install the External Secrets Operator (a release serving external-secrets.io/v1) first. For an offline render (helm template) pass --api-versions %s" $sp $esApi $esApi) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{- /* A confidential client's secret, generated ONCE by External Secrets Operator into a Secret.
