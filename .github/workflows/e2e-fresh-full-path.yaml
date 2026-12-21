@@ -5,7 +5,7 @@ name: e2e-fresh-full-path
 # groupsFullPathTransition false. Real browser sign-ins (a local admin, a local user in tenants and tenants/test, a brokered user from a second realm)
 # are read: each id_token groups claim must equal its full-path list exactly; authn admits the allowed users and refuses one in no allowed group
 # (HTTP 403, GroupNotAllowed); a control proves the comparison can fail. See hack/e2e/fresh-full-path.sh.
-# No secrets: Keycloak runs in the cluster and every credential is generated inside it.
+# No secrets: Keycloak runs in the cluster and every credential is generated inside it (the mail sink too).
 on:
   pull_request:
     paths:
