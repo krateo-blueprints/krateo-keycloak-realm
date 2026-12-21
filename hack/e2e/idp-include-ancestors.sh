@@ -367,6 +367,11 @@ idm | jq -e '.[] | select(.name | startswith("ancestor-tenants-")) | .identityPr
   && pass "render: Keycloak holds the ancestor mapper: group /tenants, syncMode FORCE, regex true, claim groups ^(team-a|team-b)\$" || fail "render: the ancestor mapper in Keycloak is $(idm | jq -c '.[] | select(.name | startswith("ancestor-"))')"
 
 step "brokered sign-in: a browser's exchange, played with curl and one cookie jar"
+# The sign-in needs the portal client and the provider in Keycloak: wait for that state itself (a sign-in before the client exists is HTTP 400).
+client_present() { [ "$(api GET "/clients?clientId=downstream-app" | jq 'length')" = 1 ]; }
+idp_present() { [ "$(api GET /identity-provider/instances/upstream-oidc | jq -r .alias)" = upstream-oidc ]; }
+until_cmd 120 5 client_present && pass "the client downstream-app exists in Keycloak" || { fail "client downstream-app never appeared"; kc -n $NS get keycloakclient.keycloak.ogen.krateo.io; exit 1; }
+until_cmd 60 5 idp_present && pass "the identity provider upstream-oidc exists in Keycloak" || { fail "provider never appeared"; exit 1; }
 VERIFIER=$(openssl rand -hex 32); CHALLENGE=$(printf %s "$VERIFIER" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
 pub2local() { local u=${1//$KC_PUBLIC_URL/$LOCAL}; echo "${u//$UPSTREAM_URL/$LOCAL}"; }
 trace_url() { echo "$1" | sed -E 's#\?.*##'; }
