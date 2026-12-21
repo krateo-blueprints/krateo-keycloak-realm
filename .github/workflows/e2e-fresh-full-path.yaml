@@ -12,6 +12,8 @@ on:
       - "helm/krateo-keycloak-realm/**"
       - "hack/e2e/fresh-full-path.sh"
       - "hack/e2e/form.py"
+      - "hack/e2e/first-admin-reset.py"
+      - "hack/e2e/fixtures/mailpit.yaml"
       - "hack/e2e/fixtures/postgres.yaml"
       - ".github/workflows/e2e-fresh-full-path.yaml"
   workflow_dispatch:
@@ -50,7 +52,7 @@ jobs:
           OASGEN_VERSION: "1.17.0"
           AUTHN_VERSION: "0.74.0"
           SNOWPLOW_VERSION: "1.12.93"
-          IDENTITY_LIFECYCLE_VERSION: "0.12.0"
+          IDENTITY_LIFECYCLE_VERSION: "0.18.0"
         run: hack/e2e/fresh-full-path.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
 
       - name: Summary (verdicts only)

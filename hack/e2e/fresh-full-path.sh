@@ -17,9 +17,16 @@
 #       allowed group at authn: HTTP 403, reason Forbidden, cause GroupNotAllowed
 #   A7  control: the real admin claim compared with the bare form ["admins"] MUST mismatch (the comparison can fail)
 #   A8  the allowedGroups of every OIDCConfig the chart created are full paths only
+# authn adds its own marker group krateo:principal:human to a human's result and JWT: by design (the krateo: prefix is reserved for authn, and the chart
+# refuses it in allowedGroups). A6 therefore expects the full paths PLUS exactly that marker, as whole sorted lists (any other extra entry fails); A5 requires
+# every entry of a KEYCLOAK token to start with "/" without exception, and of authn's lists every entry but that marker; the A5 control shows no Keycloak
+# token holds a krateo: entry, so the marker cannot come from the identity provider.
+# The first administrator (R0..R3, then A2): declared only in users[] (no password anywhere in values), with the realm's smtp pointing at a mailpit sink.
+#   R1 a sign-in attempt before anything fails; R2 Forgot password? delivers exactly one mail; R3 the emailed link lets the user set a password with no
+#   administrator and no Admin API call (the only Admin API use for this user is a read of its credentials list, R0); then A2 is that user's sign-in.
 # Every credential is generated inside this script and never printed; JWT payloads are decoded here and only groups and subjects are printed.
 set -uo pipefail
-OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.74.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.11.0} KOGV=${KOG_VERSION:-0.27.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.12.0} ESOV=${ESO_VERSION:-2.15.0}
+OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.74.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.11.0} KOGV=${KOG_VERSION:-0.27.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CHART=$ROOT/helm/krateo-keycloak-realm
@@ -215,10 +222,25 @@ mkuser() { # mkuser NAME GROUP
 mkuser up-test team-a; mkuser up-other team-b
 [ "$(uapi GET /users/$(uid up-test)/groups | jq -c '[.[].name]')" = '["team-a"]' ] && pass "upstream users: up-test in team-a, up-other in team-b" || fail "upstream users' groups differ"
 
+step "mail sink (mailpit): the realm's smtp points at it"
+kc -n $NS apply -f $HERE/fixtures/mailpit.yaml >/dev/null
+kc -n $NS rollout status deploy/mailpit --timeout=300s >/dev/null && pass "mailpit" || { fail "mailpit"; kc -n $NS logs deploy/mailpit --tail=30 2>&1; exit 1; }
+pf -n $NS svc/mailpit 18025:8025 & PF_PIDS+=($!)
+waitfor 24 curl -fsS http://127.0.0.1:18025/api/v1/messages && pass "port-forward serves the mail sink" || { fail "port-forward mailpit"; exit 1; }
+
 step "ONE helm install of THIS chart: groupsFullPath true, groupsFullPathTransition false, from an empty realm"
 cat > $WK/fp-values.yaml <<YAML
 realm:
   name: $REALM
+  resetPasswordAllowed: true
+  smtp:
+    enabled: true
+    host: mailpit.$NS.svc.cluster.local
+    port: "1025"
+    from: keycloak@example.com
+    auth: "false"
+    starttls: "false"
+    ssl: "false"
 configuration:
   name: keycloak-admin
 userProfile:
@@ -263,9 +285,8 @@ identityLifecycle:
   enabled: true
   baseURL: $KC_URL
 users:
+  # The first administrator: no password anywhere in values; it sets one through "Forgot password?" (step "the first administrator").
   - username: fp-admin
-    firstName: Full
-    lastName: Admin
     email: fp-admin@example.com
     emailVerified: true
     groups:
@@ -390,6 +411,7 @@ dn_groups() { api GET "/users/$(dn_uid "$1")/groups" | jq -c '[.[].path] | sort'
 # the local users' passwords are fixtures set through the admin API (the chart renders no credential)
 for u in fp-admin fp-dev fp-tenant; do
   until_cmd 60 5 have_user $u || { fail "user $u is not in Keycloak"; exit 1; }
+  [ $u = fp-admin ] && continue  # the first administrator gets no password from this script (below)
   gen > $WK/pw-$u
   c=$(jq -n --rawfile v $WK/pw-$u '{type:"password",temporary:false,value:$v}' | api PUT /users/$(dn_uid $u)/reset-password --data-binary @- -o /dev/null -w '%{http_code}')
   [ "$c" = 204 ] && echo "password set for $u" || fail "password for $u: HTTP $c"
@@ -461,7 +483,21 @@ token_check() { # token_check ID USER WANT-JSON LABEL: a fresh browser sign-in, 
   TOKEN_GOT=$got
 }
 IDP=
-token_check A2 fp-admin '["/admins"]' "local admin, real browser sign-in"; ADMIN_GOT=$TOKEN_GOT
+step "the first administrator: no credential, then Forgot password? -> mail -> new password, no Admin API call"
+# read-only look (Admin API GET), the only Admin API use for fp-admin: the user has no credential at all
+[ "$(api GET /users/$(dn_uid fp-admin)/credentials | jq length)" = 0 ] && pass "R0: fp-admin has no credential in Keycloak" || fail "R0: fp-admin already has a credential"
+gen > $WK/pw-fp-admin   # a guess at a password: there is none to know
+drive fp-admin
+[ "$RESULT" = loginerror ] && pass "R1: before anything else, a sign-in attempt for fp-admin fails (login page answers invalid credentials: $LAST_PAGE_ERR)" || fail "R1: a sign-in attempt for fp-admin ended RESULT=$RESULT, want loginerror"
+rm -f $WK/pw-fp-admin
+LOCAL=$LOCAL PUBLIC=$KC_PUBLIC_URL REALM=$REALM CLIENT=$CLIENT REDIRECT=$CALLBACK MAIL=http://127.0.0.1:18025 RESET_USER=fp-admin RESET_EMAIL=fp-admin@example.com PWFILE=$WK/pw-fp-admin \
+  python3 -I -u "$HERE/first-admin-reset.py" > $WK/reset.out 2>&1; cat $WK/reset.out
+grep -qx 'link_on_login_page=yes' $WK/reset.out && pass "R2: the realm's sign-in page offers Forgot password?" || fail "R2: no Forgot password? link on the sign-in page"
+grep -qx 'mails=1' $WK/reset.out && pass "R2: Forgot password? for fp-admin delivered exactly one mail to the sink (fp-admin@example.com)" || fail "R2: mails to the sink: $(grep '^mails=' $WK/reset.out)"
+grep -qx 'link_found=yes' $WK/reset.out && grep -qx 'link_host=keycloak.example.com' $WK/reset.out && pass "R3: the mail holds a reset link on host keycloak.example.com (the realm's public host; link and token not printed)" || fail "R3: no reset link in the mail on keycloak.example.com"
+grep -qx 'password_form=yes' $WK/reset.out && [ -s $WK/pw-fp-admin ] && pass "R3: following the emailed link led to a new-password form, submitted by the user (no administrator, no Admin API call)" || fail "R3: the emailed link did not lead to a password form"
+IDP=
+token_check A2 fp-admin '["/admins"]' "local admin (first administrator, password set through Forgot password?), real browser sign-in"; ADMIN_GOT=$TOKEN_GOT
 token_check A2 fp-dev '["/devs"]' "local dev"
 token_check A3 fp-tenant '["/tenants","/tenants/test"]' "local user in tenants and tenants/test"
 IDP=upstream-oidc
@@ -522,6 +558,8 @@ step "A5: no groups entry lacks a leading /"
 N=$(jq -s '[.[].groups[]] | length' $WK/seen.jsonl); SRC=$(jq -sr '[.[].src] | unique | join(",")' $WK/seen.jsonl)
 echo "groups lists read: $(jq -s length $WK/seen.jsonl) (sources $SRC), $N entries"
 jq -c '{src,user,groups}' $WK/seen.jsonl
+jq -s -e '[.[] | select(.src == "idtoken") | .groups[] | select(startswith("krateo:"))] == []' $WK/seen.jsonl >/dev/null \
+  && pass "A5 control: no Keycloak token entry starts with krateo: (the marker below comes from authn, not from the identity provider)" || fail "A5 control: a Keycloak token carries a krateo: entry: $(jq -sc '[.[] | select(.src == "idtoken") | .groups[] | select(startswith("krateo:"))]' $WK/seen.jsonl)"
 # id tokens carry the realm's groups only: every entry starts with /. authn's own lists add authn's one reserved group (bare by design).
 if [ "${N:-0}" -ge 8 ] && jq -s -e --arg o "$AUTHN_OWN" '[.[] | select(.src == "idtoken") | .groups[] | select(startswith("/") | not)] == []
     and [.[] | select(.src != "idtoken") | .groups[] | select(startswith("/") | not) | select(. != $o)] == []
