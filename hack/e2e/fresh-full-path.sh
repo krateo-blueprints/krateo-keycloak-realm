@@ -329,6 +329,7 @@ hm get values $REL -n $NS -o json | jq -e '.groupsFullPath == true and .groupsFu
 step "identity-lifecycle $ILV controller (reads the Secret the chart's ExternalSecret mints) and the memberships of fp-tenant"
 waitfor 60 kc -n $NS get secret identity-lifecycle-idp && pass "identity-lifecycle-idp Secret exists (ESO)" || { fail "identity-lifecycle-idp Secret missing"; kc -n $NS get externalsecret; exit 1; }
 hm install identity-lifecycle ./identity-lifecycle-$ILV.tgz -n $NS \
+  --set groupMemberships.kog.configurationRef.name=keycloak-admin --set groupMemberships.kog.configurationRef.namespace=$NS \
   --set "identityProvider.secretRefs[0].namespace=$NS" --set "identityProvider.secretRefs[0].name=identity-lifecycle-idp" > $WK/il2.log 2>&1 \
   && pass "identity-lifecycle $ILV (secretRefs: identity-lifecycle-idp)" || { fail "identity-lifecycle chart"; tail $WK/il2.log; exit 1; }
 kc -n $NS rollout status deploy/identity-lifecycle-controller --timeout=300s >/dev/null && pass "identity-lifecycle controller Ready" || { fail "identity-lifecycle controller not Ready"; kc -n $NS get pods; kc -n $NS logs deploy/identity-lifecycle-controller --tail=40; exit 1; }
