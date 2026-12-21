@@ -334,6 +334,28 @@ identityProviders: []
 #          - key: groups
 #            value: team-a
 #        regex: false              # are the claim/attribute values regular expressions (default false)
+#      - name: team-a-to-subgroup  # includeAncestors: also make the user an EXPLICIT member of every ancestor of `group`
+#        type: oidc-advanced-group-idp-mapper
+#        syncMode: FORCE
+#        group: /tenants/test      # ancestors: /tenants. (/a/b/c has /a and /a/b.)
+#        includeAncestors: true    # optional, default false
+#        claims:
+#          - key: groups
+#            value: team-a
+#        # Why: consumers match group strings EXACTLY (Kubernetes RBAC Group subjects, deny lists, authn allowedGroups), so a user
+#        # only in /tenants/test misses every grant bound to /tenants. Why not write that mapper by hand: it duplicates the team
+#        # list and drifts. So the chart renders ONE extra (one source, so it cannot drift from the subgroup mappers; fail closed, so a
+#        # source removed from values drops its value from the ancestor). It is one mapper per (provider, ancestor), from this same list: name "ancestor-<groupName of the path>", the same type, claim
+#        # (or attribute) key and syncMode, group = the ancestor, regex true, value ^(v1|v2|...)$ (the source values of every
+#        # includeAncestors mapper below that ancestor, sorted, deduplicated, regex-escaped). Deletion policy and labels as every mapper.
+#        # The render FAILS (naming identityProviders[i].mappers[j].includeAncestors) unless the mapper is an
+#        # oidc-advanced-group-idp-mapper or saml-advanced-group-idp-mapper with a full-path group of depth 2 or more, exactly one
+#        # claims (oidc) or attributes (saml) pair and regex not true; and when sources sharing an ancestor differ in type, key or
+#        # syncMode, when the generated name is already a declared mapper's, or when a declared mapper of the provider targets an
+#        # ancestor this provider generates. Mappers naming one group OR together (Keycloak 26, AbstractClaimToGroupMapper
+#        # updateBrokeredUser and AbstractAttributeToGroupMapper skip a group another mapper assigned, hasMapperAssignedGroup), so such
+#        # a mapper would be a second, hidden path into the ancestor that the generated mapper does not show: put the value in an
+#        # includeAncestors mapper into a subgroup instead. A provider without includeAncestors may still map /tenants as before.
 #      - name: group-from-attribute
 #        type: saml-advanced-group-idp-mapper
 #        group: tenants

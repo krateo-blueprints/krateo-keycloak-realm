@@ -9,6 +9,21 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-21 — `identityProviders[].mappers[].includeAncestors`
+
+**Why.** Consumers match group strings exactly (RBAC Group subjects, deny lists, authn `allowedGroups`), so a brokered user mapped into `/tenants/test`
+must also be an explicit member of `/tenants`. Writing that mapper by hand duplicates the team list and drifts. One generated mapper is one source (no drift) and fails closed (a source removed
+from values drops its value from the ancestor). Mappers on one group OR together in Keycloak 26 (`AbstractClaimToGroupMapper.updateBrokeredUser` skips a
+group another mapper assigned), so a declared mapper on a generated ancestor would be a second, hidden path into it and is refused.
+
+**What.** `includeAncestors` (boolean, default `false`) on an `oidc-` or `saml-advanced-group-idp-mapper` renders, per provider and ancestor, ONE extra mapper
+(`ancestor-<groupName>`, regex `^(v1|v2|...)$` of the sources' values, sorted, deduplicated, `regexQuoteMeta`-escaped), generated from the same mapper list. Refused,
+naming `identityProviders[i].mappers[j].includeAncestors`: another type, a group of depth 1, not exactly one claims/attributes pair, `regex: true`, sources
+sharing an ancestor that disagree on type, key or syncMode, a name collision, a declared mapper on the ancestor. The canonical `groupName` helper
+(docs/groups-full-path.md) is now also in this chart.
+
+**Upgrading.** Nothing renders differently without the key (`hack/check-include-ancestors.py` compares with origin/main, with a positive control; `hack/e2e/idp-include-ancestors.sh` signs users in through a real upstream realm).
+
 ## 2026-12-20 — `publicClients[]`: public clients for native and command-line apps
 
 **Why.** A native or command-line app signs users in through the system browser (authorization code + PKCE, a loopback redirect) and needs

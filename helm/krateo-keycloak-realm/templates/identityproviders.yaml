@@ -6,7 +6,7 @@
      into groups. Removing one from values (or uninstalling) must end that trust and grant in Keycloak, not leave the CR gone and
      the object active forever. Deleting a provider in Keycloak removes users' federated links, not the users. The client secret
      is a reference only (spec.clientSecretRef); the KOG reads the Secret and writes it to Keycloak. */}}
-{{- range $p := $v.identityProviders }}
+{{- range $i, $p := $v.identityProviders }}
 {{- $cfg := dict }}
 {{- $typed := dict "oidc" (list "clientId" "clientAuthMethod" "issuer" "authorizationUrl" "tokenUrl" "jwksUrl" "userInfoUrl" "logoutUrl" "defaultScope" "validateSignature" "useJwksUrl" "pkceEnabled" "backchannelSupported") "saml" (list "entityId" "idpEntityId" "singleSignOnServiceUrl" "singleLogoutServiceUrl" "signingCertificate" "validateSignature" "wantAuthnRequestsSigned" "wantAssertionsSigned" "wantAssertionsEncrypted" "postBindingAuthnRequest" "postBindingResponse" "nameIDPolicyFormat" "principalType" "backchannelSupported") }}
 {{- $block := index $p $p.providerId | default dict }}
@@ -51,7 +51,8 @@ spec:
   config:
     {{- toYaml $cfg | nindent 4 }}
   {{- end }}
-{{- range $m := $p.mappers }}
+{{- /* includeAncestors: the generated ancestor mappers render exactly like declared ones (kr.idpAncestors) */}}
+{{- range $m := concat ($p.mappers | default list) (include "kr.idpAncestors" (dict "i" $i "p" $p) | fromJsonArray) }}
 {{- $mc := dict }}
 {{- range $k, $val := ($m.config | default dict) }}{{- $_ := set $mc $k ($val | toString) }}{{- end }}
 {{- with $m.syncMode }}{{- $_ := set $mc "syncMode" . }}{{- end }}
