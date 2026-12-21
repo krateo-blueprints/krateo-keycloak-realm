@@ -9,6 +9,14 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — `realm.smtp.token.scope` has no default (was a Microsoft URL)
+
+**Why.** The default `https://outlook.office365.com/.default` was one mail provider's scope in a provider-neutral chart; any other provider's token mode would silently send Microsoft's scope.
+
+**What.** `realm.smtp.token.scope` now defaults to `""` and is required when `realm.smtp.enabled` and `authType` is `token`; the render is refused, naming `realm.smtp.token.scope`. (`token.url` and `token.clientId` were already required the same way.) `examples/microsoft-365` sets the Microsoft scope explicitly. Also corrects a stale comment: since 0.20.0 `groups[].children` creates subgroups (values.yaml, README, docs/configuration.md).
+
+**Upgrading.** Breaking only for token-auth users who relied on the old default: set `realm.smtp.token.scope`. Values carried from earlier releases state the old default explicitly and keep rendering unchanged, and `--reuse-values` carries the stored scope (`hack/check-smtp-scope.py` renders 0.21.0's values.yaml plus token auth identically to 0.21.0, with controls). The default render (smtp off) is byte-identical to origin/main.
+
 ## 2026-12-21 — `identityProviders[].mappers[].includeAncestors`
 
 **Why.** Consumers match group strings exactly (RBAC Group subjects, deny lists, authn `allowedGroups`), so a brokered user mapped into `/tenants/test`

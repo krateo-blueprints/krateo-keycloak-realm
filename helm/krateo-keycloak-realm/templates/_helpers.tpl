@@ -440,8 +440,13 @@ above, and an entry "/krateo:x" (what groupsFullPath would render) is refused as
 {{- if or (not $v.realm.smtp.host) (not $v.realm.smtp.from) -}}
 {{- fail "realm.smtp.host and realm.smtp.from are required when realm.smtp.enabled" -}}
 {{- end -}}
-{{- if and (eq $v.realm.smtp.authType "token") (or (not $v.realm.smtp.token.url) (not $v.realm.smtp.token.clientId) (not $v.realm.smtp.token.scope)) -}}
-{{- fail "realm.smtp.token.url, .clientId and .scope are required when realm.smtp.authType is token" -}}
+{{- if eq $v.realm.smtp.authType "token" -}}
+{{- if or (not $v.realm.smtp.token.url) (not $v.realm.smtp.token.clientId) -}}
+{{- fail "realm.smtp.token.url and .clientId are required when realm.smtp.authType is token" -}}
+{{- end -}}
+{{- if not $v.realm.smtp.token.scope -}}
+{{- fail "realm.smtp.token.scope is required when realm.smtp.enabled and realm.smtp.authType is token: the OAuth2 scope of your mail provider's client-credentials token (there is no default; for Microsoft 365 see examples/microsoft-365)" -}}
+{{- end -}}
 {{- end -}}
 {{- if and (eq $v.realm.smtp.authType "token") (ne ($v.realm.smtp.auth | toString) "true") -}}
 {{- fail "realm.smtp.authType token needs realm.smtp.auth \"true\"" -}}
