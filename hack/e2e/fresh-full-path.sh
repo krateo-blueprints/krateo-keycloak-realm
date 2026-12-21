@@ -2,7 +2,7 @@
 # Kind end-to-end of a FRESH install in full-path mode: an empty cluster, THIS chart (the working tree) installed once with
 # groupsFullPath: true and groupsFullPathTransition: false (no later helm upgrade), then REAL browser sign-ins whose tokens are read.
 #
-#   KOG_VERSION=0.27.0 KC_CHART_VERSION=0.11.0 OASGEN_VERSION=1.17.0 hack/e2e/fresh-full-path.sh
+#   KOG_VERSION=0.27.0 KC_CHART_VERSION=0.12.0 OASGEN_VERSION=1.17.0 hack/e2e/fresh-full-path.sh
 #
 # Setup: groups admins, devs, tenants -> [test, other]; oidcConfig.allowedGroups /admins, /devs, /tenants/test; local users made by the
 # chart's users[] (admin in admins, dev in devs), one more local user in /tenants and /tenants/test (see "memberships" below); one upstream realm
@@ -26,7 +26,7 @@
 #   administrator and no Admin API call (the only Admin API use for this user is a read of its credentials list, R0); then A2 is that user's sign-in.
 # Every credential is generated inside this script and never printed; JWT payloads are decoded here and only groups and subjects are printed.
 set -uo pipefail
-OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.74.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.11.0} KOGV=${KOG_VERSION:-0.27.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
+OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.74.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.12.0} KOGV=${KOG_VERSION:-0.27.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CHART=$ROOT/helm/krateo-keycloak-realm
@@ -475,8 +475,10 @@ id_claims() {
   [ "$c" = 200 ] || { echo "ERR$c"; return; }
   claims "$(jq -r .id_token $WK/dtok.json)" | jq -r '[(.preferred_username // .sub), ((.groups // []) | sort | tojson)] | @tsv'
 }
-token_check() { # token_check ID USER WANT-JSON LABEL: a fresh browser sign-in, the id_token's whole sorted groups claim equals WANT
+TOKEN_GOT=
+token_check() { # token_check ID USER WANT-JSON LABEL: a fresh browser sign-in, the id_token's whole sorted groups claim equals WANT (TOKEN_GOT is empty when it failed)
   local id=$1 u=$2 want=$3 label=$4 out sub got
+  TOKEN_GOT=
   drive $u
   [ "$RESULT" = callback ] || { fail "$id: $label: $u sign-in ended RESULT=$RESULT ($LAST_PAGE_ERR)"; return; }
   out=$(id_claims)
@@ -506,15 +508,16 @@ token_check A2 fp-dev '["/devs"]' "local dev"
 token_check A3 fp-tenant '["/tenants","/tenants/test"]' "local user in tenants and tenants/test"
 IDP=upstream-oidc
 token_check A4 up-test '["/tenants","/tenants/test"]' "brokered user from upstream team-a (mapped to /tenants/test, includeAncestors)"
-echo "$TOKEN_GOT" | jq -e 'map(select(. == "/tenants/other")) | length == 0' >/dev/null && pass "A4: the brokered up-test token carries nothing from /tenants/other" || fail "A4: the brokered up-test token carries /tenants/other: $TOKEN_GOT"
+[ -n "$TOKEN_GOT" ] && echo "$TOKEN_GOT" | jq -e 'map(select(. == "/tenants/other")) | length == 0' >/dev/null && pass "A4: the brokered up-test token carries nothing from /tenants/other" || fail "A4: the brokered up-test token carries /tenants/other: $TOKEN_GOT"
 token_check A4 up-other '["/tenants","/tenants/other"]' "brokered control from upstream team-b (mapped to /tenants/other)"
 IDP=
 
 step "A7: the comparison can fail"
 BARE='["admins"]'
-if [ "$ADMIN_GOT" = "$BARE" ]; then fail "A7: control: the real admin claim $ADMIN_GOT EQUALS the bare form $BARE (full paths not in force, or the comparison cannot fail)"
+if [ -z "$ADMIN_GOT" ]; then fail "A7: no admin claim was read (the sign-in failed above), nothing to compare"
+elif [ "$ADMIN_GOT" = "$BARE" ]; then fail "A7: control: the real admin claim $ADMIN_GOT EQUALS the bare form $BARE (full paths not in force, or the comparison cannot fail)"
 else pass "A7: control: the real admin claim $ADMIN_GOT does not equal the bare form $BARE (the comparison mismatches, as it must)"; fi
-[ "$(echo "$ADMIN_GOT" | jq -c 'map(ltrimstr("/"))')" = "$BARE" ] && pass "A7: control: the same claim with its leading slash stripped equals $BARE (the strip is the only difference)" || fail "A7: control: the stripped claim is not $BARE"
+[ -n "$ADMIN_GOT" ] && [ "$(echo "$ADMIN_GOT" | jq -c 'map(ltrimstr("/"))')" = "$BARE" ] && pass "A7: control: the same claim with its leading slash stripped equals $BARE (the strip is the only difference)" || fail "A7: control: the stripped claim is not $BARE"
 
 step "A6: authn admits and refuses (OIDCConfig $OIDCNAME, allowedGroups /admins /devs /tenants/test)"
 authn_login() { # authn_login USER -> AUTHN_CODE (HTTP), body in $WK/authn.json; a fresh browser sign-in whose code goes to authn

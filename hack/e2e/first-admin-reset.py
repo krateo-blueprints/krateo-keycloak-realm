@@ -115,9 +115,12 @@ newpw = base64.b32encode(os.urandom(15)).decode().lower() + "A1"
 op2 = opener()
 s, h, b = call(op2, "GET", to_local(found[0]))
 done = False
+landing = "none"
+action, fields = None, {}
 for _ in range(10):
     if s in (302, 303):
         if h.get("Location", "").startswith(REDIRECT):  # signed in by the reset: the portal's callback, nothing to follow
+            landing = "redirect to the client callback (signed in)"
             break
         s, h, b = call(op2, "GET", to_local(h.get("Location", "")))
         continue
@@ -138,4 +141,7 @@ for _ in range(10):
         s, h, b = call(op2, "GET", to_local(anchors[0]))
         continue
     break
+if landing == "none":  # the last page the user sees: its path and the names of its form fields (never values)
+    landing = "page %s, form fields %s" % (urllib.parse.urlsplit(action or "").path or "-", sorted(fields))
+print("after_password=%s (HTTP %s)" % (landing, s))
 print("password_form=%s" % ("yes" if done else "no"))
