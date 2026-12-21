@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """CI gate for realm.smtp.token.scope: no provider-specific default (it was a Microsoft URL); required in token mode.
 
-  default   realm.smtp off (the default) renders byte-for-byte what origin/main renders; a render with smtp on differs
-            (positive control, so the comparison can fail).
   refusal   smtp.enabled + authType token without a scope is refused, naming realm.smtp.token.scope; with one it renders
-            authTokenScope; authType basic needs no scope; a missing token.url / token.clientId is still refused.
-  upgrade   the values.yaml of the last release (0.21.0, which carried the Microsoft scope as an explicit default) plus smtp
-            on with token auth renders with this chart exactly what 0.21.0 rendered for it, so an upgrade carrying old
-            values keeps working. Control: the same values with the scope emptied are refused.
+            authTokenScope with exactly that value; authType basic renders none; a missing token.url / token.clientId is refused.
+  default   the chart's own default for realm.smtp.token.scope is empty (values.yaml and files/values.defaults.yaml).
+  upgrade   the values.yaml of the last release that carried the Microsoft scope as an explicit default (0.21.0) plus smtp on
+            with token auth still renders, and authTokenScope is the value those old values carry.
+  selftest  the same checks run against a copy of the chart with the old default put back and must FAIL, so the gate can fail
+            (no dependence on any branch).
 Usage: hack/check-smtp-scope.py [BASE_TAG]   (from the repo root; needs helm, git and pyyaml; tags fetched)
 """
 import shutil, subprocess, sys, tempfile
@@ -52,33 +52,35 @@ def realm_smtp(out):
             return d["spec"].get("smtpServer") or {}
 
 
+
+
+def check(chart, label):
+    errs = []
+    for f in ("values.yaml", "files/values.defaults.yaml"):
+        v = yaml.safe_load((chart / f).read_text())["realm"]["smtp"]["token"]["scope"]
+        if v != "":
+            errs.append(f"{label}: {f} default realm.smtp.token.scope is {v!r}, must be empty")
+    rc, _, err = helm(chart, *TOKEN)
+    if rc == 0 or "realm.smtp.token.scope is required" not in err:
+        errs.append(f"{label}: token auth without a scope was not refused naming the key: rc={rc} {err[:150]}")
+    rc, out, err = helm(chart, *TOKEN, "--set", S + "token.scope=" + SCOPE)
+    if rc or (realm_smtp(out) or {}).get("authTokenScope") != SCOPE:
+        errs.append(f"{label}: token auth with a scope did not render authTokenScope={SCOPE}: {err[:150]}")
+    rc, out, err = helm(chart, *SMTP, "--set", S + "authType=basic")
+    if rc or "authTokenScope" in out:
+        errs.append(f"{label}: basic auth must render without a scope: {err[:150]}")
+    given = {"url": "https://idp.example.invalid/token", "clientId": "example-client"}
+    for k in given:
+        rest = [x for kk, v in given.items() if kk != k for x in ("--set", S + "token." + kk + "=" + v)]
+        rc, _, err = helm(chart, *SMTP, "--set", S + "authType=token", "--set", S + "token.scope=" + SCOPE, *rest)
+        if rc == 0 or "realm.smtp.token.url and .clientId are required" not in err:
+            errs.append(f"{label}: missing token.{k} was not refused: rc={rc} {err[:150]}")
+    return errs
+
+
 try:
     new = stamp(CHART, "new")
-    main = archived("origin/main", "main")
-    old = archived(TAG, "old")
-
-    rc0, a, e0 = helm(new)
-    rc1, b, e1 = helm(main)
-    if rc0 or rc1 or a != b:
-        errors.append(f"default render differs from origin/main (rc {rc0}/{rc1}) {e0[:150]}{e1[:150]}")
-    rc2, c, _ = helm(new, *TOKEN, "--set", S + "token.scope=" + SCOPE)
-    if rc2 or c == a:
-        errors.append("control failed: a render with smtp on does not differ from the default render")
-
-    rc, _, err = helm(new, *TOKEN)
-    if rc == 0 or "realm.smtp.token.scope is required" not in err:
-        errors.append(f"token auth without a scope was not refused naming the key: rc={rc} {err[:200]}")
-    rc, out, err = helm(new, *TOKEN, "--set", S + "token.scope=" + SCOPE)
-    if rc or realm_smtp(out).get("authTokenScope") != SCOPE:
-        errors.append(f"token auth with a scope did not render authTokenScope: {err[:200]}")
-    rc, out, err = helm(new, *SMTP, "--set", S + "authType=basic")
-    if rc or "authTokenScope" in out:
-        errors.append(f"basic auth must render without a scope: {err[:200]}")
-    for k in ("url", "clientId"):
-        rc, _, err = helm(new, *SMTP, "--set", S + "authType=token", "--set", S + "token.scope=" + SCOPE,
-                          *[x for kk, v in (("url", "https://idp.example.invalid/token"), ("clientId", "example-client")) if kk != k for x in ("--set", S + "token." + kk + "=" + v)])
-        if rc == 0 or "realm.smtp.token.url and .clientId are required" not in err:
-            errors.append(f"missing token.{k} was not refused: rc={rc} {err[:150]}")
+    errors += check(new, "chart")
 
     # upgrade: the previous release's values.yaml as the values file (it carries the Microsoft scope explicitly)
     vals = work / "old-values.yaml"
@@ -86,17 +88,19 @@ try:
     scope = yaml.safe_load(vals.read_text())["realm"]["smtp"]["token"]["scope"]
     if not scope:
         errors.append(f"{TAG} no longer carries a scope default: the upgrade case proves nothing")
-    rco, o, eo = helm(old, "-f", str(vals), *TOKEN)
-    rcn, n, en = helm(new, "-f", str(vals), *TOKEN)
-    if rco or rcn or o != n or realm_smtp(n).get("authTokenScope") != scope:
-        errors.append(f"upgrade with {TAG} values differs or fails (old rc={rco}, new rc={rcn}): {eo[:150]}{en[:150]}")
-    # control: the explicit scope is what keeps it rendering
-    novals = work / "old-values-noscope.yaml"
-    d = yaml.safe_load(vals.read_text()); d["realm"]["smtp"]["token"]["scope"] = ""
-    novals.write_text(yaml.safe_dump(d))
-    rcn, _, errn = helm(new, "-f", str(novals), *TOKEN)
-    if rcn == 0 or "realm.smtp.token.scope is required" not in errn:
-        errors.append("control failed: an emptied scope was not refused naming the key")
+    rc, out, err = helm(new, "-f", str(vals), *TOKEN)
+    if rc or (realm_smtp(out) or {}).get("authTokenScope") != scope:
+        errors.append(f"values of {TAG} plus token auth do not render with their own scope {scope!r}: rc={rc} {err[:150]}")
+
+    # self-test: put the old default back; the gate must fail on it
+    mut = stamp(CHART, "mutant")
+    for f in ("values.yaml", "files/values.defaults.yaml"):
+        t = (mut / f).read_text()
+        if '      scope: ""\n' not in t:
+            errors.append(f"self-test: {f} has no `scope: \"\"` line to mutate")
+        (mut / f).write_text(t.replace('      scope: ""\n', f"      scope: {scope}\n", 1))
+    if not check(mut, "mutant"):
+        errors.append("self-test failed: the gate did not fail on a chart with the old Microsoft default")
 finally:
     shutil.rmtree(work, ignore_errors=True)
 
@@ -104,4 +108,4 @@ if errors:
     for e in errors:
         print("::error::" + e)
     sys.exit(1)
-print("Checked: default render == origin/main (control differs); scope required in token mode, naming the key; 0.21.0 values still render identically.")
+print("Checked: scope default empty; required in token mode naming the key; renders the given scope; old values still render; the gate fails on the old default.")

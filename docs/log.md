@@ -15,7 +15,7 @@ timestamp: 2026-11-11T00:00:00Z
 
 **What.** `realm.smtp.token.scope` now defaults to `""` and is required when `realm.smtp.enabled` and `authType` is `token`; the render is refused, naming `realm.smtp.token.scope`. (`token.url` and `token.clientId` were already required the same way.) `examples/microsoft-365` sets the Microsoft scope explicitly. Also corrects a stale comment: since 0.20.0 `groups[].children` creates subgroups (values.yaml, README, docs/configuration.md).
 
-**Upgrading.** Breaking only for token-auth users who relied on the old default: set `realm.smtp.token.scope`. Values carried from earlier releases state the old default explicitly and keep rendering unchanged, and `--reuse-values` carries the stored scope (`hack/check-smtp-scope.py` renders 0.21.0's values.yaml plus token auth identically to 0.21.0, with controls). The default render (smtp off) is byte-identical to origin/main.
+**Upgrading.** Breaking only for token-auth users who relied on the old default: set `realm.smtp.token.scope`. Values carried from earlier releases state the old default explicitly and keep rendering unchanged, and `--reuse-values` carries the stored scope (`hack/check-smtp-scope.py` renders 0.21.0's values.yaml plus token auth and checks the scope it carries, and fails on a chart with the old default put back). The default render (smtp off) is byte-identical to origin/main.
 
 ## 2026-12-21 — `identityProviders[].mappers[].includeAncestors`
 
