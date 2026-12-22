@@ -1,5 +1,5 @@
 ---
-type: Guide
+type: Standard
 title: krateo-keycloak-realm — second factor
 description: A second factor (code app or security key) at every sign-in for the members of the given groups; what the chart renders, what was measured on Keycloak 26.8.3, and what to do at every Keycloak update.
 tags: [second-factor, mfa, authentication, keycloak]

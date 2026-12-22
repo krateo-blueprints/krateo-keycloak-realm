@@ -172,7 +172,7 @@ def main():
     if len(byk["OIDCConfig"]) < 1:
         errors.append("no OIDCConfig rendered")
     # with a public client's own OIDCConfig the block is there too
-    pc = docs(merge(ON, {"publicClients": [{"clientId": "cli", "redirectUris": ["http://127.0.0.1/cb"], "oidcConfig": {"enabled": True, "name": "cli"}}]}))
+    pc = docs(merge(ON, {"publicClients": [{"clientId": "cli", "redirectUris": ["http://127.0.0.1/cb"], "oidcConfig": {"enabled": True, "name": "cli", "redirectURI": "http://127.0.0.1/cb"}}]}))
     if len([d for d in pc if d["kind"] == "OIDCConfig"]) != 2:
         errors.append("expected the portal's and the public client's OIDCConfig")
     else:
