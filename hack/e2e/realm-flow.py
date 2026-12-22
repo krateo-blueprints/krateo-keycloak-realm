@@ -402,7 +402,7 @@ def cmd_sf(phase):
                 # with a code app
                 u = person(True, member); br = Browser(p); tr, tok = go(br, client, {}, u); br.close()
                 a = amr_of(tok); ncode = list(tr).count("CODE"); need_code = ncode > 0
-                ok = bool(tok) and (("pwd" in a and ("otp" in a) == need_code) if amr_on else "otp" not in a)
+                ok = bool(tok) and (("pwd" in a and ("otp" in a) == need_code) if amr_on else not a)
                 want_code = (client == APPC) or (phase == "on" and member)
                 verdict(ok and need_code == want_code and ncode <= 1, "%s with a code app through %s (%s): amr %s, code %s" % (who, client, phase, a, ("asked %d time(s)" % ncode) if need_code else "not asked"), str(tr))
                 if not ok: dump_amr(client)
@@ -413,7 +413,7 @@ def cmd_sf(phase):
                 u = person(False, member); br = Browser(p); tr, tok = go(br, client, {}, u); br.close()
                 a = amr_of(tok); setup = "SET-UP-APP" in tr
                 want_setup = phase == "on" and member
-                verdict(bool(tok) and setup == want_setup and (("pwd" in a) if amr_on else True), "%s with no factor through %s (%s): %s, amr %s" % (who, client, phase, "set-up offered" if setup else "password only", a), str(tr))
+                verdict(bool(tok) and setup == want_setup and (("pwd" in a) if amr_on else not a), "%s with no factor through %s (%s): %s, amr %s" % (who, client, phase, "set-up offered" if setup else "password only", a), str(tr))
                 if bool(tok) and amr_on and "pwd" not in a: dump_amr(client)
         # removal stays protected in every state: with a password-only session the REST removal of a code app is refused (403), through the account console and the portal
         for client in ("account-console", PORTAL):
@@ -435,7 +435,11 @@ def cmd_sf(phase):
         if not a.endswith("-levels"): continue
         for e in api("GET", "/authentication/flows/%s/executions" % urllib.parse.quote(a)):
             if e.get("authenticationConfig") and api("GET", "/authentication/config/" + e["authenticationConfig"])["config"].get("default.reference.value"): refs += 1
-    verdict((refs > 0) == amr_on, "reference values on the steps (%s): %d" % (phase, refs))
+    # pinned both ways: the provider does not delete a config the spec drops (an omitted field says nothing), so after backing out switch 1 exactly the 9 reference
+    # values of the base steps remain (none of the block's 6), and no token has amr because the clients lose the mapper
+    after = len(sys.argv) > 3
+    want = {"off": 9 if after else 0, "amr": 9, "oidc": 9, "on": 15}[phase]
+    verdict(refs == want, "reference values on the steps (%s%s): %d, expected %d" % (phase, ", after backing out" if after else "", refs, want))
     own = [a for a in flows if a.endswith("-direct") or "-pbl-" in a]
     verdict(bool(own) == (phase == "on"), "direct grant and post broker login flows (%s): %s" % (phase, own))
     return FAILS

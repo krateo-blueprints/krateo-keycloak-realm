@@ -313,7 +313,7 @@ not_ready() { kc -n $NS get keycloakauthenticationflow,keycloakauthenticationexe
 all_ready() { [ -z "$(not_ready)" ]; }
 settle() { # settle: the release's objects are all Ready, then a short pause so Keycloak has finished the last change
   for _ in $(seq 1 60); do all_ready && { sleep 10; return 0; }; sleep 5; done; echo "not Ready: $(not_ready | tr '\n' ' ')"; return 1; }
-srows() { py sf $1 2>&1 | tee -a $OUT/rows-sf-$1.log | grep -E '^(PASS|FAIL|INFO)'; FAILS=$((FAILS + $(grep -c '^FAIL' $OUT/rows-sf-$1.log))); }
+srows() { py sf $1 $2 2>&1 | tee -a $OUT/rows-sf-$1.log | grep -E '^(PASS|FAIL|INFO)'; FAILS=$((FAILS + $(grep -c '^FAIL' $OUT/rows-sf-$1.log))); }
 bindings() { kc -n $NS get keycloakrealmflowbinding -o json | jq -r '[.items[]|.spec.type]|sort|join(",")'; }
 oidc_methods() { kc -n $NS get oidcconfig $OIDCNAME -o json | jq -r '(.spec.secondFactor.methods // [])|map(.value)|join(",")'; }
 
@@ -362,7 +362,7 @@ roll() { # roll LABEL AMR OIDC SF PHASE : upgrade while sign-ins run, wait for e
   [ "$V" = 0 ] && pass "no member got a token without the second factor outside the window ($1)" || fail "$V member sign-ins got a token without the second factor outside the window ($1)"
   awk -v a=$T0 -v b=$T1 '$3=="member" && $4=="OK" && index($0,"CODE")==0 && $1>=a && $1<=b{n++} END{print "INFO  in the window: " n+0 " member sign-ins got a token without a code (the block was not in place yet or no longer)"}' $L
   PREV_SF=$4
-  srows "$5"
+  srows "$5" $([ "$5" = off ] && echo after)
 }
 
 step "0. this tree with realmFlow and keys, every secondFactor switch off"
