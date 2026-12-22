@@ -294,8 +294,8 @@ users: []
 #                                 # owner may change it, and that owner is the UserLifecycle), so a flipped enabled on an existing user would
 #                                 # only report Ready=False SpecChangeOutsideCompareScope. A user meant to be CREATED disabled sets
 #                                 # enabled: false. Removing deactivated (or the entry) removes the UserLifecycle and does NOT re-enable the
-#                                 # account (identity-lifecycle's state Active clears its own status and never enables it in Keycloak);
-#                                 # re-enabling is outside this chart. Needs identityLifecycle.enabled, baseURL and identity-lifecycle's CRDs.
+#                                 # account (an account identity-lifecycle disabled is enabled again only when its UserLifecycle is set to state
+#                                 # Active, since identity-lifecycle 0.18.0, condition AccountEnabled); re-enabling is outside this chart. Needs identityLifecycle.enabled, baseURL and identity-lifecycle's CRDs.
 #    groups:                      # required while sign-in is group-restricted; [] opts out (see above)
 #      - tenants
 #    generatedPassword:           # optional, OFF by default: a password made INSIDE the cluster for an account that a PROGRAM signs in with (a
