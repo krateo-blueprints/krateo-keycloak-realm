@@ -7,7 +7,8 @@
 # next to Keycloak 26.8.3, the published keycloak-config-kog, External Secrets Operator, authn, snowplow and oasgen-provider. Checked, with real
 # sign-ins (a headless Chromium through the TLS front of Keycloak, and password grants for the many repeated ones):
 #   G  the Secret (keys username and password, a label), the generated password's character classes, a browser sign-in that meets no other page
-#   R  rotation: generation raised, the SAME Secret holds a new password, Keycloak is given it once, the old one is refused, the time between
+#   R  rotation: generation raised, the SAME Secret holds a new password, Keycloak is given it, the old one is refused, the time between
+#   A  rotation by itself: rotateEvery, ESO regenerates, the KOG pushes the changed Secret
 #   N  an upgrade that does not touch generation does not touch the password
 #   U  another field of the account changed without a new generation (recorded)
 #   E  expiry: the credential's age is moved back past realm.passwordPolicy.expireDays (database), the sign-in stops at a new-password page;
@@ -232,6 +233,7 @@ until_cmd() { local t=$1 s=$2; shift 2; for _ in $(seq 1 "$t"); do "$@" >/dev/nu
 gen() { openssl rand -hex 16 | tr -d '\n'; }
 KCVER=$(curl -fsS -H "Authorization: Bearer $(admin_token)" "$LOCAL/admin/serverinfo" | jq -r .systemInfo.version)
 echo "Keycloak server version: $KCVER" | tee -a $OUT/versions.txt
+
 # ---------------------------------------------------------------------------------------------------------------------------------
 # From here on: the scenario. Passwords live only in files under $WK (mode 0600) and in Secrets; none is ever printed. Every sign-in is
 # reported as a status (HTTP code or browser result) and a reason that Keycloak's error text gives, never a value.
@@ -285,6 +287,22 @@ ku_ready() { ku "$1" -o json 2>/dev/null | jq -r '[.status.conditions[]? | selec
 kcuid() { api GET "/users?username=$1&exact=true" | jq -r '.[0].id // empty'; }
 kcreds() { api GET "/users/$(kcuid $1)/credentials" | jq -c '[.[] | {type, userLabel, created: (.createdDate/1000|floor)}]'; }
 RELV=$WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz
+vset() { # vset IN OUT USERNAME KEY JSON: users[USERNAME].generatedPassword.KEY = JSON (JSON null removes the key; KEY "-" removes generatedPassword)
+  python3 -I - "$@" <<'PY'
+import sys, json, yaml
+fin, fout, user, key, val = sys.argv[1:6]
+v = yaml.safe_load(open(fin))
+for u in v["users"]:
+    if u["username"] == user:
+        if key == "-":
+            u.pop("generatedPassword", None)
+        elif json.loads(val) is None:
+            u["generatedPassword"].pop(key, None)
+        else:
+            u["generatedPassword"][key] = json.loads(val)
+yaml.safe_dump(v, open(fout, "w"), default_flow_style=False)
+PY
+}
 
 # ============================== the installation: chart 0.22.0's values, then this chart with the option on ==============================
 step "chart 0.22.0 installed with its values (no generated password): the existing installation"
@@ -344,6 +362,20 @@ cat >> $WK/v1.yaml <<YAML
     groups: []
     generatedPassword:
       enabled: true
+  # a second account that rotates by itself (rotateEvery) and one with no names and no e-mail address (what the first sign-in then meets)
+  - username: gp-auto
+    firstName: Generated
+    lastName: Auto
+    email: gp-auto@example.com
+    emailVerified: true
+    groups: []
+    generatedPassword:
+      enabled: true
+      rotateEvery: 4m
+  - username: gp-bare
+    groups: []
+    generatedPassword:
+      enabled: true
 YAML
 hm get values $REL -n $NS -o yaml > $WK/rel-values-before.yaml
 hm upgrade $REL $RELV -n $NS -f $WK/v1.yaml > $WK/r1.log 2>&1 && pass "helm upgrade (no --reuse-values) to this chart with the option on" || { fail "helm upgrade"; tail -20 $WK/r1.log; exit 1; }
@@ -376,6 +408,14 @@ browser $USER1 $WK/pw1
 dg_ok $USER1 $WK/pw1 && pass "G3: the password grant with it answers 200" || fail "G3: password grant $DG_CODE $DG_WHY"
 echo "Keycloak credentials of $USER1: $(kcreds $USER1)"
 printf '%s' "$(cat $WK/pw1)x" > $WK/pw-wrong; dg $USER1 $WK/pw-wrong; [ "$DG_CODE" = 401 ] || [ "$DG_CODE" = 400 ] && pass "control: a wrong password is refused ($DG_CODE: $DG_WHY)" || fail "control: a wrong password was not refused ($DG_CODE)"
+
+step "the two other accounts: one that rotates by itself, one with no names and no e-mail address"
+until_cmd 60 5 secret_pw gp-gp-auto-password $WK/pwA1 && until_cmd 60 5 dg_ok gp-auto $WK/pwA1 && pass "A0: gp-auto (rotateEvery 4m) has its generated password and signs in" || { fail "A0: gp-auto: $DG_CODE $DG_WHY"; kc -n $NS describe externalsecret gp-gp-auto-pw | tail -12; }
+T_AUTO=$(date +%s)
+until_cmd 60 5 secret_pw gp-gp-bare-password $WK/pwB1 && pass "A1: gp-bare has a generated Secret" || fail "A1: gp-bare Secret"
+until_cmd 24 5 dg_ok gp-bare $WK/pwB1; echo "gp-bare password grant: $DG_CODE $DG_WHY"
+browser gp-bare $WK/pwB1
+echo "FACT A: an account declared with NO names and NO e-mail address, signed in by browser with its generated password: result $BROWSER, pages met: ${BROWSER_PAGES:-none}"
 
 KOGPOLL=${KOG_WAIT:-40}   # x 5 s
 step "B: what the KOG does with a changed credential (fixture users made by hand: the facts the rotation design rests on)"
@@ -418,9 +458,10 @@ newpw() { printf 'Aa1!%s' "$(openssl rand -hex 10)" > "$1"; }
 for u in x-secret x-name x-label x-same; do newpw $WK/$u.p1; mkfix $u s-$u-1 $WK/$u.p1 && pass "B0: fixture $u created with its first password, signs in" || { fail "B0: fixture $u"; ku fx-$u -o yaml | tail -20; }; done
 # B1: the Secret's CONTENT changes, the KeycloakUser does not
 newpw $WK/x-secret.p2; kc -n $NS create secret generic s-x-secret-1 --from-file=password=$WK/x-secret.p2 --dry-run=client -o yaml | kc -n $NS apply -f - >/dev/null
-sleep $((KOGPOLL*5)); dg x-secret $WK/x-secret.p2
-[ "$DG_CODE" != 200 ] && echo "FACT B1: a Secret whose content changed, with the same KeycloakUser spec, is NOT sent (the new password gives $DG_CODE after $((KOGPOLL*5)) s)" || echo "FACT B1: a changed Secret content IS picked up"
-dg x-secret $WK/x-secret.p1; echo "FACT B1: the old password still gives $DG_CODE"
+T1=$(date +%s); PICKED=
+for i in $(seq 1 70); do dg x-secret $WK/x-secret.p2; [ "$DG_CODE" = 200 ] && { PICKED=$(( $(date +%s) - T1 )); break; }; sleep 5; done
+[ -n "$PICKED" ] && echo "FACT B1: a Secret whose content changed, with the KeycloakUser's spec UNCHANGED, is pushed to Keycloak by the KOG ($PICKED s after the Secret changed; the controller logs 'A referenced Secret changed; queueing an update')" || echo "FACT B1: a changed Secret content is NOT pushed within 350 s"
+dg x-secret $WK/x-secret.p1; echo "FACT B1: the old password then gives $DG_CODE"
 # B2: valueSecretRef.name changes (a new Secret)
 newpw $WK/x-name.p2; kc -n $NS create secret generic s-x-name-2 --from-file=password=$WK/x-name.p2 >/dev/null
 kc -n $NS patch keycloakuser.keycloak.ogen.krateo.io fx-x-name --type json -p '[{"op":"replace","path":"/spec/credentials/0/valueSecretRef/name","value":"s-x-name-2"}]' >/dev/null
@@ -434,31 +475,30 @@ echo "FACT B3: Keycloak credentials of x-label: $(kcreds x-label)"
 kc -n $NS patch keycloakuser.keycloak.ogen.krateo.io fx-x-same --type merge -p '{"spec":{"lastName":"Changed"}}' >/dev/null
 sleep 60
 echo "FACT B4: an unrelated field changed, same Secret: KeycloakUser is '$(ku_ready fx-x-same)'; Keycloak lastName: $(api GET /users/$(kcuid x-same) | jq -r .lastName); old password still signs in: $(dg x-same $WK/x-same.p1; echo $DG_CODE)"
-kc -n $NS delete keycloakuser.keycloak.ogen.krateo.io -l app.kubernetes.io/part-of=gp-e2e-fixture --wait=true --timeout=120s >/dev/null 2>&1; kc -n $NS delete secret s-x-secret-1 s-x-name-1 s-x-name-2 s-x-label-1 s-x-same-1 s-gp-legacy >/dev/null 2>&1
+kc -n $NS delete keycloakuser.keycloak.ogen.krateo.io -l app.kubernetes.io/part-of=gp-e2e-fixture --wait=true --timeout=120s >/dev/null 2>&1; kc -n $NS delete secret s-x-secret-1 s-x-name-1 s-x-name-2 s-x-label-1 s-x-same-1 >/dev/null 2>&1
 
-# ============================== R: rotation (generation 1 -> 2) ==============================
+# ============================== R: rotation by generation ==============================
 step "R: raise generation to 2 (one helm upgrade, same values otherwise)"
-sed 's/^      enabled: true$/      enabled: true\n      generation: 2/' $WK/v1.yaml > $WK/v2.yaml
-grep -q 'generation: 2' $WK/v2.yaml || { fail "values for generation 2"; exit 1; }
+vset $WK/v1.yaml $WK/v2.yaml $USER1 generation 2
 SECRV1=$(kc -n $NS get secret $SEC1 -o jsonpath='{.metadata.resourceVersion}')
 hm upgrade $REL $RELV -n $NS -f $WK/v2.yaml > $WK/r2.log 2>&1 && pass "helm upgrade: generation 2" || { fail "helm upgrade gen 2"; tail -20 $WK/r2.log; exit 1; }
 T0=$(date +%s); TS=; TK=; OLDOK=
 for i in $(seq 1 150); do
   if [ -z "$TS" ]; then
-    secret_pw $SEC1 $WK/pw2 && ! cmp -s $WK/pw1 $WK/pw2 && { TS=$(( $(date +%s) - T0 )); dg $USER1 $WK/pw1; OLDOK="old password at that moment: $DG_CODE"; }
+    secret_pw $SEC1 $WK/pw2 && ! cmp -s $WK/pw1 $WK/pw2 && { TS=$(( $(date +%s) - T0 )); dg $USER1 $WK/pw1; OLDOK="the old password at that moment: $DG_CODE"; }
   fi
   if [ -n "$TS" ]; then dg $USER1 $WK/pw2; [ "$DG_CODE" = 200 ] && { TK=$(( $(date +%s) - T0 )); break; }; fi
   sleep 2
 done
 [ -n "$TS" ] && pass "R1: the Secret $SEC1 (same name) holds a new password $TS s after the upgrade" || { fail "R1: the Secret did not change"; kc -n $NS describe externalsecret $OBJ1-pw | tail -20; exit 1; }
-[ -n "$TK" ] && pass "R2: Keycloak accepted the new password $TK s after the upgrade (the KOG sent it once; Secret changed at $TS s, $OLDOK)" || { fail "R2: Keycloak never accepted the new password: $DG_CODE $DG_WHY; user: $(ku_ready $OBJ1)"; exit 1; }
-echo "WINDOW: Secret changed $TS s, Keycloak accepted $TK s after the upgrade: the consumer reads a password that is not valid yet for $((TK-TS)) s"
+[ -n "$TK" ] && pass "R2: Keycloak accepted the new password $TK s after the upgrade (the Secret changed at $TS s; $OLDOK)" || { fail "R2: Keycloak never accepted the new password: $DG_CODE $DG_WHY; user: $(ku_ready $OBJ1)"; exit 1; }
+echo "WINDOW: the Secret changed $TS s and Keycloak accepted its password $TK s after the upgrade: a consumer that read the Secret in between held a password that was not valid yet, for $((TK-TS)) s"
 dg $USER1 $WK/pw1; [ "$DG_CODE" != 200 ] && pass "R3: the old password is refused ($DG_CODE: $DG_WHY)" || fail "R3: the old password still signs in"
 browser $USER1 $WK/pw2; [ "$BROWSER" = callback ] && [ -z "$BROWSER_PAGES" ] && pass "R4: real browser sign-in with the new password; no other page" || fail "R4: browser $BROWSER ($BROWSER_PAGES)"
 echo "generation 2: $(pwcheck $WK/pw2)"
 pwcheck $WK/pw2 | python3 -I -c "import sys; d=dict(x.split('=') for x in sys.stdin.read().split()); sys.exit(0 if int(d['len'])>=12 and all(int(d[k])>=1 for k in ('lower','upper','digit','symbol')) else 1)" && pass "R5: generation 2 meets the policy classes" || fail "R5: a class is missing"
 echo "Keycloak credentials of $USER1: $(kcreds $USER1)"
-[ "$(kc -n $NS get passwords.generators.external-secrets.io -o name | grep -c "$OBJ1-pw-g1")" = 0 ] && [ "$(kc -n $NS get passwords.generators.external-secrets.io -o name | grep -c "$OBJ1-pw-g2")" -ge 4 ] && pass "R6: the generation 1 generators are gone, generation 2's exist" || fail "R6: generators: $(kc -n $NS get passwords.generators.external-secrets.io -o name | tr '\n' ' ')"
+[ "$(kc -n $NS get passwords.generators.external-secrets.io -o name | grep -c "$OBJ1-pw-g1-")" = 0 ] && [ "$(kc -n $NS get passwords.generators.external-secrets.io -o name | grep -c "$OBJ1-pw-g2-")" = 5 ] && pass "R6: the generation 1 generators are gone, generation 2's five exist" || fail "R6: generators: $(kc -n $NS get passwords.generators.external-secrets.io -o name | tr '\n' ' ')"
 [ "$(kc -n $NS get secret $SEC1 -o jsonpath='{.metadata.annotations.krateo\.io/generated-password-generation}')" = 2 ] && pass "R7: the Secret says generation 2" || fail "R7: Secret generation annotation"
 echo "KeycloakUser: $(ku_ready $OBJ1); annotations: $(ku $OBJ1 -o json | jq -c '.metadata.annotations|with_entries(select(.key|startswith("krateo.io/generated")))')"
 
@@ -473,32 +513,67 @@ dg_ok $USER1 $WK/pw2 && pass "N3: it still signs in" || fail "N3: $DG_CODE"
 hm upgrade $REL $RELV -n $NS -f $WK/v2.yaml > $WK/r3b.log 2>&1 || { fail "back to 0.0.0-ci"; exit 1; }
 
 step "U: another field of the account changes with no change of generation (firstName)"
-sed 's/firstName: Generated$/firstName: Renamed/' $WK/v2.yaml > $WK/v2u.yaml
-hm upgrade $REL $RELV -n $NS -f $WK/v2u.yaml > $WK/r4.log 2>&1 && pass "U0: helm upgrade: firstName changed" || { fail "U0"; exit 1; }
-sleep 90
-echo "FACT U: firstName changed, generation unchanged: KeycloakUser '$(ku_ready $OBJ1)'; Keycloak firstName: $(api GET /users/$(kcuid $USER1) | jq -r .firstName); the password still signs in: $(dg $USER1 $WK/pw2; echo $DG_CODE)"
+python3 -I - $WK/v2.yaml $WK/v2u.yaml <<'PY'
+import sys, yaml
+v = yaml.safe_load(open(sys.argv[1]))
+for u in v["users"]:
+    if u["username"] == "gp-monitor":
+        u["firstName"] = "Renamed"
+yaml.safe_dump(v, open(sys.argv[2], "w"), default_flow_style=False)
+PY
+hm upgrade $REL $RELV -n $NS -f $WK/v2u.yaml > $WK/r4.log 2>&1 && pass "U0: helm upgrade: firstName changed, generation unchanged" || { fail "U0"; exit 1; }
+sleep 100
+echo "FACT U: firstName changed, generation unchanged: KeycloakUser '$(ku_ready $OBJ1)'; Keycloak firstName: $(api GET /users/$(kcuid $USER1) | jq -r .firstName) (declared: Renamed); the password still signs in: $(dg $USER1 $WK/pw2; echo $DG_CODE)"
 secret_pw $SEC1 $WK/pw2c && cmp -s $WK/pw2 $WK/pw2c && pass "U1: the Secret did not change" || fail "U1: the Secret changed"
 
 # ============================== E: expiry ==============================
-step "E: the password expires ($POLICY_EXPIRE days): the credential's creation date is moved back 91 days in Keycloak's database"
-KCUID=$(kcuid $USER1)
-kc -n keycloak-system exec deploy/keycloak-postgres -- psql -U keycloak -d keycloak -tA -c "update credential set created_date = created_date - (91::bigint*86400000) where user_id='$KCUID' and type='password' returning 1" | grep -q 1 && pass "E0: the credential's created_date moved back 91 days (test time travel)" || { fail "E0: psql"; exit 1; }
-api POST /clear-user-cache -o /dev/null -w '%{http_code}\n' | grep -q 204 && pass "E0: user cache cleared" || fail "E0: clear cache"
-dg $USER1 $WK/pw2; [ "$DG_CODE" != 200 ] && pass "E1: the expired password no longer signs in with a password grant ($DG_CODE: $DG_WHY)" || fail "E1: expired password still signs in"
-browser $USER1 $WK/pw2; [ "$BROWSER" = stuck-other ] && pass "E2: the browser is stopped by a page that asks for a new password ($BROWSER_PAGES): the program would be stuck" || fail "E2: browser $BROWSER ($BROWSER_PAGES)"
-step "E: generation 3 (with firstName still changed) renews it"
-sed 's/^      generation: 2$/      generation: 3/' $WK/v2u.yaml > $WK/v3.yaml
-hm upgrade $REL $RELV -n $NS -f $WK/v3.yaml > $WK/r5.log 2>&1 && pass "E3: helm upgrade: generation 3" || { fail "E3"; exit 1; }
+shift_cred() { # shift_cred USER DAYS: the age of the account's password credential, moved back in Keycloak's database (test time travel); the user cache is cleared
+  kc -n keycloak-system exec deploy/keycloak-postgres -- psql -U keycloak -d keycloak -tA -c "update credential set created_date = created_date - ($2::bigint*86400000) where user_id='$(kcuid $1)' and type='password' returning 1" | grep -q 1 && api POST /clear-user-cache -o /dev/null -w '%{http_code}\\n' | grep -q 204
+}
+kc_actions() { api GET "/users/$(kcuid $1)" | jq -c '.requiredActions'; }
+step "E: expiry ($POLICY_EXPIRE days). The password is 85 days old: still valid"
+shift_cred $USER1 85 && pass "E0: the credential's age moved back 85 days" || { fail "E0: shift"; exit 1; }
+dg_ok $USER1 $WK/pw2 && pass "E1: at 85 days the password still signs in (control: the clock moved, nothing else)" || fail "E1: $DG_CODE $DG_WHY"
+step "E: 91 days old and NOBODY has tried to sign in since: raising generation to 3 renews it"
+shift_cred $USER1 6 && echo "age now 91 days; required actions on the account: $(kc_actions $USER1)"
+vset $WK/v2u.yaml $WK/v3.yaml $USER1 generation 3
+hm upgrade $REL $RELV -n $NS -f $WK/v3.yaml > $WK/r5.log 2>&1 && pass "E2: helm upgrade: generation 3" || { fail "E2"; exit 1; }
 for i in $(seq 1 90); do secret_pw $SEC1 $WK/pw3 && ! cmp -s $WK/pw2 $WK/pw3 && dg $USER1 $WK/pw3 && [ "$DG_CODE" = 200 ] && break; sleep 3; done
-dg_ok $USER1 $WK/pw3 && pass "E4: after raising generation the account signs in again (password grant)" || fail "E4: $DG_CODE $DG_WHY; user: $(ku_ready $OBJ1)"
-browser $USER1 $WK/pw3; [ "$BROWSER" = callback ] && [ -z "$BROWSER_PAGES" ] && pass "E5: real browser sign-in with generation 3; no other page" || fail "E5: browser $BROWSER ($BROWSER_PAGES)"
-dg $USER1 $WK/pw2; [ "$DG_CODE" != 200 ] && pass "E6: generation 2's password is refused" || fail "E6: old password signs in"
+dg_ok $USER1 $WK/pw3 && pass "E3: the password was past its expiry, nobody had tried it, and generation 3 makes the account sign in again (password grant)" || fail "E3: $DG_CODE $DG_WHY; user: $(ku_ready $OBJ1)"
+browser $USER1 $WK/pw3; [ "$BROWSER" = callback ] && [ -z "$BROWSER_PAGES" ] && pass "E4: real browser sign-in with generation 3; no other page" || fail "E4: browser $BROWSER ($BROWSER_PAGES)"
+echo "FACT E: after the renewal Keycloak's firstName is $(api GET /users/$(kcuid $USER1) | jq -r .firstName) (the pending change of step U applied with it)"
+step "E: 91 days old and the program HAS tried to sign in (the usual case): Keycloak adds a required action to the account"
+shift_cred $USER1 91 && pass "E5: age moved back 91 days" || fail "E5: shift"
+dg $USER1 $WK/pw3; [ "$DG_CODE" != 200 ] && pass "E6: the expired password no longer signs in ($DG_CODE: $DG_WHY)" || fail "E6: expired password still signs in"
+browser $USER1 $WK/pw3; [ "$BROWSER" = stuck-other ] && pass "E7: the browser is stopped by a page that asks for a new password ($BROWSER_PAGES): the program would be stuck" || fail "E7: browser $BROWSER ($BROWSER_PAGES)"
+echo "FACT E: required actions on the account after that attempt: $(kc_actions $USER1)"
+vset $WK/v3.yaml $WK/v4.yaml $USER1 generation 4
+hm upgrade $REL $RELV -n $NS -f $WK/v4.yaml > $WK/r5b.log 2>&1 && pass "E8: helm upgrade: generation 4" || { fail "E8"; exit 1; }
+for i in $(seq 1 90); do secret_pw $SEC1 $WK/pw4 && ! cmp -s $WK/pw3 $WK/pw4 && break; sleep 3; done
+sleep 30
+dg $USER1 $WK/pw4; echo "FACT E: after generation 4 (a new password applied) with the required action still on the account: password grant $DG_CODE ($DG_WHY); required actions: $(kc_actions $USER1)"
+browser $USER1 $WK/pw4; echo "FACT E: browser with generation 4's password: $BROWSER ($BROWSER_PAGES)"
+step "E: recovery (outside the chart): the required action is removed through the admin API"
+api GET "/users/$(kcuid $USER1)" | jq '.requiredActions = []' | api PUT "/users/$(kcuid $USER1)" --data-binary @- -o /dev/null -w '%{http_code}\n' | grep -q 204 && pass "E9: required actions removed (admin API)" || fail "E9: PUT user"
+dg_ok $USER1 $WK/pw4 && pass "E10: with the required action removed, generation 4's password signs in: the Secret and Keycloak agree" || fail "E10: $DG_CODE $DG_WHY"
+browser $USER1 $WK/pw4; [ "$BROWSER" = callback ] && [ -z "$BROWSER_PAGES" ] && pass "E11: real browser sign-in again; no other page" || fail "E11: browser $BROWSER ($BROWSER_PAGES)"
+
+# ============================== A: rotation by itself ==============================
+step "A: gp-auto (rotateEvery 4m): ESO regenerates it, the KOG pushes it, nobody runs anything"
+for i in $(seq 1 130); do secret_pw gp-gp-auto-password $WK/pwA2 && ! cmp -s $WK/pwA1 $WK/pwA2 && break; sleep 5; done
+if secret_pw gp-gp-auto-password $WK/pwA2 && ! cmp -s $WK/pwA1 $WK/pwA2; then
+  pass "A2: the Secret of gp-auto changed by itself $(( $(date +%s) - T_AUTO )) s after it was created"
+  TA=$(date +%s); for i in $(seq 1 80); do dg gp-auto $WK/pwA2; [ "$DG_CODE" = 200 ] && break; sleep 5; done
+  [ "$DG_CODE" = 200 ] && pass "A3: the new password signs in $(( $(date +%s) - TA )) s later (the KOG pushed the changed Secret at its next poll)" || fail "A3: $DG_CODE $DG_WHY; user: $(ku_ready gp-gp-auto)"
+  dg gp-auto $WK/pwA1; [ "$DG_CODE" != 200 ] && pass "A4: the previous password is refused" || fail "A4: the previous password still signs in"
+else fail "A2: the Secret did not change in 650 s"; kc -n $NS get externalsecret gp-gp-auto-pw -o yaml | grep -A12 "^status:" | head -20; fi
 
 # ============================== X: an existing account with a password ==============================
 step "X: users[] declares an account that ALREADY exists in Keycloak with a password of its own"
 newpw $WK/legacy.p1; mkfix gp-legacy s-gp-legacy $WK/legacy.p1 >/dev/null 2>&1 && pass "X0: account gp-legacy exists with its own password (fixture), then its CR is removed with the orphan policy" || fail "X0: fixture"
 kc -n $NS delete keycloakuser.keycloak.ogen.krateo.io fx-gp-legacy --wait=true --timeout=120s >/dev/null 2>&1
-cat >> $WK/v3.yaml <<YAML
+cp $WK/v4.yaml $WK/v4x.yaml
+cat >> $WK/v4x.yaml <<YAML
   - username: gp-legacy
     firstName: Fix
     lastName: Ture
@@ -508,69 +583,79 @@ cat >> $WK/v3.yaml <<YAML
     generatedPassword:
       enabled: true
 YAML
-hm upgrade $REL $RELV -n $NS -f $WK/v3.yaml > $WK/r6.log 2>&1 && pass "X1: helm upgrade: gp-legacy declared with generatedPassword" || { fail "X1"; tail $WK/r6.log; exit 1; }
+hm upgrade $REL $RELV -n $NS -f $WK/v4x.yaml > $WK/r6.log 2>&1 && pass "X1: helm upgrade: gp-legacy declared with generatedPassword" || { fail "X1"; tail $WK/r6.log; exit 1; }
 OBJL=$(ku -l app.kubernetes.io/instance=$REL -o json | jq -r '.items[]|select(.spec.username=="gp-legacy")|.metadata.name'); SECL=$(ku $OBJL -o json | jq -r '.spec.credentials[0].valueSecretRef.name')
 until_cmd 60 5 secret_pw $SECL $WK/legacy.g1 && pass "X2: its generated Secret exists" || fail "X2: no Secret"
-sleep 90
+sleep 200
 dg gp-legacy $WK/legacy.g1; G1=$DG_CODE; dg gp-legacy $WK/legacy.p1; P1=$DG_CODE
-echo "FACT X: existing account with its own password, adopted with generatedPassword at generation 1: generated password signs in: $G1; the account's own old password signs in: $P1; KeycloakUser: $(ku_ready $OBJL)"
-sed -i.b '/username: gp-legacy/,$ s/^      enabled: true$/      enabled: true\n      generation: 2/' $WK/v3.yaml
-hm upgrade $REL $RELV -n $NS -f $WK/v3.yaml > $WK/r7.log 2>&1 && pass "X3: helm upgrade: gp-legacy generation 2" || { fail "X3"; exit 1; }
+echo "FACT X: existing account with its own password, declared with generatedPassword at generation 1 and left for 200 s: the generated password signs in: $G1; the account's own old password signs in: $P1; KeycloakUser: $(ku_ready $OBJL)"
+vset $WK/v4x.yaml $WK/v4y.yaml gp-legacy generation 2
+hm upgrade $REL $RELV -n $NS -f $WK/v4y.yaml > $WK/r7.log 2>&1 && pass "X3: helm upgrade: gp-legacy generation 2" || { fail "X3"; exit 1; }
 for i in $(seq 1 60); do secret_pw $SECL $WK/legacy.g2 && ! cmp -s $WK/legacy.g1 $WK/legacy.g2 && dg_ok gp-legacy $WK/legacy.g2 && break; sleep 3; done
 dg_ok gp-legacy $WK/legacy.g2 && pass "X4: raising generation applies the generated password to the existing account" || fail "X4: $DG_CODE $DG_WHY"
+dg gp-legacy $WK/legacy.p1; [ "$DG_CODE" != 200 ] && pass "X5: the account's own old password is replaced (refused now)" || fail "X5: the old password still signs in"
 
 # ============================== D: refusals ==============================
-step "D: combinations the render refuses"
+step "D: combinations the render refuses (the full matrix is hack/check-generated-password.py)"
 cp -R "$CHART" $WK/realm-src3; sed -i.bak "s/CHART_VERSION/0.0.0-ci/g" $WK/realm-src3/Chart.yaml
 refuse() { # refuse LABEL NEEDLE VALUESFILE
-  if helm template r $WK/realm-src3 -n $NS -f $3 --api-versions external-secrets.io/v1/ExternalSecret --api-versions generators.external-secrets.io/v1alpha1/Password > $WK/ref.out 2> $WK/ref.err; then fail "D: $1: rendered"; else grep -q "$2" $WK/ref.err && pass "D: $1: refused naming it ($(grep -o "$2" $WK/ref.err | head -1))" || fail "D: $1: refused without '$2': $(head -c 300 $WK/ref.err)"; fi
+  if helm template r $WK/realm-src3 -n $NS -f $3 --api-versions external-secrets.io/v1/ExternalSecret --api-versions generators.external-secrets.io/v1alpha1/Password --api-versions identity.krateo.io/v1alpha1/UserLifecycle --api-versions identity.krateo.io/v1alpha1/GroupMembership --api-versions keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration > $WK/ref.out 2> $WK/ref.err; then fail "D: $1: rendered"; else grep -q "$2" $WK/ref.err && pass "D: $1: refused, naming it" || fail "D: $1: refused without '$2': $(head -c 300 $WK/ref.err)"; fi
 }
-sed 's/^      enabled: true$/      enabled: true\n    deactivated: true/' $WK/v1.yaml > $WK/d1.yaml
+python3 -I - $WK/v1.yaml $WK/d1.yaml $WK/d2.yaml $WK/d3.yaml <<'PY'
+import sys, yaml
+src = open(sys.argv[1]).read()
+def edit(out, f):
+    v = yaml.safe_load(src); f(v); yaml.safe_dump(v, open(out, "w"), default_flow_style=False)
+def user(v, n): return [u for u in v["users"] if u["username"] == n][0]
+def d1(v): v["identityLifecycle"] = {"enabled": True, "baseURL": "http://keycloak-service.keycloak-system.svc:8080"}; user(v, "gp-monitor")["deactivated"] = True
+def d2(v): user(v, "gp-monitor")["generatedPassword"]["length"] = 8
+def d3(v): v["realm"]["passwordPolicy"]["minLength"] = 70
+edit(sys.argv[2], d1); edit(sys.argv[3], d2); edit(sys.argv[4], d3)
+PY
 refuse "deactivated" "generatedPassword.enabled with users\[gp-monitor\].deactivated" $WK/d1.yaml
-sed 's/^      enabled: true$/      enabled: true\n      length: 8/' $WK/v1.yaml > $WK/d2.yaml
 refuse "length below minLength" "generatedPassword.length (8) is below realm.passwordPolicy.minLength (12)" $WK/d2.yaml
-sed 's/^    minLength: 12$/    minLength: 70/' $WK/v1.yaml > $WK/d3.yaml
 refuse "minLength above the realm maximum" "allows at most 64" $WK/d3.yaml
 
 # ============================== O: the option is switched off ==============================
 step "O: users[gp-monitor].generatedPassword switched off (the entry stays, the option goes)"
-python3 - $WK/v3.yaml $WK/v4.yaml <<'PY'
-import sys, yaml
-v = yaml.safe_load(open(sys.argv[1]))
-for u in v["users"]:
-    if u["username"] == "gp-monitor":
-        del u["generatedPassword"]
-yaml.safe_dump(v, open(sys.argv[2], "w"), default_flow_style=False)
-PY
-hm upgrade $REL $RELV -n $NS -f $WK/v4.yaml > $WK/r8.log 2>&1 && pass "O0: helm upgrade: generatedPassword removed for gp-monitor" || { fail "O0"; tail $WK/r8.log; exit 1; }
+vset $WK/v4y.yaml $WK/v5.yaml $USER1 - null
+hm upgrade $REL $RELV -n $NS -f $WK/v5.yaml > $WK/r8.log 2>&1 && pass "O0: helm upgrade: generatedPassword removed for gp-monitor" || { fail "O0"; tail $WK/r8.log; exit 1; }
 until_cmd 40 3 bash -c "! KUBECONFIG=$KCFG kubectl -n $NS get secret $SEC1" && pass "O1: the Secret $SEC1 is gone (kept only while the option is on)" || fail "O1: Secret still there"
 [ "$(kc -n $NS get externalsecret,passwords.generators.external-secrets.io -o name | grep -c "$OBJ1-pw")" = 0 ] && pass "O2: its ExternalSecret and generators are gone" || fail "O2: left over: $(kc -n $NS get externalsecret,passwords.generators.external-secrets.io -o name | grep $OBJ1-pw | tr '\n' ' ')"
 ku $OBJ1 -o json | jq -e '.spec | has("credentials") | not' >/dev/null && pass "O3: the KeycloakUser no longer carries credentials" || fail "O3: credentials still in the spec"
 sleep 60
-dg_ok $USER1 $WK/pw3 && pass "O4: the account's password in Keycloak is unchanged and still signs in (the last generated one; nobody holds it any more)" || fail "O4: $DG_CODE $DG_WHY"
+dg_ok $USER1 $WK/pw4 && pass "O4: the account's password in Keycloak is unchanged and still signs in (the last generated one; nobody holds it any more)" || fail "O4: $DG_CODE $DG_WHY"
 echo "FACT O: KeycloakUser after switch-off: $(ku_ready $OBJ1)"
-step "O: switched on again with the SAME generation (3): a new password is generated; is it applied?"
-hm upgrade $REL $RELV -n $NS -f $WK/v3.yaml > $WK/r9.log 2>&1 && pass "O5: helm upgrade: option back on at generation 3" || { fail "O5"; exit 1; }
-until_cmd 60 3 secret_pw $SEC1 $WK/pw3r && echo "a new Secret exists"
-sleep 90
-dg $USER1 $WK/pw3r; A=$DG_CODE; dg $USER1 $WK/pw3; B=$DG_CODE
-echo "FACT O: re-enabled at the same generation: the regenerated Secret's password signs in: $A; the previous password signs in: $B; same value as before: $(cmp -s $WK/pw3 $WK/pw3r && echo yes || echo no)"
-python3 - $WK/v3.yaml $WK/v5.yaml <<'PY'
+step "O: switched on again at the SAME generation (4): a new password is generated"
+python3 -I - $WK/v5.yaml $WK/v6b.yaml <<'PY'
 import sys, yaml
 v = yaml.safe_load(open(sys.argv[1]))
 for u in v["users"]:
     if u["username"] == "gp-monitor":
-        u["generatedPassword"]["generation"] = 4
+        u["generatedPassword"] = {"enabled": True, "generation": 4}
 yaml.safe_dump(v, open(sys.argv[2], "w"), default_flow_style=False)
 PY
-hm upgrade $REL $RELV -n $NS -f $WK/v5.yaml > $WK/r10.log 2>&1 && pass "O6: helm upgrade: generation 4" || { fail "O6"; exit 1; }
-for i in $(seq 1 60); do secret_pw $SEC1 $WK/pw4 && dg_ok $USER1 $WK/pw4 && break; sleep 3; done
-dg_ok $USER1 $WK/pw4 && pass "O7: a higher generation applies the Secret's password again" || fail "O7: $DG_CODE $DG_WHY"
+hm upgrade $REL $RELV -n $NS -f $WK/v6b.yaml > $WK/r9.log 2>&1 && pass "O5: helm upgrade: option back on at generation 4" || { fail "O5"; exit 1; }
+until_cmd 60 3 secret_pw $SEC1 $WK/pw4r && echo "a new Secret exists"
+sleep 200
+dg $USER1 $WK/pw4r; A=$DG_CODE; dg $USER1 $WK/pw4; B=$DG_CODE
+echo "FACT O: re-enabled at the same generation, after 200 s: the regenerated Secret's password signs in: $A; the previous password signs in: $B; same value as before: $(cmp -s $WK/pw4 $WK/pw4r && echo yes || echo no)"
+python3 -I - $WK/v6b.yaml $WK/v7.yaml <<'PY'
+import sys, yaml
+v = yaml.safe_load(open(sys.argv[1]))
+for u in v["users"]:
+    if u["username"] == "gp-monitor":
+        u["generatedPassword"]["generation"] = 5
+yaml.safe_dump(v, open(sys.argv[2], "w"), default_flow_style=False)
+PY
+hm upgrade $REL $RELV -n $NS -f $WK/v7.yaml > $WK/r10.log 2>&1 && pass "O6: helm upgrade: generation 5" || { fail "O6"; exit 1; }
+for i in $(seq 1 60); do secret_pw $SEC1 $WK/pw5 && ! cmp -s $WK/pw4r $WK/pw5 && dg_ok $USER1 $WK/pw5 && break; sleep 3; done
+dg_ok $USER1 $WK/pw5 && pass "O7: a higher generation applies the Secret's password again" || fail "O7: $DG_CODE $DG_WHY"
 
 # ============================== P: no password anywhere it must not be ==============================
 step "P: no password in values, rendered objects, status, events or logs (with a positive control)"
 : > $WK/needles
-for f in $WK/pw1 $WK/pw2 $WK/pw3 $WK/pw3r $WK/pw4 $WK/legacy.g1 $WK/legacy.g2 $WK/legacy.p1 $WK/x-secret.p1 $WK/x-secret.p2 $WK/x-name.p1 $WK/x-name.p2 $WK/x-label.p1 $WK/x-label.p2 $WK/x-same.p1; do [ -s $f ] && { cat $f; echo; } >> $WK/needles; done
+for f in $WK/pw1 $WK/pw2 $WK/pw3 $WK/pw4 $WK/pw4r $WK/pw5 $WK/pwA1 $WK/pwA2 $WK/pwB1 $WK/legacy.g1 $WK/legacy.g2 $WK/legacy.p1 $WK/x-secret.p1 $WK/x-secret.p2 $WK/x-name.p1 $WK/x-name.p2 $WK/x-label.p1 $WK/x-label.p2 $WK/x-same.p1; do [ -s $f ] && { cat $f; echo; } >> $WK/needles; done
 sort -u $WK/needles -o $WK/needles; echo "$(wc -l < $WK/needles | tr -d ' ') distinct passwords generated or read in this run are searched for"
 mkdir -p $WK/corpus; rm -f $WK/corpus/*
 hm get all $REL -n $NS > $WK/corpus/helm-all.txt 2>&1
@@ -584,11 +669,11 @@ for p in $(kc -n keycloak-system get pods -o name); do kc -n keycloak-system log
 [ -s $OUT/run.log ] && cp $OUT/run.log $WK/corpus/run.log || fail "P: no $OUT/run.log (run this script as: hack/e2e/generated-password.sh 2>&1 | tee \$OUT/run.log)"
 cat $WK/corpus/* > $WK/corpus-all.txt; echo "searched: $(ls $WK/corpus | wc -l | tr -d ' ') sources, $(wc -c < $WK/corpus-all.txt | tr -d ' ') bytes"
 HITS=$(grep -c -F -f $WK/needles $WK/corpus-all.txt || true)
-# the positive control: a source that DOES hold a password (the Secret itself, as base64 and decoded) must be found by the same search
-kc -n $NS get secret $SEC1 -o yaml > $WK/control-secret.yaml 2>/dev/null; kc -n $NS get secret $SEC1 -o jsonpath='{.data.password}' | base64 -d > $WK/control-plain.txt
-CTL=$(cat $WK/control-plain.txt | grep -c -F -f $WK/needles || true)
+# the positive control: a source that DOES hold a password (the Secret's own value, decoded) must be found by the same search
+kc -n $NS get secret $SEC1 -o jsonpath='{.data.password}' | base64 -d > $WK/control-plain.txt; echo >> $WK/control-plain.txt
+CTL=$(grep -c -F -f $WK/needles $WK/control-plain.txt || true)
 [ "$CTL" -ge 1 ] && pass "P0: positive control: the search finds a password in a source that holds one" || fail "P0: the search cannot find a known password: the zero below would mean nothing"
 [ "$HITS" = 0 ] && pass "P1: none of the generated or read passwords appears in values, rendered objects, status, events, or any log of this run (0 lines)" || fail "P1: $HITS lines of the corpus contain a password"
-rm -f $WK/control-plain.txt $WK/control-secret.yaml
+rm -f $WK/control-plain.txt
 echo; echo "SUMMARY FAILS=$FAILS keycloak=$KCVER kog=$KOGV oasgen=$OASGENV eso=$ESOV kc-chart=$KCCHARTV"
 exit $FAILS

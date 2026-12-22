@@ -585,7 +585,7 @@ notEmail and history hold for a random password (a collision has a probability o
 {{- $lower := max 1 (int ($pp.lowerCase | default 0)) -}}
 {{- $upper := max 1 (int ($pp.upperCase | default 0)) -}}
 {{- $digits := max 1 (int ($pp.digits | default 0)) -}}
-{{- $symbols := int ($pp.specialChars | default 0) -}}
+{{- $symbols := max 1 (int ($pp.specialChars | default 0)) -}}
 {{- /* Keycloak refuses a password longer than 64 characters unless realm.passwordPolicy sets maxLength(N) (its own default). */ -}}
 {{- $maxLen := 64 -}}
 {{- range ($pp.extra | default list) -}}
@@ -593,20 +593,31 @@ notEmail and history hold for a random password (a collision has a probability o
 {{- if $m -}}{{- $maxLen = int (regexReplaceAll "[^0-9]" (index $m 0) "") -}}{{- end -}}
 {{- end -}}
 {{- $need := add $lower $upper $digits $symbols -}}
-{{- $floor := max $minLen $need -}}
+{{- $floor := max $minLen (add $need 1) -}}
 {{- if gt $floor $maxLen -}}
-{{- fail (printf "%s: realm.passwordPolicy asks for at least %d characters (minLength %d; the character classes need %d, with at least one lower-case letter, one upper-case letter and one digit in every generated password) but allows at most %d: no password can satisfy it. Fix: lower realm.passwordPolicy.minLength or the class counts, or raise the maxLength(N) entry of realm.passwordPolicy.extra" $at $floor $minLen $need $maxLen) -}}
+{{- fail (printf "%s: realm.passwordPolicy asks for at least %d characters (minLength %d; the character classes need %d plus one free character, with at least one lower-case letter, one upper-case letter, one digit and one symbol in every generated password) but allows at most %d: no password can satisfy it. Fix: lower realm.passwordPolicy.minLength or the class counts, or raise the maxLength(N) entry of realm.passwordPolicy.extra" $at $floor $minLen $need $maxLen) -}}
 {{- end -}}
 {{- $length := int ($gp.length | default 0) -}}
 {{- if eq $length 0 -}}{{- $length = min (max 24 $floor) $maxLen -}}{{- end -}}
 {{- if lt $length $minLen -}}
 {{- fail (printf "%s.length (%d) is below realm.passwordPolicy.minLength (%d): Keycloak would refuse the password. Raise length or leave it unset (0 derives it from the policy)" $at $length $minLen) -}}
 {{- end -}}
-{{- if lt $length $need -}}
-{{- fail (printf "%s.length (%d) is below %d, the characters the policy's classes need (lowerCase %d, upperCase %d, digits %d, specialChars %d; every generated password carries at least one lower-case letter, one upper-case letter and one digit). Raise length or leave it unset" $at $length $need $lower $upper $digits $symbols) -}}
+{{- if le $length $need -}}
+{{- fail (printf "%s.length (%d) must exceed %d, the characters the policy's classes need (lowerCase %d, upperCase %d, digits %d, specialChars %d; every generated password carries at least one lower-case letter, one upper-case letter, one digit and one symbol, plus one free character). Raise length or leave it unset" $at $length $need $lower $upper $digits $symbols) -}}
 {{- end -}}
 {{- if gt $length $maxLen -}}
 {{- fail (printf "%s.length (%d) is above the longest password this realm accepts (%d: Keycloak's default of 64, or the maxLength(N) entry of realm.passwordPolicy.extra). Lower length or leave it unset" $at $length $maxLen) -}}
+{{- end -}}
+{{- /* rotateEvery: ESO regenerates the password at that interval (refreshPolicy Periodic) and the KOG pushes the changed Secret to Keycloak at its next
+poll (3 minutes), so a password that expires is replaced before it does. At most half of expireDays: one missed rotation must not expire it. */ -}}
+{{- $rot := 0 -}}
+{{- if $gp.rotateEvery -}}
+{{- $rot = int (include "kr.durationSeconds" $gp.rotateEvery) -}}
+{{- if lt $rot 60 -}}{{- fail (printf "%s.rotateEvery (%s) is below one minute" $at $gp.rotateEvery) -}}{{- end -}}
+{{- $exp := mul (int ($pp.expireDays | default 0)) 86400 -}}
+{{- if and (gt $exp 0) (gt (mul $rot 2) $exp) -}}
+{{- fail (printf "%s.rotateEvery (%s) is more than half of realm.passwordPolicy.expireDays (%d days): one missed rotation would let the password expire. Use at most %s" $at $gp.rotateEvery (int $pp.expireDays) (printf "%dh" (div (int $exp) 7200))) -}}
+{{- end -}}
 {{- end -}}
 {{- $gen := int ($gp.generation | default 1) -}}
 {{- if lt $gen 1 -}}{{- fail (printf "%s.generation must be 1 or more (it is raised to rotate the password, never lowered)" $at) -}}{{- end -}}
@@ -618,6 +629,8 @@ symbols: {{ $symbols }}
 body: {{ sub $length $need }}
 maxLength: {{ $maxLen }}
 expireDays: {{ int ($pp.expireDays | default 0) }}
+rotateEvery: {{ $gp.rotateEvery | default "" | quote }}
+rotateSeconds: {{ $rot }}
 generation: {{ $gen }}
 secret: {{ $gp.secretName | default (printf "%s-password" .obj) | quote }}
 {{- end -}}
@@ -631,7 +644,7 @@ password holds at least the required count of each class by construction, not by
 The generators are named by `generation`: raising it points the ExternalSecret at NEW generators and (refreshPolicy OnChange) ESO writes
 the new password into the SAME Secret. Nothing here is kept: the Secret goes with its ExternalSecret when the option is switched off or the
 release removed. Everything in the ExternalSecret's spec, labels and annotations is a function of the user, the Secret name and `generation` ONLY (no chart
-version, no policy value): with OnChange ESO regenerates whenever the ExternalSecret changes, and a new password that Keycloak was not
+version, no policy value, and every one of the five pieces is always present): with OnChange ESO regenerates whenever the ExternalSecret changes, and a new password that Keycloak was not
 given locks the account. The policy's values (expireDays, lengths) therefore live on the KeycloakUser's annotations and in the generators,
 which ESO does not watch: a policy change takes effect at the next generation.
 Args: user, obj, plan (kr.generatedPasswordPlan, as a dict), root (the top context). */ -}}
@@ -639,11 +652,11 @@ Args: user, obj, plan (kr.generatedPasswordPlan, as a dict), root (the top conte
 {{- $p := .plan -}}
 {{- $g := printf "%s-pw-g%d" .obj (int $p.generation) -}}
 {{- $pieces := list -}}
-{{- if gt (int $p.body) 0 -}}{{- $pieces = append $pieces (dict "k" "body" "length" $p.body "digits" (div (int $p.body) 4) "symbols" 0 "noUpper" false) -}}{{- end -}}
+{{- $pieces = append $pieces (dict "k" "body" "length" $p.body "digits" (div (int $p.body) 4) "symbols" 0 "noUpper" false) -}}
 {{- $pieces = append $pieces (dict "k" "lower" "length" $p.lower "digits" 0 "symbols" 0 "noUpper" true) -}}
 {{- $pieces = append $pieces (dict "k" "upper" "length" $p.upper "digits" 0 "symbols" 0 "noUpper" true) -}}
 {{- $pieces = append $pieces (dict "k" "digit" "length" $p.digits "digits" $p.digits "symbols" 0 "noUpper" true) -}}
-{{- if gt (int $p.symbols) 0 -}}{{- $pieces = append $pieces (dict "k" "symbol" "length" $p.symbols "digits" 0 "symbols" $p.symbols "noUpper" true) -}}{{- end -}}
+{{- $pieces = append $pieces (dict "k" "symbol" "length" $p.symbols "digits" 0 "symbols" $p.symbols "noUpper" true) -}}
 {{- $expr := "" -}}
 {{- range $pc := $pieces -}}{{- $expr = printf "%s{{ .%s%s }}" $expr $pc.k (ternary " | upper" "" (eq $pc.k "upper")) -}}{{- end -}}
 {{- range $pc := $pieces }}
@@ -669,7 +682,10 @@ spec:
 ---
 # The password of the account {{ .user.username }}, generated inside the cluster and written into the Secret {{ $p.secret }} (keys username and
 # password). Nobody sets or sees it. The KeycloakUser's credentials apply it to Keycloak when generation changes (and on create).
-{{- if gt (int $p.expireDays) 0 }}
+{{- if gt (int $p.rotateSeconds) 0 }}
+# It is REGENERATED every {{ $p.rotateEvery }} (users[].generatedPassword.rotateEvery): the KOG pushes each new password to Keycloak at its next poll
+# (3 minutes). {{- if gt (int $p.expireDays) 0 }} realm.passwordPolicy.expireDays is {{ $p.expireDays }}, so it is always replaced long before it expires.{{- end }}
+{{- else if gt (int $p.expireDays) 0 }}
 # IT EXPIRES: realm.passwordPolicy.expireDays is {{ $p.expireDays }}, so Keycloak demands a new password {{ $p.expireDays }} days after the last one was set,
 # and a program that cannot answer is locked out. Raise users[].generatedPassword.generation within {{ $p.expireDays }} days of the last change
 # (this chart cannot do it by itself).
@@ -686,7 +702,12 @@ metadata:
     app.kubernetes.io/instance: {{ .root.Release.Name | quote }}
     app.kubernetes.io/managed-by: {{ .root.Release.Service | quote }}
 spec:
+  {{- if gt (int $p.rotateSeconds) 0 }}
+  refreshPolicy: Periodic
+  refreshInterval: {{ $p.rotateEvery | quote }}
+  {{- else }}
   refreshPolicy: OnChange
+  {{- end }}
   target:
     name: {{ $p.secret }}
     creationPolicy: Owner
