@@ -178,6 +178,64 @@ pf -n keycloak-system svc/keycloak-service 18080:8080 & PF_PIDS+=($!)
 pf -n $NS svc/authn 18082:8082 & PF_PIDS+=($!)
 waitfor 24 curl -fsS "$LOCAL/realms/master/.well-known/openid-configuration" && pass "port-forward serves Keycloak" || { fail "port-forward Keycloak"; exit 1; }
 waitfor 24 curl -fsS "$AUTHN_LOCAL/strategies" && pass "port-forward serves authn" || { fail "port-forward authn"; exit 1; }
+# The public host is served by a real TLS proxy in the cluster in front of Keycloak (what an ingress is), port-forwarded to TLS_PORT here; the browser
+# reaches it by name (--host-resolver-rules in browser-signin.py) and accepts the test certificate, so redirects to the public host are the browser's own.
+KC_HOST=${KC_PUBLIC_URL#https://}; TLS_PORT=18443
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$KC_HOST" -addext "subjectAltName=DNS:$KC_HOST" -keyout $WK/tls.key -out $WK/tls.crt 2>/dev/null
+kc -n keycloak-system create secret tls public-proxy-tls --cert=$WK/tls.crt --key=$WK/tls.key >/dev/null
+kc -n keycloak-system apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: public-proxy-conf}
+data:
+  nginx.conf: |
+    events {}
+    http {
+      server {
+        listen 443 ssl;
+        server_name $KC_HOST;
+        ssl_certificate /tls/tls.crt;
+        ssl_certificate_key /tls/tls.key;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host \$host;
+        proxy_set_header X-Forwarded-Port 443;
+        proxy_set_header X-Forwarded-For \$remote_addr;
+        proxy_buffer_size 16k;
+        proxy_buffers 8 16k;
+        location / { proxy_pass http://keycloak-service.keycloak-system.svc.cluster.local:8080; }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: public-proxy}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: public-proxy}}
+  template:
+    metadata: {labels: {app: public-proxy}}
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          args: [nginx, -c, /conf/nginx.conf, -g, "daemon off;"]
+          ports: [{containerPort: 443}]
+          volumeMounts: [{name: conf, mountPath: /conf}, {name: tls, mountPath: /tls}]
+      volumes:
+        - {name: conf, configMap: {name: public-proxy-conf}}
+        - {name: tls, secret: {secretName: public-proxy-tls}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: public-proxy}
+spec:
+  selector: {app: public-proxy}
+  ports: [{name: https, port: 443}]
+YAML
+kc -n keycloak-system rollout status deploy/public-proxy --timeout=300s >/dev/null && pass "TLS proxy for $KC_HOST in front of Keycloak" || { fail "TLS proxy"; kc -n keycloak-system logs deploy/public-proxy | tail -5; exit 1; }
+pf -n keycloak-system svc/public-proxy $TLS_PORT:443 & PF_PIDS+=($!)
+waitfor 24 curl -fsSk --connect-to "$KC_HOST:443:127.0.0.1:$TLS_PORT" "$KC_PUBLIC_URL/realms/master/.well-known/openid-configuration" && pass "the public host answers through the TLS proxy" || { fail "TLS proxy not answering"; exit 1; }
 # The admin token is minted per call from the blueprint's bootstrap service account (60 s lifespan); never printed.
 admin_token() {
   local id sec
@@ -429,8 +487,8 @@ until_cmd 60 5 mem_is fp-admin '["/admins"]' && until_cmd 60 5 mem_is fp-dev '["
   || fail "memberships: admin $(dn_groups fp-admin) dev $(dn_groups fp-dev) tenant $(dn_groups fp-tenant)"
 
 step "a real browser (headless Chromium through Playwright): installed, started"
-# Keycloak's public host and the upstream realm's host are served by nothing here: the browser's requests to them are answered through the port-forward
-# by hack/e2e/browser-signin.py, so the pages, the redirects and the cookies are the browser's own.
+# The browser resolves the public host to the TLS proxy and the upstream realm's host to the Keycloak port-forward (hack/e2e/browser-signin.py);
+# nothing is intercepted, so the pages, the redirects and the cookies are the browser's own.
 python3 -m venv "$WK/venv" && "$WK/venv/bin/pip" install -q playwright > "$WK/pip.log" 2>&1 || { tail "$WK/pip.log"; fail "pip install playwright"; exit 1; }
 SUDO=""; [ "$(id -u)" != 0 ] && SUDO=sudo
 $SUDO "$WK/venv/bin/playwright" install-deps chromium > "$WK/pw-deps.log" 2>&1 || { tail -5 "$WK/pw-deps.log"; fail "playwright install-deps"; exit 1; }
@@ -444,7 +502,7 @@ mkdir -p "$OUT/shots"; : > $WK/themes.txt
 VERIFIER=$(openssl rand -hex 32)
 IDP=
 bsi() { # bsi MODE ARGS...: the browser script, secrets only through files; prints its KEY=value lines
-  VERIFIER=$VERIFIER LOCAL=$LOCAL PUBLIC=$KC_PUBLIC_URL UPSTREAM=$UPSTREAM_URL REALM=$REALM CLIENT=$CLIENT REDIRECT=$CALLBACK MAIL=http://127.0.0.1:18025 \
+  VERIFIER=$VERIFIER TLS_PORT=$TLS_PORT UPSTREAM_PORT=18080 PUBLIC=$KC_PUBLIC_URL UPSTREAM=$UPSTREAM_URL REALM=$REALM CLIENT=$CLIENT REDIRECT=$CALLBACK MAIL=http://127.0.0.1:18025 \
     CODE_FILE=$WK/code THEMES_FILE=$WK/themes.txt SHOTS=$OUT/shots "$WK/venv/bin/python" -I -u "$HERE/browser-signin.py" "$@"
 }
 drive() { # drive USER -> RESULT=callback | loginerror | stuck ; CODE (never printed): a real browser sign-in to the portal client

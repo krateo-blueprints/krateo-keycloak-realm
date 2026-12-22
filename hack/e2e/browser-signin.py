@@ -4,9 +4,10 @@
     browser-signin.py signin USER PASSWORD_FILE [IDP_HINT]   sign in to the portal client; the authorization code goes to CODE_FILE (mode 0600)
     browser-signin.py reset USER EMAIL NEWPASSWORD_FILE      "Forgot password?" on the sign-in page, the emailed link in a fresh browser, a new password
 
-Keycloak and the upstream realm are named by https/http hosts nothing serves here, so every request to them is answered through the port-forward
-(route.fetch to LOCAL with the browser's own cookies and headers) and Keycloak's own redirects reach the browser unchanged; the portal's callback URL
-is answered locally and its query is the code. Environment: LOCAL, PUBLIC, UPSTREAM, REALM, CLIENT, REDIRECT, MAIL, CODE_FILE, THEMES_FILE, SHOTS.
+Keycloak's public host is served by a real TLS proxy in the cluster (port-forwarded to TLS_PORT on this machine; the test certificate is accepted) and
+the upstream realm's in-cluster host by the Keycloak port-forward: Chromium maps both names with --host-resolver-rules, so every request and every
+redirect is the browser's own. The portal's callback is a real local listener (REDIRECT); its query is the code.
+Environment: PUBLIC, UPSTREAM, REALM, CLIENT, REDIRECT, MAIL, VERIFIER, TLS_PORT, UPSTREAM_PORT, CODE_FILE, THEMES_FILE, SHOTS.
 Prints KEY=value lines only: never a code, a link, a token, or a password. The themes line records, per realm, the login theme the pages loaded.
 """
 import base64
@@ -17,16 +18,18 @@ import os
 import re
 import stat
 import sys
+import threading
 import time
 import urllib.parse
+import http.server
 import urllib.request
 
 from playwright.sync_api import sync_playwright
 
 E = os.environ
-LOCAL, PUBLIC, UPSTREAM, REALM, CLIENT, REDIRECT, MAIL = (E[k].rstrip("/") for k in ("LOCAL", "PUBLIC", "UPSTREAM", "REALM", "CLIENT", "REDIRECT", "MAIL"))
+PUBLIC, UPSTREAM, REALM, CLIENT, REDIRECT, MAIL = (E[k].rstrip("/") for k in ("PUBLIC", "UPSTREAM", "REALM", "CLIENT", "REDIRECT", "MAIL"))
 CODE_FILE, THEMES_FILE, SHOTS = E["CODE_FILE"], E["THEMES_FILE"], E["SHOTS"]
-HOSTS = [(PUBLIC, LOCAL), (UPSTREAM, LOCAL)]
+RULES = "MAP %s 127.0.0.1:%s, MAP %s 127.0.0.1:%s" % (urllib.parse.urlsplit(PUBLIC).hostname, E["TLS_PORT"], urllib.parse.urlsplit(UPSTREAM).hostname, E["UPSTREAM_PORT"])
 LOGIN_FIELDS = "input[name=username], input#username"
 PW_FIELDS = "input[type=password]"
 
@@ -46,31 +49,41 @@ def auth_url(hint=None):
     return "%s/realms/%s/protocol/openid-connect/auth?%s" % (PUBLIC, REALM, urllib.parse.urlencode(q))
 
 
-def handler(route):
-    req = route.request
-    for pub, loc in HOSTS:
-        if req.url.startswith(pub + "/"):
-            headers = {k: v for k, v in req.all_headers().items() if k.lower() not in ("host", "content-length")}
-            resp = route.fetch(url=loc + req.url[len(pub):], headers=headers, max_redirects=0)
-            m = re.search(r"/realms/([^/?]+)/", req.url)
-            if req.resource_type == "document" and m:
-                state["realm"] = m.group(1)
-            t = re.search(r"/resources/[^/]+/login/([^/]+)/", req.url)
-            if t and state["realm"]:
-                state["themes"].setdefault(state["realm"], set()).add(t.group(1))
-            route.fulfill(response=resp)
-            return
-    if req.url.startswith(REDIRECT):
-        state["callback"] = req.url
-        route.fulfill(status=200, content_type="text/plain", body="callback")
-        return
-    route.continue_()
+class Callback(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        state["callback"] = self.path
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.end_headers()
+        self.wfile.write(b"callback")
+
+    def log_message(self, *a):
+        pass
+
+
+def listener():
+    u = urllib.parse.urlsplit(REDIRECT)
+    srv = http.server.ThreadingHTTPServer((u.hostname, u.port), Callback)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
 
 
 def new_context(browser):
-    c = browser.new_context(viewport={"width": 1280, "height": 900})
-    c.route(re.compile(r"^(%s|%s|%s)(/|\?|$).*" % (re.escape(PUBLIC), re.escape(UPSTREAM), re.escape(REDIRECT))), handler)
+    c = browser.new_context(viewport={"width": 1280, "height": 900}, ignore_https_errors=True)
+
+    def on_response(r):
+        m = re.search(r"/realms/([^/?]+)/", r.url)
+        if r.request.resource_type == "document" and m:
+            state["realm"] = m.group(1)
+        t = re.search(r"/resources/[^/]+/login/([^/]+)/", r.url)
+        if t and state["realm"]:
+            state["themes"].setdefault(state["realm"], set()).add(t.group(1))
+    c.on("response", on_response)
     return c
+
+
+def launch(p):
+    return p.chromium.launch(args=["--host-resolver-rules=" + RULES])
 
 
 def alert_text(page):
@@ -100,11 +113,15 @@ def fill_login(page, user, password):
 
 
 def signin(user, pwfile, hint):
+    if not os.path.exists(pwfile):
+        out("result", "stuck")
+        out("error", "no password file for this user")
+        return
     password = open(pwfile).read().strip()
     seen_login = {}
     result, err = "stuck", ""
     with sync_playwright() as p:
-        b = p.chromium.launch()
+        b = launch(p)
         c = new_context(b)
         page = c.new_page()
         page.goto(auth_url(hint), wait_until="domcontentloaded")
@@ -160,7 +177,7 @@ def mails(email):
 
 def reset(user, email, pwfile):
     with sync_playwright() as p:
-        b = p.chromium.launch()
+        b = launch(p)
         c = new_context(b)
         page = c.new_page()
         page.goto(auth_url(), wait_until="domcontentloaded")
@@ -246,6 +263,7 @@ def reset(user, email, pwfile):
 
 
 if __name__ == "__main__":
+    listener()
     if sys.argv[1] == "signin":
         signin(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)
     elif sys.argv[1] == "reset":
