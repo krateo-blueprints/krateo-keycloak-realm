@@ -10,6 +10,9 @@
 # extraDefaultClientScopes: [] (the control). Acceptance lines (PASS/FAIL):
 #   >= 26.8.2   main: the identity-lifecycle client's token carries kc-admin-api in `scope` and the realm's Admin API URL in `aud` (claims
 #               only), and GET /admin/realms/<realm>/users?username=x&exact=true is 200; ctrl: the same call is 401 and its token has neither
+#   groupsClient   (any Keycloak) release grp: the groups-service client's own token creates, describes, changes and deletes a group, adds and removes a
+#               person, reads the members, the identity providers and a provider's mappers; a call outside its roles (create a provider or a client,
+#               change the realm) is 403
 #   < 26.8.2    both releases reconcile; main's KeycloakClientDefaultClientScope is not Ready (the scope does not exist), ctrl renders none;
 #               the same call is 200 for both (no scope check on that Keycloak)
 # Every credential is generated inside this script and never printed. Exit status: the number of FAIL lines.
@@ -289,5 +292,101 @@ else
     [ "$C" = 200 ] && pass "$r: GET users -> 200 (no scope check on $KCVER)" || fail "$r: GET users -> $C, want 200"
   done
 fi
+
+step "groupsClient: a third release (grp) whose groups-service client does the whole job with its OWN token"
+# identity-lifecycle's groups service calls Keycloak's admin API with this client: create, describe, rename, delete a group, add and remove a
+# person, read the members, and read the identity providers and their mappers. Its service account holds exactly manage-users and
+# view-identity-providers of realm-management. The provider and the person are declared by the chart (no admin API for the fixtures).
+GREALM=grp
+GSCOPES='["kc-admin-api"]'; [ "$ADMINAPI" = 1 ] || GSCOPES='[]'
+kc -n $NS create secret generic grp-upstream-idp --from-literal=clientSecret="$(gen)" >/dev/null && pass "client secret for the declared provider created"
+cat > $WK/grp-values.yaml <<YAML
+realm:
+  name: $GREALM
+configuration:
+  name: keycloak-admin-grp
+oidcConfig:
+  enabled: false
+parentClient:
+  redirectUris:
+    - https://portal.example.com/auth
+groupsClient:
+  enabled: true
+  secret:
+    name: gc-grp
+users:
+  - username: grp-person
+    firstName: Group
+    lastName: Person
+    email: grp-person@example.com
+    emailVerified: true
+identityProviders:
+  - alias: upstream-oidc
+    providerId: oidc
+    syncMode: FORCE
+    clientSecretRef:
+      name: grp-upstream-idp
+      key: clientSecret
+    oidc:
+      clientId: broker
+      clientAuthMethod: client_secret_post
+      issuer: https://idp.example.invalid/realms/upstream
+      authorizationUrl: https://idp.example.invalid/realms/upstream/protocol/openid-connect/auth
+      tokenUrl: https://idp.example.invalid/realms/upstream/protocol/openid-connect/token
+      jwksUrl: https://idp.example.invalid/realms/upstream/protocol/openid-connect/certs
+    mappers:
+      - name: team-a-to-group
+        type: oidc-advanced-group-idp-mapper
+        syncMode: FORCE
+        group: admins
+        claims:
+          - key: groups
+            value: team-a
+YAML
+hm install grp $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/grp-values.yaml --set-json "groupsClient.extraDefaultClientScopes=$GSCOPES" > $WK/r-grp.log 2>&1 \
+  && pass "release grp installed (groupsClient.enabled)" || { fail "release grp"; tail -20 $WK/r-grp.log; exit 1; }
+until_cmd 120 5 ready keycloakrealm.keycloak.ogen.krateo.io $GREALM && pass "realm grp Ready" || { fail "realm grp not Ready"; kc -n $NS get keycloakrealm; }
+until_cmd 120 5 ready $KCL grp-identity-lifecycle-groups && pass "client grp/identity-lifecycle-groups Ready" || { fail "groups client not Ready"; kc -n $NS get $KCL grp-identity-lifecycle-groups -o yaml | sed -n '/status:/,$p' | head -30; }
+until_cmd 120 5 ready keycloakserviceaccountrolemapping.keycloak.ogen.krateo.io grp-identity-lifecycle-groups-roles && pass "roles grp Ready" || fail "roles grp not Ready"
+[ "$ADMINAPI" = 1 ] && { until_cmd 120 5 ready $KD grp-identity-lifecycle-groups-kc-admin-api && pass "kc-admin-api default scope Ready" || fail "kc-admin-api default scope not Ready"; }
+until_cmd 120 5 ready keycloakuser.keycloak.ogen.krateo.io grp-grp-person && pass "user grp-person Ready" || fail "user grp-person not Ready"
+gapi() { local m=$1 p=$2; shift 2; curl -sS -X "$m" -H "Authorization: Bearer $(admin_token)" -H 'Content-Type: application/json' "$LOCAL/admin/realms/$GREALM$p" "$@"; }
+idp_there() { [ "$(gapi GET /identity-provider/instances/upstream-oidc | jq -r .alias)" = upstream-oidc ]; }
+mapper_there() { [ "$(gapi GET /identity-provider/instances/upstream-oidc/mappers | jq 'length')" -ge 1 ]; }
+until_cmd 60 5 idp_there && until_cmd 60 5 mapper_there && pass "the declared provider and its mapper exist in Keycloak" || fail "provider or mapper missing in grp"
+gc_token() { # the groups client's own client_credentials token; the secret is read from its Secret and never printed
+  local sec; sec=$(kc -n $NS get secret gc-grp -o jsonpath='{.data.clientSecret}' | base64 -d)
+  curl -sS "$LOCAL/realms/$GREALM/protocol/openid-connect/token" -d grant_type=client_credentials -d client_id=identity-lifecycle-groups \
+    --data-urlencode "client_secret=$sec" | jq -r '.access_token // empty'
+}
+GT=$(gc_token); [ -n "$GT" ] || { fail "no groups-client token"; exit 1; }
+echo "grp token: scope=$(claims "$GT" | jq -r .scope) roles=$(claims "$GT" | jq -c '.resource_access["realm-management"].roles // [] | sort')"
+claims "$GT" | jq -e '(.resource_access["realm-management"].roles // []) as $r | ($r | index("manage-users")) != null and ($r | index("view-identity-providers")) != null and ($r | index("manage-clients") | not) and ($r | index("manage-realm") | not) and ($r | index("manage-identity-providers") | not)' >/dev/null \
+  && pass "the token holds manage-users and view-identity-providers, and none of manage-clients, manage-realm, manage-identity-providers" || fail "the token's realm-management roles differ"
+gcall() { # gcall METHOD PATH [curl args]: with the groups client's own token; prints the HTTP status, the body goes to $WK/gc.json
+  local m=$1 p=$2; shift 2
+  curl -sS -o $WK/gc.json -D $WK/gc.hdr -w '%{http_code}' -X "$m" -H "Authorization: Bearer $GT" -H 'Content-Type: application/json' "$LOCAL/admin/realms/$GREALM$p" "$@"
+}
+C=$(gcall POST /groups -d '{"name":"e2e-group","attributes":{}}'); [ "$C" = 201 ] && pass "groups client: create a group -> 201" || fail "create a group -> $C"
+GID=$(grep -i '^location:' $WK/gc.hdr | tr -d '\r' | sed -E 's#.*/##')
+C=$(gcall GET /groups/$GID); [ "$C" = 200 ] && [ "$(jq -r .name $WK/gc.json)" = e2e-group ] && pass "groups client: describe it -> 200, name e2e-group" || fail "describe -> $C"
+C=$(gcall POST /groups/$GID/children -d '{"name":"e2e-child"}'); [ "$C" = 201 ] && pass "groups client: create a child group -> 201" || fail "create a child -> $C"
+C=$(gcall PUT /groups/$GID -d '{"name":"e2e-group","description":"renamed by the groups client"}'); [ "$C" = 204 ] && pass "groups client: change a group's description -> 204" || fail "change a group -> $C"
+UID_=$(gcall GET "/users?username=grp-person&exact=true" >/dev/null; jq -r '.[0].id // empty' $WK/gc.json)
+[ -n "$UID_" ] && pass "groups client: find the person (GET /users) -> an id" || fail "the groups client cannot find the person"
+C=$(gcall PUT /users/$UID_/groups/$GID); [ "$C" = 204 ] && pass "groups client: add the person to the group -> 204" || fail "add a person -> $C"
+gcall GET /groups/$GID/members >/dev/null; jq -e 'map(.username) == ["grp-person"]' $WK/gc.json >/dev/null && pass "groups client: the group's members are exactly grp-person" || fail "members: $(jq -c 'map(.username)' $WK/gc.json)"
+C=$(gcall DELETE /users/$UID_/groups/$GID); [ "$C" = 204 ] && pass "groups client: remove the person from the group -> 204" || fail "remove a person -> $C"
+gcall GET /groups/$GID/members >/dev/null; jq -e 'length == 0' $WK/gc.json >/dev/null && pass "groups client: the group has no members again" || fail "members after removal: $(jq -c 'map(.username)' $WK/gc.json)"
+C=$(gcall GET /identity-provider/instances); [ "$C" = 200 ] && jq -e 'map(.alias) | index("upstream-oidc") != null' $WK/gc.json >/dev/null && pass "groups client: list the identity providers -> 200, upstream-oidc is there" || fail "list providers -> $C"
+C=$(gcall GET /identity-provider/instances/upstream-oidc/mappers); [ "$C" = 200 ] && jq -e 'map(select(.identityProviderMapper == "oidc-advanced-group-idp-mapper" and .config.group == "/admins")) | length == 1' $WK/gc.json >/dev/null && pass "groups client: read the provider's mappers -> 200, team-a-to-group into /admins (the chart renders the declared name admins as the path /admins)" || fail "read mappers -> $C, mappers: $(jq -c 'map({name, type: .identityProviderMapper, group: .config.group})' $WK/gc.json 2>&1 | cut -c1-400)"
+C=$(gcall DELETE /groups/$GID); [ "$C" = 204 ] && pass "groups client: delete the group (and its child) -> 204" || fail "delete a group -> $C"
+C=$(gcall GET /groups/$GID); [ "$C" = 404 ] && pass "groups client: the deleted group is gone -> 404" || fail "deleted group -> $C"
+# controls: what is outside its roles is refused (403), so the roles are not wider than they look
+C=$(gcall POST /identity-provider/instances -d '{"alias":"x","providerId":"oidc"}'); [ "$C" = 403 ] && pass "control: create an identity provider (needs manage-identity-providers) -> 403" || fail "control: create a provider -> $C, want 403"
+C=$(gcall GET /clients); [ "$C" = 403 ] && pass "control: list clients (needs view-clients) -> 403" || fail "control: list clients -> $C, want 403"
+C=$(gcall POST /clients -d '{"clientId":"x"}'); [ "$C" = 403 ] && pass "control: create a client (needs manage-clients) -> 403" || fail "control: create a client -> $C, want 403"
+C=$(curl -sS -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $GT" -H 'Content-Type: application/json' "$LOCAL/admin/realms/$GREALM" -d '{"displayName":"x"}'); [ "$C" = 403 ] && pass "control: change the realm (needs manage-realm) -> 403" || fail "control: change the realm -> $C, want 403"
+
 echo; echo "SUMMARY fails=$FAILS keycloak=$KCVER kog=$KOGV"
 exit $FAILS

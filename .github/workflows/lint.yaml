@@ -114,6 +114,8 @@ jobs:
           python3 hack/check-smtp-scope.py
           # realm.smtp.credentialsSecret.externalSecret: ONE ExternalSecret with the documented fields, every refusal naming its key path, closed schema with bounds
           python3 hack/check-smtp-external-secret.py
+          # groupsClient: the groups service's client, one template with identityLifecycle's; roles, secret, scope, one Configuration of each kind, refusals, closed schema
+          python3 hack/check-groups-client.py
           # users[] usernames: a GroupMembership label is the raw username when it is a label value, else usernames.Bounded + the username annotation; KeycloakUser default names valid; byte-identical to 0.18.0 for label-safe usernames
           python3 hack/check-username-labels.py
           # NEGATIVE CONTROL: the same checks on the 0.18.0 chart must FAIL on the e-mail user's label, proving the gate catches the bug

@@ -300,7 +300,8 @@ users: []
 # `claims` on a saml provider and `attributes` on an oidc one.
 # Both kinds are rendered with krateo.io/deletion-policy: delete whatever deletionPolicy says: they grant access, so removing a provider
 # or a mapper from here (or uninstalling) deletes it in Keycloak too (a provider's delete removes users' federated links, not the users).
-# A mapper's full-path group (/tenants/sub) must exist in Keycloak (declare it under groups[].children, or create it in Keycloak); otherwise sign-ins through it fail.
+# A mapper's full-path group (/tenants/sub) should exist in Keycloak (declare it under groups[].children, or create it in Keycloak). If it does not,
+# the sign-in still works: Keycloak logs a warning, skips the mapper, and the person does not get that group (measured on 26.6.3 and 26.8.3).
 identityProviders: []
 #  - alias: upstream-oidc          # required, unique, lowercase DNS-safe; immutable after create
 #    providerId: oidc              # required: oidc | saml
@@ -566,6 +567,26 @@ identityLifecycle:
   # `--api-versions <resourceGroup>/v1alpha1/KeycloakClientEnablementConfiguration`), never skips silently.
   agentClientRequests:
     enabled: false
+
+# The client of identity-lifecycle's GROUPS SERVICE (the portal's group management; its `groups` values block): confidential, service account
+# only, built exactly like identityLifecycle's (the same template). The service calls Keycloak's admin API with client_credentials and the Secret
+# below, which it mounts (groups.keycloak.clientSecretRef). Its service account holds EXACTLY `roles` of `roleClientId`: manage-users (create,
+# rename, delete groups, add and remove people, read members and users) and view-identity-providers (read the providers and their mappers), the
+# smallest set that does all of that (measured on Keycloak 26.8.3: view-users and query-groups add nothing). Set groups.keycloak.clientId and
+# groups.keycloak.clientSecretRef to these defaults. Needs keycloak-config-kog >= 0.8.0 (and >= 0.26.0 for extraDefaultClientScopes).
+groupsClient:
+  enabled: false
+  clientId: identity-lifecycle-groups
+  secret:
+    name: identity-lifecycle-groups-idp
+    key: clientSecret
+  roleClientId: realm-management
+  roles:
+    - manage-users
+    - view-identity-providers
+  # As identityLifecycle.extraDefaultClientScopes: Keycloak >= 26.8.2 answers 401 on the Admin REST API to a token without kc-admin-api.
+  extraDefaultClientScopes:
+    - kc-admin-api
 
 # The client IDEs (Claude Code, Cursor) sign in with to reach the platform's MCP endpoint: public,
 # authorization code + PKCE S256 only, loopback redirects on any port (the IDE picks it). Its access
