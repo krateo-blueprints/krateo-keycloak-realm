@@ -227,7 +227,7 @@ v["stepUpLadder"] = {"enabled": True, "realmFlow": True}
 v["realm"] = {
     "attributes": {"acr.loa.map": '{"silver":1,"gold":2}'},
     "passwordPolicy": {"minLength": 12, "notUsername": True, "notEmail": True, "history": 5, "expireDays": 90},
-    "bruteForce": {"preset": "standard", "failureFactor": 5},
+    "bruteForce": {"enabled": True, "failureFactor": 5, "waitIncrementSeconds": 900, "maxFailureWaitSeconds": 43200, "permanentLockout": False},
     "sessions": {"accessTokenLifespan": 300, "ssoSessionIdleTimeout": 1800, "ssoSessionMaxLifespan": 3600},
 }
 v["oidcConfig"] = {"enabled": True, "keycloakUrl": pub, "discoveryUrl": inc + "/realms/krateo/.well-known/openid-configuration",

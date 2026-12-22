@@ -691,5 +691,17 @@ for v in false true; do
 done
 kc get crd $CRDN -o json | jq --argjson p "$EUPROP" '(.spec.versions[] | select(.name == "v1") | .schema.openAPIV3Schema.properties.spec.properties.editUsernameAllowed) = $p' | kc replace -f - >/dev/null && pass "T6: the field is back in the CRD"
 
+step "T7: realm.bruteForce.preset against a real Keycloak: the preset alone, then with failureFactor set on top"
+BFV() { api GET "" | jq -c '[.bruteForceProtected, .failureFactor, .waitIncrementSeconds, .maxFailureWaitSeconds, .permanentLockout]'; }
+bf_is() { [ "$(BFV)" = "$1" ]; }
+[ "$(kc -n $NS get keycloakrealm.keycloak.ogen.krateo.io -l app.kubernetes.io/instance=$REL -o json | jq -r '[.items[].spec | has("bruteForceProtected")] | any')" = false ] \
+  && pass "T7: no preset: the KeycloakRealm of the install carries no brute-force setting" || fail "T7: no preset: the KeycloakRealm carries bruteForceProtected"
+hm upgrade $REL $CHARTTGZ -n $NS -f $WK/fp-values.yaml --set realm.displayName="Full path edited" --set realm.bruteForce.preset=standard > $WK/t7a.log 2>&1 && pass "T7: upgrade with realm.bruteForce.preset=standard" || { fail "T7: upgrade preset"; tail -5 $WK/t7a.log; }
+[ "$(kc -n $NS get keycloakrealm.keycloak.ogen.krateo.io -l app.kubernetes.io/instance=$REL -o json | jq -c '.items[0].spec | [.bruteForceProtected, .failureFactor, .waitIncrementSeconds, .maxFailureWaitSeconds, .permanentLockout]')" = '[true,10,300,900,false]' ] \
+  && pass "T7: the rendered KeycloakRealm shows the preset's numbers (true, 10, 300, 900, false)" || fail "T7: the rendered KeycloakRealm: $(kc -n $NS get keycloakrealm.keycloak.ogen.krateo.io -l app.kubernetes.io/instance=$REL -o json | jq -c '.items[0].spec')"
+until_cmd 72 5 bf_is '[true,10,300,900,false]' && pass "T7: the preset alone arrived: Keycloak holds [protected, factor, wait, max, permanent] = $(BFV)" || fail "T7: the preset did not arrive (Keycloak holds $(BFV))"
+hm upgrade $REL $CHARTTGZ -n $NS -f $WK/fp-values.yaml --set realm.displayName="Full path edited" --set realm.bruteForce.preset=standard --set realm.bruteForce.failureFactor=5 > $WK/t7b.log 2>&1 && pass "T7: upgrade with the preset and failureFactor=5" || { fail "T7: upgrade preset+factor"; tail -5 $WK/t7b.log; }
+until_cmd 72 5 bf_is '[true,5,300,900,false]' && pass "T7: the explicit failureFactor wins: Keycloak holds $(BFV)" || fail "T7: preset plus failureFactor did not arrive (Keycloak holds $(BFV))"
+
 echo; echo "SUMMARY fails=$FAILS keycloak=$KCVER kog=$KOGV keycloak-chart=$KCCHARTV authn=$AUTHNV snowplow=$SNOWV oasgen=$OASGENV identity-lifecycle=$ILV"
 exit $FAILS

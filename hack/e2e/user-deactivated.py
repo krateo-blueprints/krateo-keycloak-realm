@@ -577,7 +577,7 @@ def hardset():
     pol = set((r.get("passwordPolicy") or "").split(" and "))
     verdict("L1", pol == exp_pol, "password policy: %s" % sorted(pol))
     bf = {k: r.get(k) for k in ("bruteForceProtected", "failureFactor", "waitIncrementSeconds", "maxFailureWaitSeconds", "permanentLockout")}
-    verdict("L2", bf == {"bruteForceProtected": True, "failureFactor": 5, "waitIncrementSeconds": 300, "maxFailureWaitSeconds": 900, "permanentLockout": False}, "brute force (preset standard, failureFactor overridden): %s" % json.dumps(bf, sort_keys=True))
+    verdict("L2", bf == {"bruteForceProtected": True, "failureFactor": 5, "waitIncrementSeconds": 900, "maxFailureWaitSeconds": 43200, "permanentLockout": False}, "brute force: %s" % json.dumps(bf, sort_keys=True))
     se = {k: r.get(k) for k in ("accessTokenLifespan", "ssoSessionIdleTimeout", "ssoSessionMaxLifespan")}
     verdict("L3", se == {"accessTokenLifespan": 300, "ssoSessionIdleTimeout": 1800, "ssoSessionMaxLifespan": 3600}, "sessions: %s" % json.dumps(se, sort_keys=True))
     loa = json.loads((r.get("attributes") or {}).get("acr.loa.map") or "{}")
