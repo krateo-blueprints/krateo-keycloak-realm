@@ -13,7 +13,7 @@ timestamp: 2026-11-11T00:00:00Z
 
 **Why.** Keycloak decides whether to ask for the existing factor before a factor is added or removed from the level recorded in the sign-in flow. The realm's own flow records none, so only the portal's flow asked.
 
-**What.** `stepUpLadder.realmFlow` (off by default; `docs/realm-flow.md`): a realm browser flow with level 1 (password, the standard "Conditional 2FA") and level 2 last (code or key), bound by `KeycloakRealmFlowBinding` with a `waitFor` computed from the rendered tree; the portal's flow as a new `<flowAlias>-levels` flow with the same level 2; the unused credential actions disabled.
+**What.** `stepUpLadder.realmFlow` (off by default; `docs/realm-flow.md`): a realm browser flow with level 1 (password, the standard "Conditional 2FA") and level 2 last (code or key), bound by `KeycloakRealmFlowBinding` with a `waitFor` computed from the rendered tree; the portal's flow as a new `<flowAlias>-levels` flow with the same level 2; the unused credential actions disabled; `stepUpLadder.realmFlowSecurityKeys` (off by default) enables `webauthn-register` once every client of the old step-up flow is bound to the new one (`hack/check-old-flow-clients.py` counts them). A later release removes the old flow, so a client created from an old template fails visibly instead of going on without protection.
 
 **Upgrading.** Off, the render is byte-identical to the previous release (`hack/check-realm-flow.py`). On needs a keycloak-config-kog that serves `KeycloakRealmFlowBinding` with `spec.waitFor`.
 

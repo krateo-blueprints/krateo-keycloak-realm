@@ -1,3 +1,6 @@
+# The defaults of values.yaml, as a chart file the templates can read (kr.values in _helpers.tpl).
+# `helm upgrade --reuse-values` does not apply values.yaml's defaults, and Helm does not expose
+# values.yaml through .Files. CI (hack/check-reuse-values.py) requires this file to equal values.yaml.
 # krateo-keycloak-realm
 #
 # Every object here is a keycloak-config-kog custom resource, reconciled against Keycloak by the
@@ -358,28 +361,6 @@ identityProviders: []
 #          - key: groups
 #            value: team-a
 #        regex: false              # are the claim/attribute values regular expressions (default false)
-#      - name: team-a-to-subgroup  # includeAncestors: also make the user an EXPLICIT member of every ancestor of `group`
-#        type: oidc-advanced-group-idp-mapper
-#        syncMode: FORCE
-#        group: /tenants/test      # ancestors: /tenants. (/a/b/c has /a and /a/b.)
-#        includeAncestors: true    # optional, default false
-#        claims:
-#          - key: groups
-#            value: team-a
-#        # Why: consumers match group strings EXACTLY (Kubernetes RBAC Group subjects, deny lists, authn allowedGroups), so a user
-#        # only in /tenants/test misses every grant bound to /tenants. Why not write that mapper by hand: it duplicates the team
-#        # list and drifts. So the chart renders ONE extra (one source, so it cannot drift from the subgroup mappers; fail closed, so a
-#        # source removed from values drops its value from the ancestor). It is one mapper per (provider, ancestor), from this same list: name "ancestor-<groupName of the path>", the same type, claim
-#        # (or attribute) key and syncMode, group = the ancestor, regex true, value ^(v1|v2|...)$ (the source values of every
-#        # includeAncestors mapper below that ancestor, sorted, deduplicated, regex-escaped). Deletion policy and labels as every mapper.
-#        # The render FAILS (naming identityProviders[i].mappers[j].includeAncestors) unless the mapper is an
-#        # oidc-advanced-group-idp-mapper or saml-advanced-group-idp-mapper with a full-path group of depth 2 or more, exactly one
-#        # claims (oidc) or attributes (saml) pair and regex not true; and when sources sharing an ancestor differ in type, key or
-#        # syncMode, when the generated name is already a declared mapper's, or when a declared mapper of the provider targets an
-#        # ancestor this provider generates. Mappers naming one group OR together (Keycloak 26, AbstractClaimToGroupMapper
-#        # updateBrokeredUser and AbstractAttributeToGroupMapper skip a group another mapper assigned, hasMapperAssignedGroup), so such
-#        # a mapper would be a second, hidden path into the ancestor that the generated mapper does not show: put the value in an
-#        # includeAncestors mapper into a subgroup instead. A provider without includeAncestors may still map /tenants as before.
 #      - name: group-from-attribute
 #        type: saml-advanced-group-idp-mapper
 #        group: tenants
@@ -419,7 +400,7 @@ userProfile:
           max: 36
 
 # The portal's OIDC client: public (no secret), authorization code + PKCE S256, with a `groups`
-# claim carrying bare group names (`tenants`, not `/tenants`), or full paths when groupsFullPath is true.
+# claim carrying bare group names (`tenants`, not `/tenants`).
 parentClient:
   enabled: true
   clientId: krateo-portal
@@ -459,15 +440,22 @@ stepUpLadder:
   flowAlias: krateo-portal-stepup
   # OPT-IN (off by default; needs enabled): the realm's own sign-in flow records levels, so Keycloak asks for the existing factor before it
   # adds or removes one, whichever client the person is signed in through. Renders (keycloak-config-kog objects only):
-  #   - a browser flow, realmFlowAlias, = Keycloak's standard browser flow with level 1 (password, and the standard "Conditional 2FA" unchanged) and
+  #   - a browser flow, realmFlowAlias, = Keycloak's standard browser flow with level 1 (password, and the standard "Conditional 2FA": its condition and code form) and
   #     level 2 LAST (code or key; a person with neither is offered the set-up of a code app), bound to the realm by a KeycloakRealmFlowBinding;
   #   - the portal's flow in the same shape, as a NEW flow <flowAlias>-levels (the portal client is bound to it; the existing flow stays, unbound);
-  #   - the required actions webauthn-register-passwordless and CONFIGURE_RECOVERY_AUTHN_CODES disabled (no flow accepts them, so they have no level).
+  #   - the required actions webauthn-register-passwordless and CONFIGURE_RECOVERY_AUTHN_CODES disabled (no flow accepts them, so they have no level), and
+#     webauthn-register too until realmFlowSecurityKeys is on. Switching realmFlow off again leaves these actions as they are; re-enable them in the
+#     admin console (nothing is rendered when off, so the chart cannot undo them).
   # People notice nothing at sign-in; before adding or removing a factor, the existing one is asked for. A client that asks acr_values=gold on
   # the realm flow now gets acr gold (it got silver, or 0, before) and a person with a code app is asked for it twice on that path.
   # Needs a keycloak-config-kog that serves KeycloakRealmFlowBinding with spec.waitFor.
   realmFlow: false
   realmFlowAlias: krateo-realm-levels
+  # Needs realmFlow. false: webauthn-register is rendered disabled as well, so nobody can register a key. true: it is enabled; both flows accept a code or a key at
+  # level 2. Before switching security keys on, every client that uses the old step-up flow (flowAlias) has to be bound to the new one: other charts bind clients to
+  # it by name. hack/check-old-flow-clients.py counts them in Keycloak (expected 0); with realmFlowSecurityKeys the render also refuses while a
+  # KeycloakClientFlowBinding that this release does not own still names the old flow.
+  realmFlowSecurityKeys: false
 
 # Hardening of Keycloak's built-in "Forgot password?" flow ("reset credentials"). Both keys are three-state: null (the default)
 # renders nothing and leaves the flow exactly as Keycloak has it; true applies the setting; false writes Keycloak's original state

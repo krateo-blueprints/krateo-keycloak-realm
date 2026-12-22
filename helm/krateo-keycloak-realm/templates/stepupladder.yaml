@@ -4,6 +4,8 @@
 {{- if $s.enabled }}
 {{- $alias := $s.flowAlias }}
 {{- $p := printf "%s-%s" (include "kr.objName" $v.realm.name) (include "kr.objName" $alias) | trunc 40 | trimSuffix "-" }}
+{{- $portalSteps := list }}
+{{- if $s.realmFlow }}{{- $portalSteps = include "kr.lvLadder" (dict "flow" (include "kr.ladderAlias" .) "t" "p" "ordinary" false) | fromJsonArray }}{{- end }}
 {{- $formsAlias := printf "%s-forms" $alias }}
 {{- $loa1Alias := printf "%s-loa1" $alias }}
 {{- $loa2Alias := printf "%s-loa2" $alias }}
@@ -253,6 +255,10 @@ spec:
   clientId: {{ $v.parentClient.clientId | quote }}
   type: browser
   flowAlias: {{ include "kr.ladderAlias" $ | quote }}
+{{- if $s.realmFlow }}
+  waitFor:
+    {{- include "kr.lvWaitFor" (dict "steps" $portalSteps) | fromJson | toYaml | nindent 4 }}
+{{- end }}
 {{- range $c := $v.publicClients }}
 {{- if $c.stepUp }}
 ---
@@ -273,6 +279,10 @@ spec:
   clientId: {{ $c.clientId | quote }}
   type: browser
   flowAlias: {{ include "kr.ladderAlias" $ | quote }}
+{{- if $s.realmFlow }}
+  waitFor:
+    {{- include "kr.lvWaitFor" (dict "steps" $portalSteps) | fromJson | toYaml | nindent 4 }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

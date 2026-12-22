@@ -11,20 +11,28 @@ tags: [authentication, levels, step-up, keycloak]
 
 ## What is rendered (keycloak-config-kog objects only)
 
-* A browser flow `stepUpLadder.realmFlowAlias`: Keycloak's standard browser flow with **level 1** (the password form, and the standard "Conditional 2FA", unchanged: a code is asked for people who have a code app) and **level 2 last** (`loa-max-age` 0): a code **or** a key, with the set-up of a code app for a person who has neither.
+* A browser flow `stepUpLadder.realmFlowAlias`: Keycloak's standard browser flow with **level 1** (the password form, and the standard "Conditional 2FA": its condition and its code form, so a code is asked for people who have a code app; the other steps of the standard one are disabled in Keycloak) and **level 2 last** (`loa-max-age` 0): a code **or** a key, with the set-up of a code app for a person who has neither.
 * The portal's step-up flow in the same shape, as a **new** flow `<flowAlias>-levels`. The portal client and every `publicClients[].stepUp` client are bound to it. The previous flow is left as it is, unbound (a step cannot be turned into a sub-flow in place); with `deletionPolicy: delete` it goes away.
-* A `KeycloakRealmFlowBinding` (type `browser`) binds the realm to its flow. It waits (`spec.waitFor`) until every step of the flow exists and carries its configuration; the two numbers are computed from what the chart renders, and `hack/check-realm-flow.py` counts the rendered objects to prove it. Deleting the binding puts Keycloak's own flow back, so switching the setting off is: bindings first, flows after.
-* The required actions `webauthn-register-passwordless` and `CONFIGURE_RECOVERY_AUTHN_CODES` are disabled: no flow of this realm accepts them, so they would have no level.
+* A `KeycloakRealmFlowBinding` (type `browser`) binds the realm to its flow, and the portal clients' `KeycloakClientFlowBinding` objects to the new portal flow. Each waits (`spec.waitFor`) until every step of its flow exists and carries its configuration, so nothing is bound to a half-built flow; the numbers are computed from what the chart renders, and `hack/check-realm-flow.py` counts the rendered objects to prove it. Deleting the binding puts Keycloak's own flow back, so switching the setting off is: bindings first, flows after.
+* The required actions `webauthn-register-passwordless` and `CONFIGURE_RECOVERY_AUTHN_CODES` are disabled: no flow of this realm accepts them, so they would have no level. `webauthn-register` is disabled too until `stepUpLadder.realmFlowSecurityKeys` is on. Only `enabled` changes; Keycloak's own name and priority are kept.
 
-Rule for the chart: every factor type that a flow accepts at level 2 has a level in **every** flow bound to a client or to the realm. That is why the portal's flow accepts a key too.
+Rule for the chart: every factor type that a flow accepts at level 2 has a level in **every** flow bound to a client or to the realm, and every enabled credential action has its step at level 2 in every bound flow (`hack/check-realm-flow.py`). That is why the portal's flow accepts a key too.
+
+## Security keys
+
+`stepUpLadder.realmFlowSecurityKeys` (needs `realmFlow`, off by default) enables `webauthn-register`; both flows accept a code or a key at level 2 either way. **Before switching security keys on, every client that uses the old step-up flow has to be bound to the new one**: other charts bind clients to the old flow by name, and there a key has no level. Count them in Keycloak (read-only, prints numbers and client ids only, expected 0):
+
+    KEYCLOAK_TOKEN=... python3 hack/check-old-flow-clients.py --url <keycloak url> --realm <realm> --alias <stepUpLadder.flowAlias>
+
+With `realmFlowSecurityKeys` the render also refuses, naming them, while a `KeycloakClientFlowBinding` that this release does not own still names the old flow.
 
 ## What people notice
 
 * Plain sign-ins do not change: a person without an app signs in with the password; a person with a code app is asked for it, as before.
 * Before a factor is added or removed (the account page, or `kc_action`), the existing factor is asked for. A REST removal of a code app with a token of any client of this realm is refused unless the session has level 2.
 * A first factor (a person with none) is set up as before.
-* A client that asks `acr_values=gold` on the realm flow gets acr `gold` now (it got `silver`, or none, before), and a person with a code app is asked for it a second time on that path. Tokens of re-used sessions carry the level that was reached.
+* A client that asks `acr_values=gold` on the realm flow gets acr `gold` now (it got `silver`, or none, before), and a person with a code app is asked for it a second time on that path (a known point, to be solved later). Tokens of re-used sessions carry the level that was reached.
 
 ## Upgrading from a release without it
 
-Set `stepUpLadder.realmFlow: true`. Needs a keycloak-config-kog that serves `KeycloakRealmFlowBinding` with `spec.waitFor`, checked at render. Setting it back to `false` removes the bindings (the realm gets its own flow back), then the new flows (with the delete policy), and binds the portal to its previous flow again.
+Set `stepUpLadder.realmFlow: true`. Needs a keycloak-config-kog that serves `KeycloakRealmFlowBinding` with `spec.waitFor`, checked at render. Setting it back to `false` removes the realm binding (the realm gets Keycloak's own flow back), binds the portal clients to the previous flow again, and removes the new flows (with the delete policy). The required actions this release disabled stay as they are (nothing is rendered when it is off, so the chart cannot undo them): enable them in the admin console, or with a `KeycloakRequiredAction` that sets `enabled: true`.

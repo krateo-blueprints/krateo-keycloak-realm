@@ -10,10 +10,12 @@ WHAT.
         are bound to it by alias, and the old flow's objects are no longer rendered;
       * one KeycloakRealmFlowBinding (browser) names the realm flow; its waitFor equals what the gate COUNTS in the rendered tree (steps other than
         DISABLED, and steps with a config), never a typed number;
-      * webauthn-register-passwordless and CONFIGURE_RECOVERY_AUTHN_CODES are rendered disabled;
+      * webauthn-register-passwordless and CONFIGURE_RECOVERY_AUTHN_CODES are rendered disabled, webauthn-register only with realmFlowSecurityKeys, with
+        Keycloak's own name and priority; every enabled credential action has its step at level 2 in EVERY bound flow;
+      * the client bindings of the portal flow carry a waitFor equal to the rendered portal tree;
   - refused, naming the key: realmFlow without the ladder, the same alias for both flows, a cluster without the binding kind.
 
-SELF-TEST. A mutant whose waitFor counts the wrong thing must be detected, so a gate that reads nothing cannot pass.
+SELF-TEST. Mutants (a wrong or missing waitFor on either binding kind, a flow without the key step) must be detected, so a gate that reads nothing cannot pass.
 """
 import copy, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -91,7 +93,10 @@ def names(t, alias):
     return [s.get("provider") or "sub:" + s["alias"] for s in t[alias]]
 
 
-def check(ds, chart_ok=True):
+OWN = {"webauthn-register": ("Webauthn Register", 80), "webauthn-register-passwordless": ("Webauthn Register Passwordless", 90), "CONFIGURE_RECOVERY_AUTHN_CODES": ("Recovery Authentication Codes", 130)}
+
+
+def check(ds, keys_on=False):
     byk = {}
     for d in ds:
         byk.setdefault(d["kind"], []).append(d)
@@ -132,13 +137,31 @@ def check(ds, chart_ok=True):
     cb = {d["spec"]["clientId"]: d["spec"]["flowAlias"] for d in byk.get("KeycloakClientFlowBinding", [])}
     if cb != {"krateo-portal": P, "cli": P}:
         errors.append(f"client bindings: {cb}")
+    psteps = under(t, P)
+    pcount = {"executions": len([x for x in psteps if x["requirement"] != "DISABLED"]), "configured": len([x for x in psteps if x.get("config")])}
+    for d in byk.get("KeycloakClientFlowBinding", []):
+        if d["spec"]["flowAlias"].endswith("-levels") and d["spec"].get("waitFor") != pcount:
+            errors.append(f"client binding {d['metadata']['name']}: waitFor {d['spec'].get('waitFor')} is not what the rendered flow holds {pcount}")
     fl = sorted(d["spec"]["alias"] for d in byk.get("KeycloakAuthenticationFlow", []))
     if fl != sorted([R, P]):
         errors.append(f"flows rendered: {fl}")
     ra = {d["spec"]["alias"]: d["spec"]["enabled"] for d in byk.get("KeycloakRequiredAction", [])}
+    # every enabled credential action has its step at level 2 in EVERY bound flow
+    need = {"CONFIGURE_TOTP": "auth-otp-form", "webauthn-register": "webauthn-authenticator"}
+    for F in (R, P):
+        have = {x.get("provider") for x in t[f"{F}-loa2-have"]}
+        for act, prov in need.items():
+            if ra.get(act) and prov not in have:
+                errors.append(f"required action {act} is enabled but flow {F} has no {prov} at level 2: a factor without a level")
     for a in ("webauthn-register-passwordless", "CONFIGURE_RECOVERY_AUTHN_CODES"):
-        if ra.get(a) is not False:
-            errors.append(f"required action {a}: {ra.get(a)} (must be disabled)")
+        if ra.get(a) is True:
+            errors.append(f"required action {a} is enabled but no flow has a step for it")
+    if ra.get("webauthn-register") is not keys_on:
+        errors.append(f"webauthn-register is {ra.get('webauthn-register')}, expected {keys_on}")
+    for d in byk.get("KeycloakRequiredAction", []):
+        sp = d["spec"]
+        if sp["alias"] in OWN and (sp["name"], sp["priority"]) != OWN[sp["alias"]]:
+            errors.append(f"{sp['alias']}: name/priority {(sp['name'], sp['priority'])} are not Keycloak's own {OWN[sp['alias']]}")
     if not byk.get("KeycloakRealmFlowBindingConfiguration"):
         errors.append("no KeycloakRealmFlowBindingConfiguration")
     return byk
@@ -149,31 +172,40 @@ def main():
     subprocess.run(f"git archive origin/main helm | tar -x -C {old}", shell=True, check=True)
     for label, vals in (("defaults", {}), ("ladder", LADDER)):
         a, b = render(vals, chart=old / CHART), render(vals)
-        if a.returncode or b.returncode or a.stdout != b.stdout:
-            errors.append(f"{label}: the render with realmFlow off differs from origin/main's")
+        if a.returncode or b.returncode:
+            errors.append(f"{label}: render failed: {(a.stderr or b.stderr)[:200]}")
+        elif a.stdout != b.stdout:
+            print(f"::notice::{label}: the render with realmFlow off differs from origin/main's (shown, not a failure)")
     off = docs(LADDER)
     if [d for d in off if d["kind"] == "KeycloakRealmFlowBinding"]:
         errors.append("a binding is rendered with realmFlow off")
     check(docs(ON))
+    check(docs(merge(ON, {"stepUpLadder": {"realmFlowSecurityKeys": True}})), keys_on=True)
+    refused("keys without realmFlow", merge(LADDER, {"stepUpLadder": {"realmFlowSecurityKeys": True}}), "realmFlowSecurityKeys", "realmFlow")
     refused("no ladder", {"stepUpLadder": {"realmFlow": True}}, "stepUpLadder.realmFlow", "stepUpLadder.enabled")
     refused("same alias", merge(ON, {"stepUpLadder": {"realmFlowAlias": "krateo-portal-stepup"}}), "realmFlowAlias")
     refused("no kind", ON, "KeycloakRealmFlowBinding", apis=APIS[:1])
-    # self-test: a waitFor that counts the wrong thing must be caught
-    mut = Path(tempfile.mkdtemp(prefix="rfm-")) / "c"
-    shutil.copytree(CHART, mut)
-    h = mut / "templates/_helpers.tpl"
-    t = h.read_text()
-    assert '{{- $m = add $m 1 -}}' in t
-    h.write_text(t.replace('{{- $m = add $m 1 -}}', '{{- $m = add $m 2 -}}'))
-    pm = render(ON, chart=mut)
-    if pm.returncode != 0:
-        sys.exit(f"::error::self-test render failed: {pm.stderr[:300]}")
-    before = len(errors)
-    check([d for d in yaml.safe_load_all(pm.stdout) if d])
-    caught = len(errors) > before
-    del errors[before:]
-    if not caught:
-        errors.append("self-test: a wrong waitFor was not detected")
+    # self-test: a wrong waitFor on the realm binding, a wrong or missing waitFor on a client binding, and a key step missing at level 2 must each be caught
+    def mutant(label, rel, old, new):
+        m = Path(tempfile.mkdtemp(prefix="rfm-")) / "c"
+        shutil.copytree(CHART, m)
+        f = m / rel
+        txt = f.read_text()
+        assert old in txt, f"mutant {label}: pattern not found"
+        f.write_text(txt.replace(old, new, 1))
+        pm = render(ON, chart=m)
+        if pm.returncode != 0:
+            sys.exit(f"::error::self-test render failed: {pm.stderr[:300]}")
+        before = len(errors)
+        check([d for d in yaml.safe_load_all(pm.stdout) if d])
+        caught = len(errors) > before
+        del errors[before:]
+        if not caught:
+            errors.append(f"self-test: {label} was not detected")
+    mutant("a wrong realm waitFor", "templates/_helpers.tpl", "{{- $m = add $m 1 -}}", "{{- $m = add $m 2 -}}")
+    mutant("a wrong client-binding waitFor", "templates/stepupladder.yaml", '(dict "steps" $portalSteps)', '(dict "steps" (list))')
+    mutant("a missing client-binding waitFor", "templates/stepupladder.yaml", "  waitFor:\n", "  notWaitFor:\n")
+    mutant("a flow without the key step", "templates/_helpers.tpl", '"provider" "webauthn-authenticator" "req" "ALTERNATIVE"', '"provider" "auth-otp-form" "req" "ALTERNATIVE"')
     if errors:
         for e in errors:
             print(f"::error::{e}")

@@ -6,10 +6,10 @@
 {{- $R := $s.realmFlowAlias }}
 {{- $P := include "kr.ladderAlias" . }}
 # stepUpLadder.realmFlow: the realm's sign-in flow records levels, so Keycloak asks for the existing factor before it adds or removes one.
-#   - the realm's browser flow: Keycloak's standard flow with level 1 (password, and the standard "Conditional 2FA" unchanged) and level 2 LAST (code or key; a person with neither is offered the set-up of a code app);
+#   - the realm's browser flow: Keycloak's standard flow with level 1 (password, and the standard "Conditional 2FA": its condition and code form) and level 2 LAST (code or key; a person with neither is offered the set-up of a code app);
 #   - the portal's step-up flow, in the same shape, so that a key has a level there too; the portal client is bound to it (stepupladder.yaml);
 #   - the realm is bound to its flow through KeycloakRealmFlowBinding, which waits until every step below exists (waitFor is computed from what is rendered);
-#   - the credential types no flow accepts (passwordless key, recovery codes) are disabled as required actions, so nobody can add one that has no level.
+#   - the credential types no flow accepts (passwordless key, recovery codes) are disabled as required actions, and so is the key (webauthn-register) until stepUpLadder.realmFlowSecurityKeys is on, so nobody can add a factor that has no level.
 {{- include "kr.lvFlow" (dict "root" . "v" $v "p" $p "name" "realm" "alias" $R "description" "Realm browser flow with levels: the standard flow, and level 2 for the actions that change a factor") }}
 {{- $realmSteps := include "kr.lvLadder" (dict "flow" $R "t" "r" "ordinary" true) | fromJsonArray }}
 {{- range $st := $realmSteps }}
@@ -37,12 +37,13 @@ spec:
   flowAlias: {{ $R | quote }}
   waitFor:
     {{- include "kr.lvWaitFor" (dict "steps" $realmSteps) | fromJson | toYaml | nindent 4 }}
-{{- range $a := list "webauthn-register-passwordless" "CONFIGURE_RECOVERY_AUTHN_CODES" }}
+{{- /* Keycloak's own name and priority (26.8.3), so that only `enabled` changes. A key can be registered only where the flows ask for the existing factor first (realmFlowSecurityKeys). */ -}}
+{{- range $a := list (dict "alias" "webauthn-register" "name" "Webauthn Register" "priority" 80 "enabled" (toString $s.realmFlowSecurityKeys)) (dict "alias" "webauthn-register-passwordless" "name" "Webauthn Register Passwordless" "priority" 90 "enabled" "false") (dict "alias" "CONFIGURE_RECOVERY_AUTHN_CODES" "name" "Recovery Authentication Codes" "priority" 130 "enabled" "false") }}
 ---
 apiVersion: {{ $v.resourceGroup }}/v1
 kind: KeycloakRequiredAction
 metadata:
-  name: {{ printf "%s-off-%s" $p (include "kr.objName" $a) | trunc 63 | trimSuffix "-" }}
+  name: {{ printf "%s-action-%s" $p (include "kr.objName" $a.alias) | trunc 63 | trimSuffix "-" }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
@@ -51,11 +52,11 @@ metadata:
 spec:
   {{- include "kr.configurationRef" $ | nindent 2 }}
   realm: {{ $v.realm.name | quote }}
-  alias: {{ $a | quote }}
-  name: {{ $a | quote }}
-  providerId: {{ $a | quote }}
-  enabled: false
+  alias: {{ $a.alias | quote }}
+  name: {{ $a.name | quote }}
+  providerId: {{ $a.alias | quote }}
+  enabled: {{ $a.enabled }}
   defaultAction: false
-  priority: 90
+  priority: {{ $a.priority }}
 {{- end }}
 {{- end }}

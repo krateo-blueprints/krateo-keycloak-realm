@@ -1719,6 +1719,12 @@
           "maxLength": 63,
           "pattern": "^[a-z0-9][a-z0-9-]*$",
           "default": "krateo-realm-levels"
+        },
+        "realmFlowSecurityKeys": {
+          "type": "boolean",
+          "title": "Security keys",
+          "description": "Needs realmFlow. Enables webauthn-register; both flows accept a code or a key at level 2. Bind every client of the old step-up flow to the new one first.",
+          "default": false
         }
       },
       "additionalProperties": false

@@ -1264,7 +1264,7 @@ Args: flow (parent flow alias), t (name prefix). Returns a JSON list of steps. *
 {{- $s | toJson -}}
 {{- end -}}
 
-{{- /* A browser flow with levels: cookie and identity provider redirector as Keycloak's own browser flow; forms: level 1 = password and, when ordinary, Keycloak's standard "Browser - Conditional 2FA" unchanged (its condition and its code form); level 2 LAST = code or key. Keycloak reads the level of each credential from its LAST occurrence in the flow, so a flow without a key step has no level for a key, and registering or removing one would ask for nothing.
+{{- /* A browser flow with levels: cookie and identity provider redirector as Keycloak's own browser flow; forms: level 1 = password and, when ordinary, Keycloak's standard "Browser - Conditional 2FA" (its condition and its code form; the standard one's other steps are DISABLED in Keycloak); level 2 LAST = code or key. Keycloak reads the level of each credential from its LAST occurrence in the flow, so a flow without a key step has no level for a key, and registering or removing one would ask for nothing.
 Args: flow (alias), t (name prefix), ordinary (bool). Returns a JSON list of steps (every one with a requirement other than DISABLED counts for waitFor). */ -}}
 {{- define "kr.lvLadder" -}}
 {{- $F := .flow -}}{{- $t := .t -}}
@@ -1351,18 +1351,35 @@ spec:
 
 {{- define "kr.checkRealmFlow" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
-{{- if $v.stepUpLadder.realmFlow -}}
-{{- if not $v.stepUpLadder.enabled -}}{{- fail "stepUpLadder.realmFlow needs stepUpLadder.enabled: the realm's flow and the portal's flow are built from the same ladder" -}}{{- end -}}
-{{- if eq $v.stepUpLadder.realmFlowAlias $v.stepUpLadder.flowAlias -}}{{- fail "stepUpLadder.realmFlowAlias must differ from stepUpLadder.flowAlias" -}}{{- end -}}
-{{- /* waitFor (a binding waits for the whole flow) exists only in a keycloak-config-kog that has it; the API server would drop it silently otherwise (same lookup pattern as the OIDCConfig fields). */ -}}
-{{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakrealmflowbindings.%s" $v.resourceGroup) -}}
+{{- $s := $v.stepUpLadder -}}
+{{- if and $s.realmFlowSecurityKeys (not $s.realmFlow) -}}{{- fail "stepUpLadder.realmFlowSecurityKeys needs stepUpLadder.realmFlow: a key is protected only where the flows have levels" -}}{{- end -}}
+{{- if $s.realmFlow -}}
+{{- if not $s.enabled -}}{{- fail "stepUpLadder.realmFlow needs stepUpLadder.enabled: the realm's flow and the portal's flow are built from the same ladder" -}}{{- end -}}
+{{- if eq $s.realmFlowAlias $s.flowAlias -}}{{- fail "stepUpLadder.realmFlowAlias must differ from stepUpLadder.flowAlias" -}}{{- end -}}
+{{- /* waitFor (a binding waits for the whole flow) exists only in a keycloak-config-kog that has it, on BOTH binding kinds; the API server would drop it silently otherwise (same lookup pattern as the OIDCConfig fields). */ -}}
+{{- range $kind := list "keycloakrealmflowbindings" "keycloakclientflowbindings" -}}
+{{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "%s.%s" $kind $v.resourceGroup) -}}
 {{- if $crd -}}
 {{- range $ver := $crd.spec.versions -}}
 {{- if $ver.served -}}
 {{- if not (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" (dict) $ver) "waitFor") -}}
-{{- fail (printf "stepUpLadder.realmFlow: the cluster's KeycloakRealmFlowBinding CRD has no `waitFor` field, so the binding could point the realm at a half-built flow. Install a keycloak-config-kog that serves it first") -}}
+{{- fail (printf "stepUpLadder.realmFlow: the cluster's %s CRD has no `waitFor` field, so a binding could point at a half-built flow. Install a keycloak-config-kog that serves it first" $kind) -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $s.realmFlowSecurityKeys -}}
+{{- /* Clients bound to the old step-up flow by another chart (a binding object that this release does not own) keep that flow, where a key has no level. */ -}}
+{{- $own := dict -}}
+{{- $objs := lookup (printf "%s/v1" $v.resourceGroup) "KeycloakClientFlowBinding" "" "" -}}
+{{- if $objs -}}{{- range $o := $objs.items -}}
+{{- if and (eq (dig "spec" "flowAlias" "" $o) $s.flowAlias) (ne (dig "metadata" "labels" "app.kubernetes.io/instance" "" $o) $.Release.Name) -}}
+{{- $_ := set $own (printf "%s/%s (client %s)" $o.metadata.namespace $o.metadata.name (dig "spec" "clientId" "" $o)) true -}}
+{{- end -}}
+{{- end -}}{{- end -}}
+{{- if $own -}}
+{{- fail (printf "stepUpLadder.realmFlowSecurityKeys: these KeycloakClientFlowBinding objects still bind a client to the old step-up flow %q, where a key has no level: %s. Bind them to %q first" $s.flowAlias (keys $own | sortAlpha | join ", ") (include "kr.ladderAlias" .)) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
