@@ -642,8 +642,8 @@ def plain_signin(p, realm, user, pw, tag, secret):
 
 def groupcase(realm, user, group):
     """what the token holds before and after the person is added to a group (through the admin API, which is what a membership does in the end; the way
-    through the values is covered by identity-lifecycle's own suite): groups empty before; a session opened before is measured; the clean way is
-    to end every session before the group is added"""
+    through the values is covered by identity-lifecycle's own suite): groups empty before; after a change of groups every session of the person is
+    ended, and the next sign-in carries exactly the group; the old refresh token is refused"""
     listener()
     TOKREALM[0] = realm
     users = load_users(realm)
@@ -660,17 +660,9 @@ def groupcase(realm, user, group):
         br, seen, t1 = plain_signin(p, realm, user, pw, "%s-%s-grp1" % (realm, user), secret)
         check(t1 is not None and seen[-1] == "CALLBACK", "%s: a sign-in with the password alone works and a token is issued (pages %s)" % (user, seen))
         s1 = summary(t1 or {})
-        say(measured="token before the group", **s1)
         check(names(s1["groups"]) == [], "%s: before the group is added the token's groups are empty (%s)" % (user, s1["groups"]))
-        api("PUT", "/%s/users/%s/groups/%s" % (realm, u_, gid))
-        c, t2 = token_call({"grant_type": "refresh_token", "refresh_token": t1["refresh_token"], "client_id": CLIENT, **({"client_secret": secret} if secret else {})})
-        say(measured="refresh of the session opened before the group", http=c, **(summary(t2) if c == 200 else {}))
-        br.goto(auth_url(realm))
-        t3 = exchange(secret)
-        say(measured="a second sign-in request in the same browser (single sign-on)", got_token=t3 is not None, **(summary(t3) if t3 else {}))
         br.close()
-        # the clean way: remove the group, end every session, open a new one, end it, add the group
-        api("DELETE", "/%s/users/%s/groups/%s" % (realm, u_, gid))
+        # end every session, open a new one, end it, add the group
         logout_all(realm, user)
         br, seen, t4 = plain_signin(p, realm, user, pw, "%s-%s-grp2" % (realm, user), secret)
         check(t4 is not None and names(summary(t4)["groups"]) == [], "%s: a new session without the group holds no group" % user)
@@ -681,7 +673,6 @@ def groupcase(realm, user, group):
         check(c != 200, "%s: after ending every session the old refresh token is refused (HTTP %s)" % (user, c))
         br, seen, t5 = plain_signin(p, realm, user, pw, "%s-%s-grp3" % (realm, user), secret)
         s5 = summary(t5 or {})
-        say(measured="token at the next sign-in after the group was added", **s5)
         check(t5 is not None and names(s5["groups"]) == [group], "%s: at the next sign-in the token holds exactly the added group (%s)" % (user, s5["groups"]))
         br.close()
     check(otp_ids(realm, user) == otp0 and len(otp0) == 1, "%s: the code app is untouched by the group (ids %s)" % (user, otp_ids(realm, user)))
