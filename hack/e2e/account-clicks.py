@@ -70,7 +70,8 @@ def click(pg, rx, roles=("button", "link")):
     for r in roles:
         loc = pg.get_by_role(r, name=re.compile(rx, re.I))
         if loc.count():
-            loc.first.click(); return "%s %r" % (r, loc.first.inner_text().strip()[:60])
+            name = loc.first.inner_text().strip()[:60]
+            loc.first.click(); return "%s %r" % (r, name)
     return None
 
 
@@ -274,4 +275,16 @@ def main():
     sys.exit(FAILS[0])
 
 
-main()
+def guarded():
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception as e:
+        import traceback
+        say("FAIL  the script stopped: %s: %s" % (type(e).__name__, str(e).splitlines()[0][:200]))
+        say("".join(traceback.format_exc().splitlines(True)[-6:]))
+        sys.exit(1)
+
+
+guarded()
