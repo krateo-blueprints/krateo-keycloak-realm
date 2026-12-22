@@ -475,12 +475,50 @@ def firstapp(realm, user):
         br.close()
         if registered:
             users[user]["b32"] = registered
+            users[user]["otp_ids"] = otp_ids(realm, user)
             save_users(realm, users)
         logout_all(realm, user)
         b2 = Browser(p, "%s-%s-nextstepup" % (realm, user))
         b2.goto(auth_url(realm, {"acr_values": "gold"}))
         seen, reg2, asked = walk(b2, user, users[user]["pw"], None, b32=users[user].get("b32"))
         check(seen[-1] == "CALLBACK" and asked and "totp-setup" not in seen, "%s: the next step-up asks for the code of that app and it works, no set-up page (pages %s)" % (user, seen))
+        b2.close()
+
+
+def declared(realm, user, email, last_name=None):
+    """a person declared in the chart's users[] (name and address, no groups, never a password): wait for the KOG to create it, check it has no
+    credential, and register it for the next commands; with last_name, wait until the declared last name is the one in Keycloak"""
+    users = load_users(realm)
+    for _ in range(60):
+        got = api("GET", "/%s/users?username=%s&exact=true" % (realm, user))
+        if got and (last_name is None or got[0].get("lastName") == last_name):
+            break
+        time.sleep(5)
+    got = api("GET", "/%s/users?username=%s&exact=true" % (realm, user))
+    if last_name is not None:
+        check(bool(got) and got[0].get("lastName") == last_name, "%s: the declared change reached Keycloak (lastName %s)" % (user, last_name))
+        return
+    check(bool(got) and got[0].get("email") == email and got[0].get("enabled") is True, "%s: the KOG created the declared person with the declared address" % user)
+    if not got:
+        return
+    creds_ = api("GET", "/%s/users/%s/credentials" % (realm, got[0]["id"]))
+    say(scenario="declared", realm=realm, user=user, email_verified=got[0].get("emailVerified"), credentials=[c["type"] for c in creds_])
+    check(creds_ == [], "%s: the declared person has no credential at all" % user)
+    users[user] = {"pw": None, "raw": None}
+    save_users(realm, users)
+
+
+def still(realm, user):
+    """after an upgrade: the password and the code app are untouched (one app, the same id as before; the step-up asks for its code, no set-up page)"""
+    users = load_users(realm)
+    ids = otp_ids(realm, user)
+    check(len(ids) == 1 and ids == users[user].get("otp_ids"), "%s: the code app is the same one as before the upgrade (ids %s)" % (user, ids))
+    logout_all(realm, user)
+    with sync_playwright() as p:
+        b2 = Browser(p, "%s-%s-after-upgrade" % (realm, user))
+        b2.goto(auth_url(realm, {"acr_values": "gold"}))
+        seen, _, asked = walk(b2, user, users[user]["pw"], None, b32=users[user].get("b32"))
+        check(seen[-1] == "CALLBACK" and asked and "totp-setup" not in seen, "%s: after the upgrade the old password and the code app still work (pages %s)" % (user, seen))
         b2.close()
 
 
@@ -582,6 +620,10 @@ if __name__ == "__main__":
         signin(sys.argv[2], sys.argv[3], sys.argv[4])
     elif cmd == "firstapp":
         firstapp(sys.argv[2], sys.argv[3])
+    elif cmd == "declared":
+        declared(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] if len(sys.argv) > 5 else None)
+    elif cmd == "still":
+        still(sys.argv[2], sys.argv[3])
     elif cmd == "removeapp":
         removeapp(sys.argv[2], sys.argv[3])
     elif cmd == "newperson":
