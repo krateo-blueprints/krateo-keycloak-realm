@@ -8,7 +8,7 @@
 # chart's users[] (admin in admins, dev in devs), one more local user in /tenants and /tenants/test (see "memberships" below); one upstream realm
 # of the same Keycloak as an OIDC identity provider with includeAncestors mappers (team-a -> /tenants/test, team-b -> /tenants/other).
 # Acceptance lines (PASS/FAIL, labelled A1..A8), the exit status is the number of FAIL lines:
-#   A1  every object of the one install that has a Ready condition is Ready (kinds named), and the release was installed exactly once
+#   A1  every KOG object of the one install HAS Ready=True (kinds named), and the release was installed exactly once
 #   A2  the local admin's id_token groups claim is exactly ["/admins"] (the whole sorted list, never "contains")
 #   A3  the user in tenants and tenants/test: exactly ["/tenants","/tenants/test"]
 #   A4  a brokered user from the upstream realm mapped to /tenants/test: exactly ["/tenants","/tenants/test"] and nothing of /tenants/other
@@ -447,15 +447,16 @@ done
 
 step "A1: every declared kind of the one install becomes Ready"
 # The live objects of the release's manifest, read back from the cluster. Kinds that carry no Ready condition by design are named, never skipped silently.
-live_ready() {
-  hm get manifest $REL -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -e '[.items[] | select((.status.conditions // []) | map(select(.type == "Ready")) | length > 0)
-    | select(([.status.conditions[] | select(.type == "Ready")][0].status) != "True")] | length == 0' >/dev/null
+live_ready() { # every KOG object (not the *Configuration kinds, which carry no condition by design; groups keycloak.ogen and identity .krateo.io) of the release HAS Ready=True; a missing condition counts as not ready; the list must not be empty and must hold the KeycloakRealm (so the check cannot pass on nothing)
+  hm get manifest $REL -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -e '[.items[] | select((.apiVersion | test("^(keycloak[.]ogen|identity)[.]krateo[.]io/")) and (.kind | endswith("Configuration") | not))] | (length > 0) and any(.[]; .kind == "KeycloakRealm") and all(.[]; ([(.status.conditions // [])[] | select(.type == "Ready")][0].status) == "True")' >/dev/null
 }
+seen_count() { hm get manifest $REL -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -r '[.items[] | select((.apiVersion | test("^(keycloak[.]ogen|identity)[.]krateo[.]io/")) and (.kind | endswith("Configuration") | not))] | length'; }
+not_ready_names() { hm get manifest $REL -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -r '.items[] | select((.apiVersion | test("^(keycloak[.]ogen|identity)[.]krateo[.]io/")) and (.kind | endswith("Configuration") | not)) | select(([(.status.conditions // [])[] | select(.type == "Ready")][0].status) != "True") | .kind + "/" + .metadata.name + " (" + (([(.status.conditions // [])[] | select(.type == "Ready")][0].status) // "no Ready condition") + ")"'; }
 xready() { kc -n $NS get groupmemberships.identity.krateo.io -l app.kubernetes.io/part-of=fresh-full-path-e2e -o json | jq -e '(.items | length == 2) and ([.items[] | [.status.conditions[]? | select(.type == "Ready")][0].status] | all(. == "True"))' >/dev/null; }
-until_cmd 180 5 live_ready && until_cmd 60 5 xready && A1=ok || A1=bad
+until_cmd 300 5 live_ready && until_cmd 60 5 xready && A1=ok || { A1=bad; echo "not Ready, or without a Ready condition: $(not_ready_names | tr '\n' ' ')"; }
 hm get manifest $REL -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -r '.items[] | [.kind, .metadata.name, (([.status.conditions[]? | select(.type == "Ready")][0].status) // "no-Ready-condition")] | @tsv' | sort | tee $OUT/ready.tsv
 if [ $A1 = ok ]; then
-  pass "A1: every object of release $REL that has a Ready condition is Ready ($(awk -F'\t' '$3=="True"' $OUT/ready.tsv | wc -l | tr -d ' ') objects; the two extra GroupMemberships of fp-tenant too)"
+  pass "A1: every KOG object of release $REL has Ready=True ($(seen_count) looked at, the KeycloakRealm among them; $(awk -F'\t' '$3=="True"' $OUT/ready.tsv | wc -l | tr -d ' ') objects; the two extra GroupMemberships of fp-tenant too)"
 else
   fail "A1: objects not Ready: $(awk -F'\t' '$3!="True" && $3!="no-Ready-condition"' $OUT/ready.tsv | tr '\t' ' ' | tr '\n' ';')"
 fi
