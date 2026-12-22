@@ -143,7 +143,7 @@ def signin(username):
     else:
         raise RuntimeError("too many forms")
     s, _, b = call(urllib.request.build_opener(), "POST", TOKEN_URL(), urllib.parse.urlencode(
-        {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "client_id": client, "code_verifier": verifier}).encode(), FORM)
+        {"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT, "client_id": CLIENT, "code_verifier": verifier}).encode(), FORM)
     j = json.loads(b) if b.startswith("{") else {}
     if "refresh_token" not in j:
         raise RuntimeError("token exchange failed: HTTP %s %s" % (s, j.get("error_description") or j.get("error")))
