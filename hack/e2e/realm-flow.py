@@ -323,9 +323,16 @@ def rows(phase):
             if phase in ("on", "keys"): verdict("REGISTER-KEY" not in tr and not any(t == "webauthn-passwordless" for t, _ in creds(u)), "kc_action=%s is not offered" % act, str(tr)[:120])
             else: say("INFO  kc_action=%s (flows %s): %s" % (act, phase, str(tr)[:100]))
             br.close()
+        # nothing registered: the step-up still offers the set-up, as today
+        u = fresh(False); br = Browser(p); go(br, PORTAL, {}, u, nocode=True)
+        tr, _ = go(br, PORTAL, {"acr_values": "gold"}, u, nocode=True)
+        if phase in ("on", "keys"): verdict(tr[:2] == ["SET-UP-APP", "CALLBACK"] or "SET-UP-APP" in tr, "nothing registered: step-up through the portal still offers the set-up", str(tr)[:100])
+        else: say("INFO  nothing registered, step-up (flows %s): %s" % (phase, str(tr)[:100]))
+        br.close()
         # keys
         for client in ("account-console", APPC, PORTAL):
             br, u, _, _ = S(True); tr, _ = go(br, client, {"kc_action": "webauthn-register"}, u, nocode=True)
+            shot(br, "key-registration-%s-%s" % (phase, client))
             if phase == "on": verdict("REGISTER-KEY" not in tr and n_of(u, "webauthn") == 0, "keys off: kc_action=webauthn-register through %s offers nothing" % client, str(tr)[:100])
             elif phase == "keys": verdict(tr[:1] == ["CODE-ASKED"] and n_of(u, "webauthn") == 0, "keys on: registering a key through %s asks the existing factor first" % client, str(tr)[:100])
             else: say("INFO  key registration through %s (flows %s): %s" % (client, phase, str(tr)[:100]))
@@ -338,6 +345,11 @@ def rows(phase):
             tr, _ = go(br, "account-console", {"kc_action": "delete_credential:" + [i for t, i in creds(u) if t == "otp"][0]}, u, nocode=True, prefer="key")
             verdict(keyed and n_of(u, "otp") == 1 and "CONFIRM-DELETE" not in tr, "chain (i): with a key registered, a password-only session cannot delete the app", str(tr)[:120]); br.close()
     return FAILS
+
+
+def shot(br, name):
+    try: br.page.screenshot(path=os.path.join(E.get("SHOTS", WORK), name + ".png"))
+    except Exception: pass
 
 
 def cmd_keycheck(client):
