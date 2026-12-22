@@ -11,10 +11,11 @@ WHAT.
   - never a priority (the step is adopted in place, never recreated), the deletion policy is orphan whatever deletionPolicy says (a
     custom resource must never delete a built-in step), the Configuration of the execution kind is rendered exactly once, also next to
     stepUpLadder;
-  - refused naming the kind where the cluster does not serve it; the schema is closed (an unknown key, a string, a number are refused).
+  - refused naming the kind where the cluster does not serve it, and (forceLogin) where the installed KeycloakAuthenticationExecution CRD lacks
+    status.configValues (a KOG that never compares config values); the schema is closed (an unknown key, a string, a number are refused).
 SELF-TEST. A mutant that drops the orphan annotation, and one that adds a priority, must be detected, so a gate that reads nothing cannot pass.
 """
-import copy, shutil, subprocess, sys, tempfile
+import copy, json, shutil, subprocess, sys, tempfile
 from pathlib import Path
 import yaml
 
@@ -145,6 +146,26 @@ else:
 
 # 3. the cluster must serve the kind
 refused("kind not served", rc(True, None), "KeycloakAuthenticationExecutionConfiguration", "keycloak-config-kog", apis=())
+
+# 3b. a KOG that does not declare status.configValues is refused for forceLogin (a temporary template calls the helper with fake CRDs)
+def crd_gate(status_props):
+    crd = {"spec": {"versions": [{"name": "v1", "schema": {"openAPIV3Schema": {"properties": {"status": {"properties": status_props}}}}}]}}
+    g = work / "gate"
+    shutil.rmtree(g, ignore_errors=True)
+    shutil.copytree(MINE, g)
+    (g / "templates" / "zz-gate.yaml").write_text('{{- include "kr.requireExecutionConfigValues" (dict "crd" (fromJson `%s`)) -}}\n' % json.dumps(crd))
+    return render({}, chart=g)
+
+
+p = crd_gate({"found": {}, "configured": {}})
+if p.returncode == 0 or "configValues" not in p.stderr or "keycloak-config-kog" not in p.stderr:
+    errors.append(f"a CRD without status.configValues was not refused naming it: rc={p.returncode} {p.stderr.strip()[:200]}")
+p = crd_gate({"found": {}, "configValues": {}})
+if p.returncode != 0:
+    errors.append(f"a CRD declaring status.configValues was refused: {p.stderr.strip()[:200]}")
+p = render({}, chart=MINE)
+if p.returncode != 0:
+    errors.append("the lookup of an absent CRD (helm template) must pass")
 
 # 4. the schema is closed
 for label, vals in (("unknown key", {"resetCredentials": {"nope": True}}), ("a string", {"resetCredentials": {"forceLogin": "yes"}}),
