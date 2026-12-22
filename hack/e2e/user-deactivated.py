@@ -379,8 +379,13 @@ def chain_signin(st, extra=None, scope="openid", label="phone", set_up=False):
     for _ in range(10):
         s, h, b = resp
         if s in (302, 303):
-            code = urllib.parse.parse_qs(urllib.parse.urlparse(h.get("Location", "")).query).get("code", [None])[0]
-            break
+            loc = h.get("Location", "")
+            code = urllib.parse.parse_qs(urllib.parse.urlparse(loc).query).get("code", [None])[0]
+            if code or loc.startswith(REDIRECT.split("?")[0]):
+                break
+            pages.append("redirect")
+            resp = call(op, "GET", to_kc(loc))  # Keycloak's own redirect, for example to a required action
+            continue
         action, fields = form_of(b)
         if s != 200 or not action:
             raise RuntimeError("unexpected page (HTTP %s) after %s" % (s, pages))
@@ -509,8 +514,12 @@ def chain5b():
     end = time.time() + 240
     while time.time() < end and kc_groups(u) != ["/admins"]:
         time.sleep(5)
-    ms = [d for d in kjson("get", "groupmemberships.identity.krateo.io")["items"] if d["spec"]["username"] == CHAIN]
-    ready = [(d["metadata"]["name"], [c.get("status") for c in (d.get("status") or {}).get("conditions") or [] if c.get("type") == "Ready"]) for d in ms]
+    while True:
+        ms = [d for d in kjson("get", "groupmemberships.identity.krateo.io")["items"] if d["spec"]["username"] == CHAIN]
+        ready = [(d["metadata"]["name"], [c.get("status") for c in (d.get("status") or {}).get("conditions") or [] if c.get("type") == "Ready"]) for d in ms]
+        if (len(ms) == 1 and ready[0][1] == ["True"]) or time.time() > end + 120:
+            break
+        time.sleep(5)
     verdict("c5b", len(ms) == 1 and ready[0][1] == ["True"] and kc_groups(u) == ["/admins"], "the GroupMembership is Ready and the person is in /admins (%s)" % ready)
     j, pages = chain_signin(st)
     g = sorted(x.strip("/") for x in (claims(j["id_token"]).get("groups") or []))
