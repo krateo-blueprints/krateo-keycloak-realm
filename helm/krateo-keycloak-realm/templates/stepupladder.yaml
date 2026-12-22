@@ -4,6 +4,8 @@
 {{- if $s.enabled }}
 {{- $alias := $s.flowAlias }}
 {{- $p := printf "%s-%s" (include "kr.objName" $v.realm.name) (include "kr.objName" $alias) | trunc 40 | trimSuffix "-" }}
+{{- $portalSteps := list }}
+{{- if $s.realmFlow }}{{- $portalSteps = include "kr.lvLadder" (dict "flow" (include "kr.ladderAlias" .) "t" "p" "ordinary" false) | fromJsonArray }}{{- end }}
 {{- $formsAlias := printf "%s-forms" $alias }}
 {{- $loa1Alias := printf "%s-loa1" $alias }}
 {{- $loa2Alias := printf "%s-loa2" $alias }}
@@ -45,8 +47,7 @@ spec:
   enabled: true
   defaultAction: false
   priority: 10
-{{- /* With secondFactor.enabled the flow and its steps are rendered by secondfactor.yaml (the same alias), with the block and a level 2 that accepts a code or a key. */}}
-{{- if not $v.secondFactor.enabled }}
+{{- if not $s.realmFlow }}
 ---
 apiVersion: {{ $v.resourceGroup }}/v1
 kind: KeycloakAuthenticationFlow
@@ -253,7 +254,11 @@ spec:
   realm: {{ $v.realm.name | quote }}
   clientId: {{ $v.parentClient.clientId | quote }}
   type: browser
-  flowAlias: {{ $alias | quote }}
+  flowAlias: {{ include "kr.ladderAlias" $ | quote }}
+{{- if $s.realmFlow }}
+  waitFor:
+    {{- include "kr.lvWaitFor" (dict "steps" $portalSteps) | fromJson | toYaml | nindent 4 }}
+{{- end }}
 {{- range $c := $v.publicClients }}
 {{- if $c.stepUp }}
 ---
@@ -273,7 +278,11 @@ spec:
   realm: {{ $v.realm.name | quote }}
   clientId: {{ $c.clientId | quote }}
   type: browser
-  flowAlias: {{ $alias | quote }}
+  flowAlias: {{ include "kr.ladderAlias" $ | quote }}
+{{- if $s.realmFlow }}
+  waitFor:
+    {{- include "kr.lvWaitFor" (dict "steps" $portalSteps) | fromJson | toYaml | nindent 4 }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

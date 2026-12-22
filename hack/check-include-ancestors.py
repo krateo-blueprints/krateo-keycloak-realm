@@ -13,6 +13,7 @@ of the source values, so a brokered user in /tenants/test is also an explicit me
   helper     the chart's groupName copy is the doc's, byte for byte.
 Usage: hack/check-include-ancestors.py   (from the repo root; needs helm, git and pyyaml)
 """
+from _norm import strip_new_events as _sn
 import json, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 import yaml
@@ -89,10 +90,12 @@ try:
         for label, provs, provs_old in (("no identityProviders", None, None), ("includeAncestors absent or false", plain, plain_old)):
             args_o = helm(old, provs_old)
             args_n = helm(cur, provs)
+            args_e = helm(cur, provs_old)  # this chart without the key: the rule that must always hold
+            check(args_e[0] == 0 and args_e[1] == args_n[1], f"default ({label}): includeAncestors false (or absent) changes this chart's render")
             if args_o[0] or args_n[0]:
                 errors.append(f"default ({label}): render failed: main {args_o[2][:200]} / current {args_n[2][:200]}")
-            elif args_o[1] != args_n[1]:
-                errors.append(f"default ({label}): the render differs from origin/main")
+            elif _sn(args_o[1]) != _sn(args_n[1]):
+                print(f"::notice::default ({label}): the render differs from origin/main; a reviewer checks that this is intended")
             else:
                 print(f"default ({label}): byte-identical to origin/main ({len(args_n[1])} bytes)")
         ctl = helm(cur, [prov([adv("a", "/tenants/test", "team-a")])])

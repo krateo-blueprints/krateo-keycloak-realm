@@ -159,7 +159,7 @@ satisfied by the password. Args: v, path, acrValues. */ -}}
 {{- define "kr.check" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
 {{- include "kr.checkIdentityProviders" . -}}
-{{- include "kr.checkSecondFactor" . -}}
+{{- include "kr.checkRealmFlow" . -}}
 {{- include "kr.checkGroupChildren" . -}}
 {{- /* users[].groups renders one identity-lifecycle GroupMembership per (user, group). Every precondition fails the render,
 naming the key: a skipped membership would leave a persona without the group and nothing would say so. Only when at least
@@ -859,6 +859,24 @@ the CRD prunes an undeclared field silently, so the policy would never reach Key
 {{- end -}}
 {{- end -}}
 
+{{- /*
+Fails the render when the installed KeycloakAuthenticationExecution CRD (ctx.crd, the result of `lookup`) does not declare the status field
+configValues. A keycloak-config-kog without it compares only that an authenticator config is attached, never its values, so a changed value
+(resetCredentials.forceLogin true -> false, the only case that needs it) would never reach Keycloak while the resource stays Ready. An empty crd (helm template, or the KOG not
+installed yet) cannot be checked and passes; the apply then fails on the missing kind.
+*/ -}}
+{{- define "kr.requireExecutionConfigValues" -}}
+{{- if .crd -}}
+{{- range $ver := (dig "spec" "versions" list .crd) -}}
+{{- if eq $ver.name "v1" -}}
+{{- if not (hasKey (dig "schema" "openAPIV3Schema" "properties" "status" "properties" dict $ver) "configValues") -}}
+{{- fail "resetCredentials.forceLogin: false needs a keycloak-config-kog whose KeycloakAuthenticationExecution compares authenticator config values (status.configValues; krateo-blueprints/keycloak-provider-kog#158): the installed CRD does not declare it, so changing force-login back after it was set to true would never be written to Keycloak. Upgrade keycloak-config-kog, or use true or leave resetCredentials.forceLogin unset" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{- /* The groups authn admits at sign-in, as a JSON list: `explicit` (oidcConfig.allowedGroups, or a public client's own list) or,
 when that is empty, every name in groups[]. authn matches them against the groups claim verbatim: under groupsFullPath a name
 becomes "/name" (an entry that already starts with "/" is a full path and stays as is), and under groupsFullPathTransition
@@ -1222,65 +1240,33 @@ spec:
 {{- end }}
 {{- end -}}
 
-{{- /* ---- secondFactor (see docs/second-factor.md). Every flow is built from the same few helpers, so every way in has the same block. ---- */ -}}
+{{- /* ---- stepUpLadder.realmFlow: the realm's sign-in flow records levels (see docs/realm-flow.md). One set of helpers builds every flow, so the realm's and the portal's cannot drift. ---- */ -}}
 
-{{- /* The reference max age of every step that proves a factor, in seconds: the longest session the realm can hold
-(Keycloak's 10 h default when the realm caps nothing; the larger of the ordinary and the Remember-me cap). A shorter age would drop the factor
-from amr while the session lives. */ -}}
-{{- define "kr.sfMaxAge" -}}
+{{- /* The effective alias of the portal's step-up flow: the flow of stepUpLadder.flowAlias, or, with realmFlow, its levels version <flowAlias>-levels (a NEW flow: the existing one is left as it is and unbound, because
+a step cannot be turned into a sub-flow in place). Every client binding of the ladder reads it from here. */ -}}
+{{- define "kr.ladderAlias" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
-{{- $m := $v.realm.sessions.ssoSessionMaxLifespan | default 36000 | int -}}
-{{- if $v.realm.rememberMe -}}{{- $r := $v.realm.rememberMeSessions.maxLifespan | int -}}{{- if gt $r $m -}}{{- $m = $r -}}{{- end -}}{{- end -}}
-{{- $m -}}
+{{- if $v.stepUpLadder.realmFlow -}}{{ printf "%s-levels" $v.stepUpLadder.flowAlias }}{{- else -}}{{ $v.stepUpLadder.flowAlias }}{{- end -}}
 {{- end -}}
 
-{{- /* One reference config: the value and its max age, as a JSON object. */ -}}
-{{- define "kr.sfRef" -}}
-{{- dict "default.reference.value" .value "default.reference.maxAge" (toString .age) | toJson -}}
-{{- end -}}
-
-{{- /* The group condition: member of a group carrying the attribute (include_group_attributes also reads the parents). Args: v, not (bool). */ -}}
-{{- define "kr.sfGroupCond" -}}
-{{- $c := dict "attribute_name" .v.secondFactor.attribute.name "attribute_expected_value" .v.secondFactor.attribute.value "include_group_attributes" "true" -}}
-{{- if .not -}}{{- $_ := set $c "not" "true" -}}{{- end -}}
-{{- $c | toJson -}}
-{{- end -}}
-
-{{- /* The steps that ask for a code or a key, or set up a code app: "have" (a factor is configured: code OR key) and "setup" (none yet, and the "have" part did not run).
-Args: flow (parent flow alias), t (name prefix), prio (priority of "have"; "setup" is prio+10), age. Returns a JSON list of steps. */ -}}
-{{- define "kr.sfHaveSetup" -}}
+{{- /* Level 2: "code or key", with the set-up of a code app when the person has neither. A CONDITIONAL "have" sub-flow (a factor is configured: code OR key) and a CONDITIONAL "setup" sub-flow that runs only when "have" did not.
+Args: flow (parent flow alias), t (name prefix). Returns a JSON list of steps. */ -}}
+{{- define "kr.lvHaveSetup" -}}
 {{- $f := .flow -}}{{- $t := .t -}}{{- $have := printf "%s-have" $f -}}{{- $setup := printf "%s-setup" $f -}}
 {{- $s := list -}}
-{{- $s = append $s (dict "n" (printf "%s-have" $t) "flow" $f "sub" $have "req" "CONDITIONAL" "prio" .prio) -}}
+{{- $s = append $s (dict "n" (printf "%s-have" $t) "flow" $f "sub" $have "req" "CONDITIONAL" "prio" 20) -}}
 {{- $s = append $s (dict "n" (printf "%s-have-conf" $t) "flow" $have "provider" "conditional-user-configured" "req" "REQUIRED" "prio" 10) -}}
-{{- $s = append $s (dict "n" (printf "%s-have-otp" $t) "flow" $have "provider" "auth-otp-form" "req" "ALTERNATIVE" "prio" 20 "config" (include "kr.sfRef" (dict "value" "otp" "age" .age) | fromJson)) -}}
-{{- $s = append $s (dict "n" (printf "%s-have-pop" $t) "flow" $have "provider" "webauthn-authenticator" "req" "ALTERNATIVE" "prio" 30 "config" (include "kr.sfRef" (dict "value" "pop" "age" .age) | fromJson)) -}}
-{{- $s = append $s (dict "n" (printf "%s-setup" $t) "flow" $f "sub" $setup "req" "CONDITIONAL" "prio" (add .prio 10)) -}}
+{{- $s = append $s (dict "n" (printf "%s-have-otp" $t) "flow" $have "provider" "auth-otp-form" "req" "ALTERNATIVE" "prio" 20) -}}
+{{- $s = append $s (dict "n" (printf "%s-have-key" $t) "flow" $have "provider" "webauthn-authenticator" "req" "ALTERNATIVE" "prio" 30) -}}
+{{- $s = append $s (dict "n" (printf "%s-setup" $t) "flow" $f "sub" $setup "req" "CONDITIONAL" "prio" 30) -}}
 {{- $s = append $s (dict "n" (printf "%s-setup-not" $t) "flow" $setup "provider" "conditional-sub-flow-executed" "req" "REQUIRED" "prio" 10 "config" (dict "flow_to_check" $have "check_result" "not-executed")) -}}
-{{- $s = append $s (dict "n" (printf "%s-setup-otp" $t) "flow" $setup "provider" "auth-otp-form" "req" "REQUIRED" "prio" 20 "config" (include "kr.sfRef" (dict "value" "otp" "age" .age) | fromJson)) -}}
+{{- $s = append $s (dict "n" (printf "%s-setup-otp" $t) "flow" $setup "provider" "auth-otp-form" "req" "REQUIRED" "prio" 20) -}}
 {{- $s | toJson -}}
 {{- end -}}
 
-{{- /* The block: CONDITIONAL, the group condition first (a REQUIRED block holding only conditional sub-flows fails every ordinary person), then have/setup.
-Args: v, flow, t, prio, age, extra (a list of {n, provider, config}: more REQUIRED conditions of the block). */ -}}
-{{- define "kr.sfBlock" -}}
-{{- $b := printf "%s-block" .flow -}}
-{{- $s := list -}}
-{{- $s = append $s (dict "n" (printf "%s-block" .t) "flow" .flow "sub" $b "req" "CONDITIONAL" "prio" .prio) -}}
-{{- $s = append $s (dict "n" (printf "%s-block-grp" .t) "flow" $b "provider" "conditional-user-attribute" "req" "REQUIRED" "prio" 10 "config" (include "kr.sfGroupCond" (dict "v" .v "not" false) | fromJson)) -}}
-{{- $p := 11 -}}
-{{- range .extra -}}
-{{- $s = append $s (dict "n" (printf "%s-%s" $.t .n) "flow" $b "provider" .provider "req" "REQUIRED" "prio" $p "config" .config) -}}
-{{- $p = add $p 1 -}}
-{{- end -}}
-{{- $s = concat $s (include "kr.sfHaveSetup" (dict "flow" $b "t" (printf "%s-b" .t) "prio" 20 "age" .age) | fromJsonArray) -}}
-{{- $s | toJson -}}
-{{- end -}}
-
-{{- /* A browser flow with the levels of the step-up ladder: level 1 = password, the block, and (realm flow only) Keycloak's standard "code if you have one" for people
-outside the groups; level 2 LAST = code or key, always asked (loa-max-age 0). Keycloak reads the level of each factor from the LAST occurrence in the flow, so removing a factor
-needs level 2. Args: v, flow (alias), t, ordinary (bool), age. Returns a JSON list of steps (the flow object itself is rendered by the caller). */ -}}
-{{- define "kr.sfLadder" -}}
+{{- /* A browser flow with levels: cookie and identity provider redirector as Keycloak's own browser flow; forms: level 1 = password and, when ordinary, Keycloak's standard "Browser - Conditional 2FA" (its condition and its code form; the standard one's other steps are DISABLED in Keycloak); level 2 LAST = code or key. Keycloak reads the level of each credential from its LAST occurrence in the flow, so a flow without a key step has no level for a key, and registering or removing one would ask for nothing.
+Args: flow (alias), t (name prefix), ordinary (bool). Returns a JSON list of steps (every one with a requirement other than DISABLED counts for waitFor). */ -}}
+{{- define "kr.lvLadder" -}}
 {{- $F := .flow -}}{{- $t := .t -}}
 {{- $s := list -}}
 {{- $s = append $s (dict "n" (printf "%s-cookie" $t) "flow" $F "provider" "auth-cookie" "req" "ALTERNATIVE" "prio" 10) -}}
@@ -1288,23 +1274,28 @@ needs level 2. Args: v, flow (alias), t, ordinary (bool), age. Returns a JSON li
 {{- $s = append $s (dict "n" (printf "%s-forms" $t) "flow" $F "sub" (printf "%s-forms" $F) "req" "ALTERNATIVE" "prio" 30) -}}
 {{- $s = append $s (dict "n" (printf "%s-loa1" $t) "flow" (printf "%s-forms" $F) "sub" (printf "%s-loa1" $F) "req" "CONDITIONAL" "prio" 10) -}}
 {{- $s = append $s (dict "n" (printf "%s-loa1-cond" $t) "flow" (printf "%s-loa1" $F) "provider" "conditional-level-of-authentication" "req" "REQUIRED" "prio" 10 "config" (dict "loa-condition-level" "1" "loa-max-age" "36000")) -}}
-{{- $s = append $s (dict "n" (printf "%s-pwd" $t) "flow" (printf "%s-loa1" $F) "provider" "auth-username-password-form" "req" "REQUIRED" "prio" 20 "config" (include "kr.sfRef" (dict "value" "pwd" "age" .age) | fromJson)) -}}
-{{- $s = concat $s (include "kr.sfBlock" (dict "v" .v "flow" (printf "%s-loa1" $F) "t" $t "prio" 30 "age" .age) | fromJsonArray) -}}
+{{- $s = append $s (dict "n" (printf "%s-pwd" $t) "flow" (printf "%s-loa1" $F) "provider" "auth-username-password-form" "req" "REQUIRED" "prio" 20) -}}
 {{- if .ordinary -}}
-{{- $c := printf "%s-loa1-code" $F -}}
-{{- $s = append $s (dict "n" (printf "%s-code" $t) "flow" (printf "%s-loa1" $F) "sub" $c "req" "CONDITIONAL" "prio" 40) -}}
-{{- $s = append $s (dict "n" (printf "%s-code-grp" $t) "flow" $c "provider" "conditional-user-attribute" "req" "REQUIRED" "prio" 10 "config" (include "kr.sfGroupCond" (dict "v" .v "not" true) | fromJson)) -}}
-{{- $s = append $s (dict "n" (printf "%s-code-conf" $t) "flow" $c "provider" "conditional-user-configured" "req" "REQUIRED" "prio" 20) -}}
-{{- $s = append $s (dict "n" (printf "%s-code-otp" $t) "flow" $c "provider" "auth-otp-form" "req" "REQUIRED" "prio" 30 "config" (include "kr.sfRef" (dict "value" "otp" "age" .age) | fromJson)) -}}
+{{- $c := printf "%s-loa1-2fa" $F -}}
+{{- $s = append $s (dict "n" (printf "%s-2fa" $t) "flow" (printf "%s-loa1" $F) "sub" $c "req" "CONDITIONAL" "prio" 30) -}}
+{{- $s = append $s (dict "n" (printf "%s-2fa-conf" $t) "flow" $c "provider" "conditional-user-configured" "req" "REQUIRED" "prio" 10) -}}
+{{- $s = append $s (dict "n" (printf "%s-2fa-otp" $t) "flow" $c "provider" "auth-otp-form" "req" "ALTERNATIVE" "prio" 20) -}}
 {{- end -}}
 {{- $s = append $s (dict "n" (printf "%s-loa2" $t) "flow" (printf "%s-forms" $F) "sub" (printf "%s-loa2" $F) "req" "CONDITIONAL" "prio" 20) -}}
 {{- $s = append $s (dict "n" (printf "%s-loa2-cond" $t) "flow" (printf "%s-loa2" $F) "provider" "conditional-level-of-authentication" "req" "REQUIRED" "prio" 10 "config" (dict "loa-condition-level" "2" "loa-max-age" "0")) -}}
-{{- $s = concat $s (include "kr.sfHaveSetup" (dict "flow" (printf "%s-loa2" $F) "t" (printf "%s-l2" $t) "prio" 20 "age" .age) | fromJsonArray) -}}
+{{- $s = concat $s (include "kr.lvHaveSetup" (dict "flow" (printf "%s-loa2" $F) "t" (printf "%s-l2" $t)) | fromJsonArray) -}}
 {{- $s | toJson -}}
 {{- end -}}
 
-{{- /* Renders one step (see kr.sfHaveSetup) as a KeycloakAuthenticationExecution. Args: root, v, p (object name prefix), step. */ -}}
-{{- define "kr.sfExec" -}}
+{{- /* waitFor of a binding, computed from the steps that are rendered (never typed): the number of steps of the flow tree and the number of them that carry a config. Args: steps (list). Returns JSON {executions, configured}. */ -}}
+{{- define "kr.lvWaitFor" -}}
+{{- $n := 0 -}}{{- $m := 0 -}}
+{{- range .steps -}}{{- if ne .req "DISABLED" -}}{{- $n = add $n 1 -}}{{- if .config -}}{{- $m = add $m 1 -}}{{- end -}}{{- end -}}{{- end -}}
+{{- dict "executions" $n "configured" $m | toJson -}}
+{{- end -}}
+
+{{- /* One step as a KeycloakAuthenticationExecution. Args: root, v, p (object name prefix), step. */ -}}
+{{- define "kr.lvExec" -}}
 {{- $st := .step -}}
 {{ "\n" }}---
 apiVersion: {{ .v.resourceGroup }}/v1
@@ -1323,7 +1314,7 @@ spec:
   {{- if $st.sub }}
   subFlow: true
   alias: {{ $st.sub | quote }}
-  description: {{ printf "second factor: %s" $st.n | quote }}
+  description: {{ printf "levels: %s" $st.n | quote }}
   {{- else }}
   provider: {{ $st.provider }}
   {{- end }}
@@ -1336,8 +1327,8 @@ spec:
   {{- end }}
 {{- end -}}
 
-{{- /* One authentication flow object. Args: root, v, p, name (object name suffix), alias, description. */ -}}
-{{- define "kr.sfFlow" -}}
+{{- /* One authentication flow object. Args: root, v, p, name, alias, description. */ -}}
+{{- define "kr.lvFlow" -}}
 {{ "\n" }}---
 apiVersion: {{ .v.resourceGroup }}/v1
 kind: KeycloakAuthenticationFlow
@@ -1358,79 +1349,38 @@ spec:
   builtIn: false
 {{- end -}}
 
-{{- /* The user attribute, one per upstream provider, that holds what the provider's token said; written only by the provider's mapper (admin-only in the user profile). */ -}}
-{{- define "kr.sfUpstreamAttr" -}}
-{{- printf "idp-%s-confirmed" (regexReplaceAll "[^a-z0-9]+" (lower .) "-" | trimAll "-") -}}
-{{- end -}}
-
-{{- /* The one anchored expression for a provider's accepted values: plain values, each escaped. */ -}}
-{{- define "kr.sfAccepted" -}}
-{{- $q := list -}}{{- range . -}}{{- $q = append $q (regexQuoteMeta .) -}}{{- end -}}
-{{- printf "^(%s)$" (join "|" $q) -}}
-{{- end -}}
-
-{{- define "kr.checkSecondFactor" -}}
+{{- define "kr.checkRealmFlow" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
-{{- $sf := $v.secondFactor -}}
-{{- if $sf.enabled -}}
-{{- if not $sf.groups -}}{{- fail "secondFactor.enabled needs secondFactor.groups: the names of the groups (declared in groups[]) whose members give a second factor at every sign-in" -}}{{- end -}}
-{{- $decl := dict -}}{{- range $v.groups -}}{{- $_ := set $decl .name . -}}{{- end -}}
-{{- range $sf.groups -}}
-{{- if not (hasKey $decl .) -}}{{- fail (printf "secondFactor.groups: %q is not declared in groups[] (declared: %s)" . (keys $decl | sortAlpha | join ", ")) -}}{{- end -}}
-{{- $g := get $decl . -}}
-{{- if and $g.attributes (hasKey $g.attributes $sf.attribute.name) -}}
-{{- fail (printf "groups[%s].attributes declares %q: the chart sets that attribute itself on every group named in secondFactor.groups; remove it from the group" . $sf.attribute.name) -}}
-{{- end -}}
-{{- end -}}
-{{- if not $v.stepUpLadder.enabled -}}{{- fail "secondFactor.enabled needs stepUpLadder.enabled: the portal's flow is the step-up ladder, and the second factor is built into it" -}}{{- end -}}
-{{- if not $v.userProfile.enabled -}}{{- fail "secondFactor.enabled needs userProfile.enabled: the attribute a provider's mapper writes must be declared admin-only in the user profile, or a person could write it themselves" -}}{{- end -}}
-{{- $loa := index ($v.realm.attributes | default dict) "acr.loa.map" -}}
-{{- if not $loa -}}{{- fail "secondFactor.enabled needs realm.attributes[\"acr.loa.map\"] (for example '{\"silver\":1,\"gold\":2}'): the realm flow records a level, and removing a factor needs level 2" -}}{{- end -}}
-{{- $lm := $loa | fromJson -}}
-{{- $levels := list -}}{{- range $k, $x := $lm -}}{{- $levels = append $levels (toString $x) -}}{{- end -}}
-{{- if not (and (has "1" $levels) (has "2" $levels)) -}}{{- fail "secondFactor.enabled: realm.attributes[\"acr.loa.map\"] must map one acr to level 1 and one to level 2" -}}{{- end -}}
-{{- $seen := dict -}}
-{{- $aliases := dict -}}{{- range $v.identityProviders -}}{{- $_ := set $aliases .alias . -}}{{- end -}}
-{{- range $i, $u := $sf.upstreams -}}
-{{- if not (hasKey $aliases $u.alias) -}}{{- fail (printf "secondFactor.upstreams[%d].alias %q is not the alias of an identityProviders[] entry (declared: %s)" $i $u.alias (keys $aliases | sortAlpha | join ", ")) -}}{{- end -}}
-{{- if hasKey $seen $u.alias -}}{{- fail (printf "secondFactor.upstreams: %q is listed twice" $u.alias) -}}{{- end -}}
-{{- $_ := set $seen $u.alias true -}}
-{{- if ne (get $aliases $u.alias).providerId "oidc" -}}{{- fail (printf "secondFactor.upstreams[%d]: %q is a %s provider; only OIDC providers can confirm a factor (a SAML provider is always asked for ours: leave it out of upstreams)" $i $u.alias (get $aliases $u.alias).providerId) -}}{{- end -}}
-{{- if not $u.acceptedValues -}}{{- fail (printf "secondFactor.upstreams[%d].acceptedValues needs at least one value" $i) -}}{{- end -}}
-{{- end -}}
-{{- $o := $v.oidcConfig -}}
-{{- /* authn's spec.secondFactor exists only from authn-crds after 0.81.0; the API server would drop it silently (same lookup pattern as `listed`). */ -}}
-{{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "oidcconfigs.oidc.authn.krateo.io" -}}
+{{- $s := $v.stepUpLadder -}}
+{{- if and $s.realmFlowSecurityKeys (not $s.realmFlow) -}}{{- fail "stepUpLadder.realmFlowSecurityKeys needs stepUpLadder.realmFlow: a key is protected only where the flows have levels" -}}{{- end -}}
+{{- if $s.realmFlow -}}
+{{- if not $s.enabled -}}{{- fail "stepUpLadder.realmFlow needs stepUpLadder.enabled: the realm's flow and the portal's flow are built from the same ladder" -}}{{- end -}}
+{{- if eq $s.realmFlowAlias $s.flowAlias -}}{{- fail "stepUpLadder.realmFlowAlias must differ from stepUpLadder.flowAlias" -}}{{- end -}}
+{{- /* waitFor (a binding waits for the whole flow) exists only in a keycloak-config-kog that has it, on BOTH binding kinds; the API server would drop it silently otherwise (same lookup pattern as the OIDCConfig fields). */ -}}
+{{- range $kind := list "keycloakrealmflowbindings" "keycloakclientflowbindings" -}}
+{{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "%s.%s" $kind $v.resourceGroup) -}}
 {{- if $crd -}}
 {{- range $ver := $crd.spec.versions -}}
-{{- if and $ver.served (eq $ver.name "v1alpha1") -}}
-{{- if not (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" (dict) $ver) "secondFactor") -}}
-{{- fail "secondFactor.enabled: the cluster's OIDCConfig CRD (oidcconfigs.oidc.authn.krateo.io) has no `secondFactor` field, so the API server would drop it and authn could not tell who proved a factor. Install authn-crds newer than 0.81.0 first" -}}
+{{- if $ver.served -}}
+{{- if not (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" (dict) $ver) "waitFor") -}}
+{{- fail (printf "stepUpLadder.realmFlow: the cluster's %s CRD has no `waitFor` field, so a binding could point at a half-built flow. Install a keycloak-config-kog that serves it first" $kind) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- if $s.realmFlowSecurityKeys -}}
+{{- /* Clients bound to the old step-up flow by another chart (a binding object that this release does not own) keep that flow, where a key has no level. */ -}}
+{{- $own := dict -}}
+{{- $objs := lookup (printf "%s/v1" $v.resourceGroup) "KeycloakClientFlowBinding" "" "" -}}
+{{- if $objs -}}{{- range $o := $objs.items -}}
+{{- if and (eq (dig "spec" "flowAlias" "" $o) $s.flowAlias) (ne (dig "metadata" "labels" "app.kubernetes.io/instance" "" $o) $.Release.Name) -}}
+{{- $_ := set $own (printf "%s/%s (client %s)" $o.metadata.namespace $o.metadata.name (dig "spec" "clientId" "" $o)) true -}}
 {{- end -}}
-
-{{- /* The alias of the post broker login flow of a provider. Args: (list flowAlias providerAlias). */ -}}
-{{- define "kr.sfPblAlias" -}}
-{{- $a := index . 1 -}}
-{{- $slug := regexReplaceAll "[^a-zA-Z0-9]+" $a "-" | trimAll "-" | trunc 24 | trimSuffix "-" -}}
-{{- printf "%s-pbl-%s-%s" (index . 0) $slug (sha256sum $a | trunc 6) -}}
+{{- end -}}{{- end -}}
+{{- if $own -}}
+{{- fail (printf "stepUpLadder.realmFlowSecurityKeys: these KeycloakClientFlowBinding objects still bind a client to the old step-up flow %q, where a key has no level: %s. Bind them to %q first" $s.flowAlias (keys $own | sortAlpha | join ", ") (include "kr.ladderAlias" .)) -}}
 {{- end -}}
-
-{{- /* The block authn reads (OIDCConfig spec.secondFactor): which amr values prove which kind of factor. */ -}}
-{{- define "kr.sfOidcConfig" -}}
-secondFactor:
-  claim: amr
-  methods:
-    - value: pwd
-      method: password
-    - value: otp
-      method: otp
-    - value: pop
-      method: security_key
-    - value: upstream_mfa
-      method: external_second_factor
+{{- end -}}
+{{- end -}}
 {{- end -}}

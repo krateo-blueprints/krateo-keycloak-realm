@@ -146,6 +146,9 @@ realm:
       - EXECUTE_ACTION_TOKEN_ERROR
       - UPDATE_CREDENTIAL
       - UPDATE_CREDENTIAL_ERROR
+      # The person removed a credential of their own (a code app, for example), and its failure. An administrator's removal is an admin event (realm.adminEvents).
+      - REMOVE_CREDENTIAL
+      - REMOVE_CREDENTIAL_ERROR
       - VERIFY_EMAIL
       - VERIFY_EMAIL_ERROR
       - SEND_VERIFY_EMAIL
@@ -454,6 +457,39 @@ stepUpLadder:
   # The browser flow's alias; the subflows are <alias>-forms, -loa1 and -loa2. Not a Keycloak built-in flow's alias.
   # The conditions' loa-max-age are fixed in the template, not values: level 1 36000 s (Keycloak's default), level 2 0.
   flowAlias: krateo-portal-stepup
+  # OPT-IN (off by default; needs enabled): the realm's own sign-in flow records levels, so Keycloak asks for the existing factor before it
+  # adds or removes one, whichever client the person is signed in through. Renders (keycloak-config-kog objects only):
+  #   - a browser flow, realmFlowAlias, = Keycloak's standard browser flow with level 1 (password, and the standard "Conditional 2FA": its condition and code form) and
+  #     level 2 LAST (code or key; a person with neither is offered the set-up of a code app), bound to the realm by a KeycloakRealmFlowBinding;
+  #   - the portal's flow in the same shape, as a NEW flow <flowAlias>-levels (the portal client is bound to it; the existing flow stays, unbound);
+  #   - the required actions webauthn-register-passwordless and CONFIGURE_RECOVERY_AUTHN_CODES disabled (no flow accepts them, so they have no level), and
+#     webauthn-register too until realmFlowSecurityKeys is on. Switching realmFlow off again leaves these actions as they are; re-enable them in the
+#     admin console (nothing is rendered when off, so the chart cannot undo them).
+  # People notice nothing at sign-in; before adding or removing a factor, the existing one is asked for. A client that asks acr_values=gold on
+  # the realm flow now gets acr gold (it got silver, or 0, before) and a person with a code app is asked for it twice on that path.
+  # Needs a keycloak-config-kog that serves KeycloakRealmFlowBinding with spec.waitFor.
+  realmFlow: false
+  realmFlowAlias: krateo-realm-levels
+  # Needs realmFlow. false: webauthn-register is rendered disabled as well, so nobody can register a key. true: it is enabled; both flows accept a code or a key at
+  # level 2. Before switching security keys on, every client that uses the old step-up flow (flowAlias) has to be bound to the new one: other charts bind clients to
+  # it by name. hack/check-old-flow-clients.py counts them in Keycloak (expected 0); with realmFlowSecurityKeys the render also refuses while a
+  # KeycloakClientFlowBinding that this release does not own still names the old flow.
+  realmFlowSecurityKeys: false
+
+# Hardening of Keycloak's built-in "Forgot password?" flow ("reset credentials"). Both keys are three-state: null (the default)
+# renders nothing and leaves the flow exactly as Keycloak has it; true applies the setting; false writes Keycloak's original state
+# back (removing a key's value from your values would NOT, because the objects are never deleted from Keycloak). Needs a realm
+# whose "reset credentials" flow is Keycloak's own, and keycloak-config-kog with KeycloakAuthenticationExecution.
+# Why: Keycloak's default flow lets the emailed link also reset or add a code app (the step "Reset OTP") and sign the person in. With these
+# settings the mail sets a new password only, and the person then signs in with the new password and their existing code app. Recommended with stepUpLadder.
+# A person who lost their code app then needs an administrator to remove it.
+resetCredentials:
+  # true: the mail sets a new password only; the sub-flow "Reset - Conditional OTP" (Reset OTP) is DISABLED for everybody.
+  # false: Keycloak's original (CONDITIONAL).
+  disableOtpReset: null
+  # true: after the link the person is not signed in; they sign in with the new password (and their code app where one is asked
+  # for). false: Keycloak's original (the link signs the person in).
+  forceLogin: null
 
 # A second factor at every sign-in for the members of the given groups, by code (an authenticator app) or by security key. OFF by default: nothing
 # below is rendered and nothing in Keycloak changes while enabled is false. See docs/second-factor.md for the design and what was measured.

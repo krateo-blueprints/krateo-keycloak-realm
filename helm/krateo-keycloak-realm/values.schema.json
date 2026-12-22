@@ -1706,6 +1706,51 @@
           "maxLength": 63,
           "pattern": "^[a-z0-9][a-z0-9-]*$",
           "default": "krateo-portal-stepup"
+        },
+        "realmFlow": {
+          "type": "boolean",
+          "title": "Realm flow with levels",
+          "description": "The realm sign-in flow records levels, so Keycloak asks for the existing factor before it adds or removes one. Needs keycloak-config-kog with KeycloakRealmFlowBinding and spec.waitFor.",
+          "default": false
+        },
+        "realmFlowAlias": {
+          "type": "string",
+          "title": "Realm flow alias",
+          "maxLength": 63,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "default": "krateo-realm-levels"
+        },
+        "realmFlowSecurityKeys": {
+          "type": "boolean",
+          "title": "Security keys",
+          "description": "Needs realmFlow. Enables webauthn-register; both flows accept a code or a key at level 2. Bind every client of the old step-up flow to the new one first.",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "resetCredentials": {
+      "type": "object",
+      "title": "Reset credentials",
+      "description": "Hardening of Keycloak's built-in Forgot password? flow (reset credentials). Both keys: null renders nothing, true applies, false writes Keycloak's original state back.",
+      "properties": {
+        "disableOtpReset": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "title": "Disable OTP reset",
+          "description": "true: the mailed link sets a new password only (the Reset OTP step is disabled for everybody). false: Keycloak's original. null: not touched.",
+          "default": null
+        },
+        "forceLogin": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "title": "Force login after reset",
+          "description": "true: after the link the person is not signed in. false: Keycloak's original. null: not touched.",
+          "default": null
         }
       },
       "additionalProperties": false

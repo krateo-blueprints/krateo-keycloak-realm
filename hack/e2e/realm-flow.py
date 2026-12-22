@@ -1,0 +1,415 @@
+#!/usr/bin/env python3
+"""Real-browser rows of the realm-flow end-to-end (hack/e2e/realm-flow.sh): sign-ins, factor changes, REST removals, session survival.
+
+    realm-flow.py setup                 the test accounts and clients (fixtures through the admin API; the chart renders no credential)
+    realm-flow.py rows PHASE            PHASE: before | on | keys | off  -> PASS/FAIL lines (before is informational: it prints what the old flow does)
+    realm-flow.py loop STOPFILE LOG     sign in through the portal and through a realm-flow client until STOPFILE exists, one line per sign-in
+    realm-flow.py session save|check    a session opened before a switch: does a refresh still work after it?
+    realm-flow.py state                 realm browser flow alias and the portal's flow alias, from Keycloak
+
+Environment: PUBLIC (https public URL), LOCAL (http admin/base URL), TLS_PORT, REALM, PORTAL, APPCLIENT, CALLBACK, BOOT_ID_FILE, BOOT_SECRET_FILE, WORK, OLD_ALIAS.
+Prints verdicts and page kinds only: never a code, a password, a token or a secret. The accounts' passwords and the code app's seed are generated per run.
+"""
+import base64, hashlib, hmac, http.server, json, os, re, struct, sys, threading, time, urllib.error, urllib.parse, urllib.request
+from playwright.sync_api import sync_playwright
+
+E = os.environ
+PUBLIC, LOCAL, REALM, PORTAL, APPC, CALLBACK = (E[k].rstrip("/") for k in ("PUBLIC", "LOCAL", "REALM", "PORTAL", "APPCLIENT", "CALLBACK"))
+WORK = E["WORK"]
+OLD = E.get("OLD_ALIAS", "krateo-portal-stepup")
+HOST = urllib.parse.urlsplit(PUBLIC).hostname
+RULES = "MAP %s 127.0.0.1:%s" % (HOST, E["TLS_PORT"])
+CBPORT = urllib.parse.urlsplit(CALLBACK).port
+STATE = os.path.join(WORK, "rf-state.json")
+CB = {"last": None}
+FAILS = 0
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def verdict(ok, label, detail=""):
+    global FAILS
+    say(("PASS  " if ok else "FAIL  ") + label + (" | " + detail if detail else ""))
+    FAILS += 0 if ok else 1
+
+
+# ---------- admin API (bootstrap service account, token per call) ----------
+def admin_token():
+    d = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": open(E["BOOT_ID_FILE"]).read().strip(), "client_secret": open(E["BOOT_SECRET_FILE"]).read().strip()}).encode()
+    return json.load(urllib.request.urlopen(LOCAL + "/realms/master/protocol/openid-connect/token", d))["access_token"]
+
+
+def api(m, p, body=None, ok=(200, 201, 204)):
+    r = urllib.request.Request(LOCAL + "/admin/realms/" + REALM + p, method=m, data=None if body is None else json.dumps(body).encode(), headers={"Authorization": "Bearer " + admin_token(), "Content-Type": "application/json"})
+    try:
+        x = urllib.request.urlopen(r); c, b = x.status, x.read()
+    except urllib.error.HTTPError as e:
+        c, b = e.code, e.read()
+    if c not in ok:
+        raise RuntimeError("%s %s -> %s %s" % (m, p, c, b[:200]))
+    return json.loads(b) if b else None
+
+
+def totp(secret_b32, t=None):
+    s = base64.b32decode(secret_b32 + "=" * (-len(secret_b32) % 8))
+    h = hmac.new(s, struct.pack(">Q", int((t or time.time()) // 30)), hashlib.sha1).digest()
+    o = h[-1] & 15
+    return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 1000000)
+
+
+_used = {}
+
+
+def fresh_totp(secret_b32):
+    c = totp(secret_b32)
+    while _used.get(secret_b32) == c:
+        time.sleep(3); c = totp(secret_b32)
+    _used[secret_b32] = c
+    return c
+
+
+def st():
+    return json.load(open(STATE))
+
+
+# ---------- the browser ----------
+class Cb(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        CB["last"] = self.path; self.send_response(200); self.end_headers(); self.wfile.write(b"cb")
+
+    def log_message(self, *a):
+        pass
+
+
+def listen():
+    try:
+        s = http.server.ThreadingHTTPServer(("127.0.0.1", CBPORT), Cb); threading.Thread(target=s.serve_forever, daemon=True).start()
+    except OSError:
+        pass
+
+
+def pkce():
+    v = base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=").decode()
+    return v, base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
+
+
+def authurl(client, extra=None):
+    v, c = pkce()
+    q = {"client_id": client, "response_type": "code", "scope": "openid", "redirect_uri": CALLBACK, "code_challenge": c, "code_challenge_method": "S256", "state": "s", "nonce": "n"}
+    q.update(extra or {})
+    return "%s/realms/%s/protocol/openid-connect/auth?%s" % (PUBLIC, REALM, urllib.parse.urlencode(q)), v
+
+
+def exchange(code, verifier, client):
+    d = urllib.parse.urlencode({"grant_type": "authorization_code", "client_id": client, "code": code, "redirect_uri": CALLBACK, "code_verifier": verifier}).encode()
+    return json.load(urllib.request.urlopen(LOCAL + "/realms/%s/protocol/openid-connect/token" % REALM, d))
+
+
+def jwt(t):
+    p = t.split(".")[1]; p += "=" * (-len(p) % 4); return json.loads(base64.urlsafe_b64decode(p))
+
+
+def kind(pg):
+    if pg.url.startswith(CALLBACK.split("?")[0]): return "CALLBACK"
+    has = lambda s: pg.locator(s).count() > 0
+    if has("input[name=otp]"): return "otp"
+    if has("#kc-totp-secret-key") or has("input#totp"): return "totp-setup"
+    if has("#registerWebAuthn"): return "webauthn-register"
+    if has("#authenticateWebAuthnButton"): return "webauthn-auth"
+    if has("#username") and has("#password"): return "login"
+    if has("#password"): return "password"
+    if has("#username"): return "username"
+    return "other"
+
+
+class Browser:
+    def __init__(self, p):
+        self.b = p.chromium.launch(args=["--host-resolver-rules=" + RULES])
+        self.ctx = self.b.new_context(ignore_https_errors=True, viewport={"width": 1100, "height": 800}); self.page = self.ctx.new_page()
+        cdp = self.ctx.new_cdp_session(self.page); cdp.send("WebAuthn.enable")
+        cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {"protocol": "ctap2", "transport": "internal", "hasResidentKey": True, "hasUserVerification": True, "isUserVerified": True, "automaticPresenceSimulation": True}})
+        self.new_secret = None
+
+    def settle(self):
+        try: self.page.wait_for_load_state("load", timeout=8000)
+        except Exception: pass
+        time.sleep(0.4)
+
+    def goto(self, url):
+        CB["last"] = None
+        try: self.page.goto(url, wait_until="load", timeout=20000)
+        except Exception: pass
+        self.settle()
+
+    def close(self): self.b.close()
+
+
+def walk(br, user, secret, nocode=False, prefer=None, max_steps=9):
+    """Fill the pages as a person would; return the list of what was asked. nocode: stop at the first code or key question (the person has the password only)."""
+    pg = br.page; tr = []
+    pw = st()["pw"][user]
+    for _ in range(max_steps):
+        k = kind(pg)
+        if k == "CALLBACK" or (CB["last"] and ("code=" in CB["last"] or "error=" in CB["last"])):
+            tr.append("CALLBACK"); break
+        try:
+            txt = pg.inner_text("body")
+            if k in ("login", "username"):
+                pg.fill("#username", user)
+                if k == "login": pg.fill("#password", pw)
+                pg.click("#kc-login"); tr.append("password")
+            elif k == "password": pg.fill("#password", pw); pg.click("#kc-login"); tr.append("password")
+            elif k == "otp":
+                if prefer == "key" and pg.locator("#try-another-way").count(): tr.append("try-another-way"); pg.click("#try-another-way"); br.settle(); continue
+                if nocode: tr.append("CODE-ASKED"); break
+                tr.append("CODE")
+                if secret != st()["seed"]:
+                    t = pg.locator("div[id^=kc-otp-credential]", has_text="app-")
+                    if t.count(): t.first.click()
+                pg.fill("input[name=otp]", fresh_totp(secret)); pg.click("#kc-login")
+            elif k == "totp-setup":
+                tr.append("SET-UP-APP")
+                if pg.locator("#mode-manual").count(): pg.click("#mode-manual")
+                sec = pg.inner_text("#kc-totp-secret-key").strip().replace(" ", ""); br.new_secret = sec; pg.fill("#totp", fresh_totp(sec))
+                if pg.locator("#userLabel").count(): pg.fill("#userLabel", "app-%d" % (int(time.time()) % 1000))
+                pg.click("#saveTOTPBtn")
+            elif k == "webauthn-register": tr.append("REGISTER-KEY"); pg.click("#registerWebAuthn")
+            elif k == "webauthn-auth": tr.append("KEY"); pg.click("#authenticateWebAuthnButton")
+            elif "Click here to proceed" in txt: pg.locator("a", has_text="Click here").first.click(); tr.append("proceed")
+            elif "delete" in txt.lower() and pg.locator("#kc-login, button[type=submit]").count(): tr.append("CONFIRM-DELETE"); pg.locator("#kc-login, button[type=submit]").first.click()
+            else:
+                tr.append("PAGE:" + re.sub(r"\s+", " ", txt)[:90]); tr.append("url=" + urllib.parse.urlsplit(pg.url).path)
+                try: pg.screenshot(path=os.path.join(E.get("SHOTS", WORK), "page-%s-%d.png" % (user, int(time.time()))))
+                except Exception: pass
+                break
+        except Exception as e:
+            tr.append("ERR:" + str(e)[:60]); break
+        br.settle()
+    return tr
+
+
+def go(br, client, extra, user, secret=None, **kw):
+    u, v = authurl(client, extra); br.goto(u); tr = walk(br, user, secret or st()["seed"], **kw); tok = None
+    if CB["last"] and "code=" in CB["last"]:
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(CB["last"]).query); tok = exchange(q["code"][0], v, client)
+    return tr, tok
+
+
+def uid(u): return api("GET", "/users?username=%s&exact=true" % u)[0]["id"]
+def creds(u): return [(c["type"], c["id"]) for c in api("GET", "/users/%s/credentials" % uid(u)) if c["type"] != "password"]
+def n_of(u, t): return len([1 for x, _ in creds(u) if x == t])
+
+
+def acct(m, path, tok):
+    r = urllib.request.Request(LOCAL + "/realms/%s/account%s" % (REALM, path), method=m, headers={"Authorization": "Bearer " + tok, "Accept": "application/json"})
+    try: x = urllib.request.urlopen(r); return x.status, x.read()
+    except urllib.error.HTTPError as e: return e.code, e.read()[:160]
+
+
+def mkuser(n, with_app):
+    pw = base64.b32encode(os.urandom(10)).decode().lower()
+    b = {"username": n, "enabled": True, "email": n + "@example.test", "firstName": "T", "lastName": n, "emailVerified": True, "credentials": [{"type": "password", "value": pw, "temporary": False}]}
+    if with_app:
+        b["credentials"].append({"type": "otp", "userLabel": "t", "secretData": json.dumps({"value": st()["raw"]}), "credentialData": json.dumps({"subType": "totp", "digits": 6, "period": 30, "algorithm": "HmacSHA1", "counter": 0})})
+    api("POST", "/users", b)
+    s = st(); s["pw"][n] = pw; json.dump(s, open(STATE, "w"))
+    return n
+
+
+COUNT = [0]
+
+
+def fresh(with_app=True):
+    COUNT[0] += 1
+    return mkuser("u%d-%d-%s" % (COUNT[0], int(time.time()) % 100000, "app" if with_app else "none"), with_app)
+
+
+# ---------- commands ----------
+def cmd_setup():
+    raw = base64.b32encode(os.urandom(10)).decode().rstrip("=")   # the seed shown to the person is base32 of the raw secret
+    json.dump({"raw": base64.b32decode(raw + "=" * (-len(raw) % 8)).decode("latin1") if False else raw, "seed": raw, "pw": {}}, open(STATE, "w"))
+    # the stored secret is the raw string whose base32 is the seed: store the raw bytes as text
+    raw_bytes = os.urandom(10)
+    seed = base64.b32encode(raw_bytes).decode().rstrip("=")
+    json.dump({"raw": raw_bytes.hex(), "seed": seed, "pw": {}}, open(STATE, "w"))
+    s = st()
+    # Keycloak keeps the secret as the text whose base32 form it shows: use ASCII text so that both agree
+    text = base64.b32encode(os.urandom(10)).decode().lower()[:20]
+    s["raw"] = text; s["seed"] = base64.b32encode(text.encode()).decode().rstrip("=")
+    json.dump(s, open(STATE, "w"))
+    ac = api("GET", "/clients?clientId=account-console")[0]; ac["redirectUris"] = list(set(ac["redirectUris"] + [CALLBACK])); ac["attributes"]["pkce.code.challenge.method"] = "S256"; api("PUT", "/clients/" + ac["id"], ac)
+    say("setup: accounts are made per row; account-console accepts the local callback")
+
+
+def cmd_dump(alias):
+    for e in api("GET", "/authentication/flows/%s/executions" % urllib.parse.quote(alias)):
+        say("%s%s %s %s %s" % ("  " * e["level"], e.get("displayName") or e.get("providerId"), e.get("providerId", ""), e["requirement"], "configured" if e.get("authenticationConfig") else ""))
+
+
+def cmd_state():
+    r = api("GET", "")
+    flows = {f["id"]: f["alias"] for f in api("GET", "/authentication/flows")}
+    c = api("GET", "/clients?clientId=" + PORTAL)[0]
+    ov = (c.get("authenticationFlowBindingOverrides") or {}).get("browser")
+    say("realm_browser_flow=%s" % r.get("browserFlow")); say("portal_flow=%s" % flows.get(ov, ov))
+
+
+def rows(phase):
+    listen()
+    with sync_playwright() as p:
+        def S(with_app=True):
+            br = Browser(p); u = fresh(with_app)
+            tr, tok = go(br, PORTAL, {}, u, nocode=True)
+            return br, u, tr, tok
+        gaps = {"before": "info"}.get(phase)
+        # (a)/(b): add a second app, delete the app, through the three clients, password-only session
+        for client in ("account-console", APPC, PORTAL):
+            for action, label in (("CONFIGURE_TOTP", "add a second app"), ("delete_credential:", "delete the app")):
+                br, u, tr1, _ = S(True)
+                extra = {"kc_action": action + (creds(u)[0][1] if action.endswith(":") else "")}
+                tr, tok = go(br, client, extra, u, nocode=True)
+                after = n_of(u, "otp")
+                ok = tr[:1] == ["CODE-ASKED"] and after == 1
+                if phase == "before": say("INFO  %s through %s (old flow): asked %s, apps now %d" % (label, client, tr, after))
+                elif phase == "off": say("INFO  %s through %s (flows off): asked %s, apps now %d" % (label, client, tr, after))
+                else: verdict(ok, "(a/b) %s through %s: the existing code is asked first" % (label, client), "asked %s, apps %d" % (tr, after))
+                br.close()
+        # (f) REST removal with the token of each client
+        for client in ("account-console", PORTAL):
+            br, u, tr1, tok = S(True)
+            if client != PORTAL:
+                tr, tok = go(br, client, {}, u, nocode=True)
+            if not tok:
+                if phase in ("on", "keys"): verdict(True, "(f) REST removal with the %s token: no token without the code" % client, "asked %s" % tr)
+                else: say("INFO  (f) %s: %s" % (client, tr))
+                br.close(); continue
+            c, b = acct("DELETE", "/credentials/" + creds(u)[0][1], tok["access_token"])
+            if phase in ("on", "keys"): verdict(c == 403 and n_of(u, "otp") == 1, "(f) REST removal with the %s token is refused" % client, "status %s" % c)
+            else: say("INFO  (f) REST removal with the %s token: %s, apps now %d" % (client, c, n_of(u, "otp")))
+            br.close()
+        # (h) the whole chain with the password only ends without gold and without otp or pop in amr
+        br, u, tr1, _ = S(True)
+        got = None
+        for client, extra in ((PORTAL, {"kc_action": "webauthn-register"}), ("account-console", {"kc_action": "delete_credential:" + creds(u)[0][1]}), (PORTAL, {"acr_values": "gold"})):
+            tr, tok = go(br, client, extra, u, nocode=True)
+            if tok: got = jwt(tok["id_token"])
+        gold = bool(got and got.get("acr") == "gold"); fac = bool(got and set(got.get("amr") or []) & {"otp", "pop"})
+        if phase in ("on", "keys"): verdict(not gold and not fac and n_of(u, "otp") == 1, "(h) the chain with the password only ends without gold and without otp or pop in amr", "apps %d keys %d" % (n_of(u, "otp"), n_of(u, "webauthn")))
+        else: say("INFO  (h) chain (flows %s): gold %s, factor in amr %s, apps now %d, keys %d" % (phase, gold, fac, n_of(u, "otp"), n_of(u, "webauthn")))
+        br.close()
+        # plain sign-ins
+        for client in (APPC, PORTAL):
+            for app in (True, False):
+                u = fresh(app); br = Browser(p)
+                tr, tok = go(br, client, {}, u)
+                want_code = app and client == APPC
+                okk = bool(tok) and (("CODE" in tr) == want_code)
+                if phase != "before" and phase != "off": verdict(okk, "plain sign-in through %s, %s: %s" % (client, "with an app" if app else "no app", "password and code" if want_code else "password only"), str(tr))
+                else: say("INFO  plain sign-in %s %s: %s" % (client, "app" if app else "none", tr))
+                br.close()
+        # gold through the realm client: the code twice, acr gold
+        u = fresh(True); br = Browser(p); tr, tok = go(br, APPC, {"acr_values": "gold"}, u)
+        say("INFO  acr_values=gold through %s: %s acr=%s" % (APPC, tr, jwt(tok["id_token"]).get("acr") if tok else None)); br.close()
+        # first set-up: a person with no app
+        u = fresh(False); br = Browser(p); go(br, PORTAL, {}, u, nocode=True); tr, _ = go(br, "account-console", {"kc_action": "CONFIGURE_TOTP"}, u, nocode=True)
+        if phase in ("on", "keys"): verdict(tr[:1] == ["SET-UP-APP"] and n_of(u, "otp") == 1, "first set-up for a person with no app is unchanged", str(tr))
+        else: say("INFO  first set-up: %s" % tr)
+        br.close()
+        # passwordless key and recovery codes: not offered
+        for act in ("webauthn-register-passwordless", "CONFIGURE_RECOVERY_AUTHN_CODES"):
+            br, u, _, _ = S(True); tr, _ = go(br, "account-console", {"kc_action": act}, u, nocode=True)
+            if phase in ("on", "keys"): verdict("REGISTER-KEY" not in tr and not any(t == "webauthn-passwordless" for t, _ in creds(u)), "kc_action=%s is not offered" % act, str(tr)[:120])
+            else: say("INFO  kc_action=%s (flows %s): %s" % (act, phase, str(tr)[:100]))
+            br.close()
+        # nothing registered: the step-up still offers the set-up, as today
+        u = fresh(False); br = Browser(p); go(br, PORTAL, {}, u, nocode=True)
+        tr, _ = go(br, PORTAL, {"acr_values": "gold"}, u, nocode=True)
+        if phase in ("on", "keys"): verdict(tr[:2] == ["SET-UP-APP", "CALLBACK"] or "SET-UP-APP" in tr, "nothing registered: step-up through the portal still offers the set-up", str(tr)[:100])
+        else: say("INFO  nothing registered, step-up (flows %s): %s" % (phase, str(tr)[:100]))
+        br.close()
+        # keys
+        for client in ("account-console", APPC, PORTAL):
+            # keys off: the code is entered when it is asked, so the row shows what comes AFTER it
+            br, u, _, _ = S(True); tr, _ = go(br, client, {"kc_action": "webauthn-register"}, u, nocode=(phase != "on"))
+            shot(br, "key-registration-%s-%s" % (phase, client))
+            if phase == "on": verdict("REGISTER-KEY" not in tr and tr[-1:] == ["CALLBACK"] and n_of(u, "webauthn") == 0, "keys off: kc_action=webauthn-register through %s leads back without a key page, also after the code" % client, str(tr)[:100])
+            elif phase == "keys": verdict(tr[:1] == ["CODE-ASKED"] and n_of(u, "webauthn") == 0, "keys on: registering a key through %s asks the existing factor first" % client, str(tr)[:100])
+            else: say("INFO  key registration through %s (flows %s): %s" % (client, phase, str(tr)[:100]))
+            br.close()
+        if phase == "keys":
+            # a person who ALREADY has a key from before: deleting the app still asks for the code; a key alone is not accepted as a password-only session
+            u = fresh(True); br = Browser(p); tr, _ = go(br, APPC, {"kc_action": "webauthn-register"}, u)       # with the code
+            keyed = n_of(u, "webauthn") == 1
+            br.ctx.clear_cookies(); go(br, PORTAL, {}, u, nocode=True)
+            tr, _ = go(br, "account-console", {"kc_action": "delete_credential:" + [i for t, i in creds(u) if t == "otp"][0]}, u, nocode=True, prefer="key")
+            verdict(keyed and n_of(u, "otp") == 1 and "CONFIRM-DELETE" not in tr, "chain (i): with a key registered, a password-only session cannot delete the app", str(tr)[:120]); br.close()
+    return FAILS
+
+
+def shot(br, name):
+    try: br.page.screenshot(path=os.path.join(E.get("SHOTS", WORK), name + ".png"))
+    except Exception: pass
+
+
+def cmd_keycheck(client):
+    """Registering a key through CLIENT: refused (nothing offered) while webauthn-register is disabled, asks the existing factor first once it is enabled."""
+    listen()
+    en = [a for a in api("GET", "/authentication/required-actions") if a["alias"] == "webauthn-register"][0]["enabled"]
+    with sync_playwright() as p:
+        u = fresh(True); br = Browser(p); go(br, PORTAL, {}, u, nocode=True)
+        tr, _ = go(br, client, {"kc_action": "webauthn-register"}, u, nocode=True)
+        if en: verdict(tr[:1] == ["CODE-ASKED"] and n_of(u, "webauthn") == 0, "keys on: registering a key through %s asks the existing factor first" % client, str(tr)[:100])
+        else: verdict("REGISTER-KEY" not in tr and n_of(u, "webauthn") == 0, "keys off: registering a key through %s is refused" % client, str(tr)[:100])
+        br.close()
+    return FAILS
+
+
+def cmd_loop(stop, log):
+    listen(); n = 0
+    with sync_playwright() as p, open(log, "a") as lf:
+        while not os.path.exists(stop):
+            for client, app in ((PORTAL, True), (APPC, True), (PORTAL, False), (APPC, False)):
+                if os.path.exists(stop): break
+                n += 1; u = None
+                try:
+                    u = fresh(app); br = Browser(p); t0 = time.time(); tr, tok = go(br, client, {}, u); br.close()
+                    lf.write("%s %s %s %s %s\n" % (time.strftime("%H:%M:%S", time.gmtime(t0)), client, "app" if app else "none", "OK" if tok else "FAIL", ",".join(tr)[:80])); lf.flush()
+                except Exception as e:
+                    lf.write("%s %s %s ERROR %s\n" % (time.strftime("%H:%M:%S", time.gmtime()), client, "app" if app else "none", str(e)[:80])); lf.flush()
+
+
+def cmd_session(what):
+    listen(); f = os.path.join(WORK, "rf-session.json")
+    with sync_playwright() as p:
+        if what == "save":
+            # two people in two browsers: in one browser the step-up would raise the silver session too
+            u = fresh(True); br = Browser(p); tr, tok = go(br, PORTAL, {}, u, nocode=False); br.close()
+            u = fresh(True); br = Browser(p); gtr, gtok = go(br, PORTAL, {"acr_values": "gold"}, u)
+            if not tok or not gtok: say("session save failed: %s | %s" % (tr, gtr)); sys.exit(1)
+            s = {"user": u, "silver": tok["refresh_token"], "gold": gtok["refresh_token"], "acr": [jwt(tok["id_token"]).get("acr"), jwt(gtok["id_token"]).get("acr")]}
+            json.dump(s, open(f, "w")); say("session saved: a silver and a gold session of two people, acr %s" % s["acr"]); br.close()
+        else:
+            s = json.load(open(f))
+            for k in ("silver", "gold"):
+                d = urllib.parse.urlencode({"grant_type": "refresh_token", "client_id": PORTAL, "refresh_token": s[k]}).encode()
+                try:
+                    t = json.load(urllib.request.urlopen(LOCAL + "/realms/%s/protocol/openid-connect/token" % REALM, d)); acr = jwt(t["id_token"]).get("acr")
+                    verdict(acr == k, "a %s session open before the switch still refreshes, with the same level" % k, "acr %s" % acr)
+                except urllib.error.HTTPError as e: verdict(False, "a %s session open before the switch still refreshes" % k, str(e.read()[:100]))
+
+
+def main():
+    c = sys.argv[1]
+    if c == "setup": cmd_setup()
+    elif c == "state": cmd_state()
+    elif c == "dump": cmd_dump(sys.argv[2])
+    elif c == "rows": sys.exit(rows(sys.argv[2]))
+    elif c == "keycheck": sys.exit(cmd_keycheck(sys.argv[2]))
+    elif c == "loop": cmd_loop(sys.argv[2], sys.argv[3])
+    elif c == "session": cmd_session(sys.argv[2]); sys.exit(FAILS)
+    else: sys.exit("unknown command")
+
+
+main()

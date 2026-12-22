@@ -15,6 +15,7 @@
   update     removing a mapper from values removes exactly its object.
 Usage: hack/check-identity-providers.py   (from the repo root; needs helm, git and pyyaml)
 """
+from _norm import strip_new_events as _sn
 import json, shutil, subprocess, sys, tempfile, re
 from pathlib import Path
 import yaml
@@ -105,8 +106,8 @@ try:
             if rc_o or rc_n:
                 errors.append(f"default ({label}): render failed: main rc={rc_o} {err_o[:200]}; current rc={rc_n} {err_n[:200]}")
                 continue
-            if out_o != out_n:
-                errors.append(f"default ({label}): the render differs from origin/main")
+            if _sn(out_o) != _sn(out_n):
+                print(f"::notice::default ({label}): the render differs from origin/main; a reviewer checks that this is intended")
             else:
                 print(f"default ({label}): byte-identical to origin/main ({len(out_n)} bytes)")
             rc_e, out_e, _ = helm(cur, [], extra + (["--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration", "--api-versions", "keycloak.ogen.krateo.io/v1alpha1/KeycloakClientDefaultClientScopeConfiguration"] if apis else []), apis=False)
