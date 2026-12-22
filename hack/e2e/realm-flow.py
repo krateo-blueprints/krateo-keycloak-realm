@@ -331,9 +331,10 @@ def rows(phase):
         br.close()
         # keys
         for client in ("account-console", APPC, PORTAL):
-            br, u, _, _ = S(True); tr, _ = go(br, client, {"kc_action": "webauthn-register"}, u, nocode=True)
+            # keys off: the code is entered when it is asked, so the row shows what comes AFTER it
+            br, u, _, _ = S(True); tr, _ = go(br, client, {"kc_action": "webauthn-register"}, u, nocode=(phase != "on"))
             shot(br, "key-registration-%s-%s" % (phase, client))
-            if phase == "on": verdict("REGISTER-KEY" not in tr and n_of(u, "webauthn") == 0, "keys off: kc_action=webauthn-register through %s offers nothing" % client, str(tr)[:100])
+            if phase == "on": verdict("REGISTER-KEY" not in tr and tr[-1:] == ["CALLBACK"] and n_of(u, "webauthn") == 0, "keys off: kc_action=webauthn-register through %s leads back without a key page, also after the code" % client, str(tr)[:100])
             elif phase == "keys": verdict(tr[:1] == ["CODE-ASKED"] and n_of(u, "webauthn") == 0, "keys on: registering a key through %s asks the existing factor first" % client, str(tr)[:100])
             else: say("INFO  key registration through %s (flows %s): %s" % (client, phase, str(tr)[:100]))
             br.close()
@@ -383,15 +384,19 @@ def cmd_session(what):
     listen(); f = os.path.join(WORK, "rf-session.json")
     with sync_playwright() as p:
         if what == "save":
-            u = fresh(True); br = Browser(p); tr, tok = go(br, PORTAL, {}, u, nocode=False); gtr, gtok = go(br, PORTAL, {"acr_values": "gold"}, u)
+            # two people in two browsers: in one browser the step-up would raise the silver session too
+            u = fresh(True); br = Browser(p); tr, tok = go(br, PORTAL, {}, u, nocode=False); br.close()
+            u = fresh(True); br = Browser(p); gtr, gtok = go(br, PORTAL, {"acr_values": "gold"}, u)
             if not tok or not gtok: say("session save failed: %s | %s" % (tr, gtr)); sys.exit(1)
             s = {"user": u, "silver": tok["refresh_token"], "gold": gtok["refresh_token"], "acr": [jwt(tok["id_token"]).get("acr"), jwt(gtok["id_token"]).get("acr")]}
-            json.dump(s, open(f, "w")); say("session saved: silver and gold sessions of one person, acr %s" % s["acr"]); br.close()
+            json.dump(s, open(f, "w")); say("session saved: a silver and a gold session of two people, acr %s" % s["acr"]); br.close()
         else:
             s = json.load(open(f))
             for k in ("silver", "gold"):
                 d = urllib.parse.urlencode({"grant_type": "refresh_token", "client_id": PORTAL, "refresh_token": s[k]}).encode()
-                try: t = json.load(urllib.request.urlopen(LOCAL + "/realms/%s/protocol/openid-connect/token" % REALM, d)); verdict(True, "a %s session open before the switch still refreshes" % k, "acr %s" % jwt(t["id_token"]).get("acr"))
+                try:
+                    t = json.load(urllib.request.urlopen(LOCAL + "/realms/%s/protocol/openid-connect/token" % REALM, d)); acr = jwt(t["id_token"]).get("acr")
+                    verdict(acr == k, "a %s session open before the switch still refreshes, with the same level" % k, "acr %s" % acr)
                 except urllib.error.HTTPError as e: verdict(False, "a %s session open before the switch still refreshes" % k, str(e.read()[:100]))
 
 

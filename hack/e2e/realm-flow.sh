@@ -88,6 +88,9 @@ if [ -n "${KOG_REF:-}" ]; then
 else
   pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOGV
 fi
+# KOG_BASE: the published version installed FIRST; the one above then replaces it in place, before the realm chart is upgraded and while sign-ins run.
+KOG_BASE=${KOG_BASE:-}; KOG_FIRST=${KOG_BASE:-$KOGV}
+[ -n "$KOG_BASE" ] && pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOG_BASE
 # This chart (the working tree), packaged from a COPY so the CHART_VERSION placeholder is stamped without touching the tree.
 cp -R "$CHART" $WK/realm-src
 sed -i.bak "s/CHART_VERSION/0.0.0-ci/g" $WK/realm-src/Chart.yaml && rm -f $WK/realm-src/Chart.yaml.bak
@@ -150,10 +153,10 @@ YAML
 hm install oasgen-provider-crds ./oasgen-provider-crds-$OASGENV.tgz -n $NS --wait > $WK/o1.log 2>&1 && pass "oasgen-provider-crds" || { fail "oasgen crds"; tail $WK/o1.log; exit 1; }
 hm install oasgen-provider ./oasgen-provider-$OASGENV.tgz -n $NS -f $WK/oasgen-values.yaml --wait --timeout 10m > $WK/o2.log 2>&1 && pass "oasgen-provider" || { fail "oasgen"; tail $WK/o2.log; exit 1; }
 
-step "keycloak-config-kog $KOGV"
-hm install keycloak-config-kog ./keycloak-config-kog-$KOGV.tgz -n $NS \
+step "keycloak-config-kog $KOG_FIRST"
+hm install keycloak-config-kog ./keycloak-config-kog-$KOG_FIRST.tgz -n $NS \
   --set keycloak.baseUrl=$KC_URL --set auth.bootstrap.enabled=true --set auth.bootstrap.namespace=keycloak-system > $WK/k1.log 2>&1 \
-  && pass "keycloak-config-kog $KOGV" || { fail "KOG chart"; tail -20 $WK/k1.log; exit 1; }
+  && pass "keycloak-config-kog $KOG_FIRST" || { fail "KOG chart"; tail -20 $WK/k1.log; exit 1; }
 waitfor 120 kc -n $NS get secret keycloak-admin-token && pass "admin token Secret exists (ESO)" || { fail "ESO did not mint keycloak-admin-token"; kc -n $NS get externalsecret,secretstore; exit 1; }
 waitfor 180 kc -n $NS wait --for=condition=Ready restdefinition --all --timeout=5s && pass "every RestDefinition Ready" || { fail "RDs not Ready"; kc -n $NS get restdefinitions; exit 1; }
 waitfor 60 kc get crd keycloaksubgroups.keycloak.ogen.krateo.io && pass "KeycloakSubGroup CRD served" || { fail "CRDs missing"; kc get crd | grep -i keycloak; exit 1; }
@@ -311,6 +314,10 @@ IDP=
 
 kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.client-id}' | base64 -d > $WK/boot-id
 kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.client-secret}' | base64 -d > $WK/boot-secret; chmod 600 $WK/boot-secret
+crd_waits() { # both flow binding kinds are served with spec.waitFor
+  local k; for k in keycloakclientflowbindings keycloakrealmflowbindings; do
+    kc get crd $k.keycloak.ogen.krateo.io -o json 2>/dev/null | jq -e '[.spec.versions[]|select(.served)|(.schema.openAPIV3Schema.properties.spec.properties // {})|has("waitFor")]|any' >/dev/null || return 1
+  done; kc get crd keycloakrealmflowbindingconfigurations.keycloak.ogen.krateo.io >/dev/null 2>&1; }
 ready_binding() { kc -n $NS get keycloakclientflowbinding -o json | jq -e '[.items[]|.status.conditions[]?|select(.type=="Ready")|.status]|length>0 and all(.=="True")' >/dev/null; }
 
 step "1. the base chart ($BASE) with the step-up ladder: Keycloak's own browser flow for the realm, the old ladder for the portal"
@@ -326,7 +333,17 @@ py session save | tee -a $OUT/session.log
 step "2. upgrade to this tree with stepUpLadder.realmFlow, while sign-ins run"
 rm -f $WK/stop; : > $OUT/loop.log
 py loop $WK/stop $OUT/loop.log > $OUT/loop.out 2>&1 & LOOP=$!
-sleep 40; T0=$(date -u +%H:%M:%S)
+sleep 40
+if [ -n "$KOG_BASE" ]; then
+  K0=$(date +%s)
+  (cd $WK/pull && hm upgrade keycloak-config-kog ./keycloak-config-kog-$KOGV.tgz -n $NS \
+    --set keycloak.baseUrl=$KC_URL --set auth.bootstrap.enabled=true --set auth.bootstrap.namespace=keycloak-system) > $WK/k2.log 2>&1 \
+    && pass "keycloak-config-kog $KOG_BASE upgraded in place to $KOGV" || { fail "KOG upgrade"; tail -20 $WK/k2.log; exit 1; }
+  waitfor 120 crd_waits && pass "both flow binding kinds are served with spec.waitFor $(( $(date +%s) - K0 )) s after the upgrade" || { fail "waitFor is not served"; kc get crd | grep flowbinding; exit 1; }
+  waitfor 60 kc -n $NS wait --for=condition=Ready restdefinition --all --timeout=5s && pass "every RestDefinition Ready after the KOG upgrade" || { fail "RDs not Ready after the KOG upgrade"; kc -n $NS get restdefinitions; exit 1; }
+  want_state "realm_browser_flow=browser portal_flow=krateo-portal-stepup" && pass "the KOG upgrade alone changes no flow: $(state)" || fail "the KOG upgrade changed a flow: $(state)"
+fi
+T0=$(date -u +%H:%M:%S)
 rel upgrade "$CHARTTGZ" true false && pass "upgrade with realmFlow" || { fail "upgrade with realmFlow"; tail -20 $WK/rel.log; }
 want_state "realm_browser_flow=krateo-realm-levels portal_flow=krateo-portal-stepup-levels" && pass "switched: $(state)" || fail "state after the switch: $(state)"
 T1=$(date -u +%H:%M:%S); sleep 40; touch $WK/stop; wait $LOOP 2>/dev/null
