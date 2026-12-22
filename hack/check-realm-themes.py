@@ -17,7 +17,7 @@ CHART = Path("helm/krateo-keycloak-realm")
 SNAP = sorted(Path("hack/testdata").glob("keycloak-config-kog-*-keycloakrealm-schema.json"))[-1]
 KOG = json.loads(SNAP.read_text())
 # accountTheme arrived after the 0.20.0 snapshot (keycloak-provider-kog#161): it is declared-checked by the lookup refusal below, not by the snapshot.
-OWN = {"configurationRef", "accountTheme"}  # added by the chart's own wiring, not a field of the CRD's body
+OWN = {"configurationRef", "accountTheme", "editUsernameAllowed"}  # added by the chart's own wiring, not a field of the CRD's body
 
 
 def spec(*extra):
@@ -39,7 +39,7 @@ def spec(*extra):
     return realms[0]["spec"]
 
 
-def refusal(props):
+def refusal(props, key="accountTheme", what="realm.accountTheme"):
     """Render kr.requireRealmFields with a fake installed CRD that declares `props` and asks for accountTheme: returns helm's error text or ''."""
     work = Path(tempfile.mkdtemp(prefix="realmthemes-crd-"))
     try:
@@ -49,7 +49,7 @@ def refusal(props):
         cy.write_text(cy.read_text().replace("CHART_VERSION", "0.0.0-ci"))
         crd = json.dumps({"spec": {"versions": [{"name": "v1", "schema": {"openAPIV3Schema": {"properties": {"spec": {"properties": {k: {} for k in props}}}}}}]}})
         (dst / "templates" / "zz-crd-test.yaml").write_text(
-            '{{- include "kr.requireRealmFields" (dict "crd" (fromJson `' + crd + '`) "keys" (list "accountTheme") "group" "keycloak.ogen.krateo.io" "what" "realm.accountTheme" "fix" "upgrade keycloak-config-kog") -}}\n')
+            '{{- include "kr.requireRealmFields" (dict "crd" (fromJson `' + crd + '`) "keys" (list "'+key+'") "group" "keycloak.ogen.krateo.io" "what" "'+what+'" "fix" "upgrade keycloak-config-kog") -}}\n')
         p = subprocess.run(["helm", "template", "r", str(dst), "--set", "parentClient.redirectUris[0]=https://x/auth"], capture_output=True, text=True)
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -98,7 +98,22 @@ if "accountTheme" not in refusal(["realm", "loginTheme"]) or "realm.accountTheme
     errors.append("a KeycloakRealm CRD without spec.accountTheme was not refused, naming realm.accountTheme")
 if refusal(["realm", "loginTheme", "accountTheme"]):
     errors.append(f"a KeycloakRealm CRD that declares spec.accountTheme was refused: {refusal(['realm', 'accountTheme'])[:200]}")
+# editUsernameAllowed: unset renders nothing (the default render is unchanged), false is a declaration, true another
+if "editUsernameAllowed" in off:
+    errors.append(f"default values rendered spec.editUsernameAllowed={off['editUsernameAllowed']!r}; unset must render nothing")
+for want in (False, True):
+    got = spec("--set", f"realm.editUsernameAllowed={str(want).lower()}")
+    if got.get("editUsernameAllowed") is not want:
+        errors.append(f"realm.editUsernameAllowed={want} rendered {got.get('editUsernameAllowed')!r}")
+if "editUsernameAllowed" in spec("--set", "realm.editUsernameAllowed=null"):
+    errors.append("realm.editUsernameAllowed=null rendered the field")
+# the refusal where the installed CRD lacks the field (any value), and the pass where it declares it
+for v in ("false", "true"):
+    if "realm.editUsernameAllowed" not in refusal(["realm", "loginTheme"], key="editUsernameAllowed", what="realm.editUsernameAllowed"):
+        errors.append(f"a KeycloakRealm CRD without spec.editUsernameAllowed was not refused for {v}")
+if refusal(["realm", "editUsernameAllowed"], key="editUsernameAllowed", what="realm.editUsernameAllowed"):
+    errors.append("a KeycloakRealm CRD that declares spec.editUsernameAllowed was refused")
 # the default wording of the other callers is unchanged
 if errors:
     print("\n".join("::error::" + e for e in errors)); sys.exit(1)
-print(f"OK: loginTheme/emailTheme/accountTheme render only when set, accountTheme is refused where the CRD lacks it, and {SNAP.name} declares both as strings ({len(on)} spec keys all declared)")
+print(f"OK: loginTheme/emailTheme/accountTheme render only when set, accountTheme is refused where the CRD lacks it, editUsernameAllowed renders only when set and is refused where the CRD lacks it, and {SNAP.name} declares both as strings ({len(on)} spec keys all declared)")

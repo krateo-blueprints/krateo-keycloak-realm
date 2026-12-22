@@ -9,6 +9,15 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — `realm.editUsernameAllowed`: whether users may change their own username
+
+**What.** `realm.editUsernameAllowed` (default unset) renders `KeycloakRealm.spec.editUsernameAllowed`, Keycloak's "Edit username" setting: unset renders
+nothing, `false` and `true` are declarations that are put back at the next poll if changed in the console. **The default render does not change.** The
+field exists only in keycloak-config-kog >= 0.30.0, so where the value is set the render looks the installed CRD up and fails, naming the version,
+if the field is not declared (an older CRD would prune it silently); `helm template` has no cluster and renders it. `hack/check-realm-themes.py` (lint) proves
+unset, false and true and the refusal against fake CRDs; the step T6 of `e2e-fresh-full-path` proves them against a real Keycloak (unset leaves a value set
+in the console alone across an update, false and true arrive) and the refusal against the live CRD without the field.
+
 ## Unreleased — `realm.accountTheme`
 
 **What.** A string value, `""` by default, rendered into the KeycloakRealm as `spec.accountTheme` only when non-empty (same as `loginTheme` and
