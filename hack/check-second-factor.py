@@ -245,6 +245,7 @@ def main():
     refused("no user profile", merge(ON, {"userProfile": {"enabled": False}}), "userProfile.enabled")
     refused("saml upstream", SF(upstreams=[{"alias": "saml", "acceptedValues": ["x"]}]), "saml", "OIDC")
     refused("unknown upstream", SF(upstreams=[{"alias": "zzz", "acceptedValues": ["x"]}]), "zzz")
+    refused("no mapper kind", ON, "KeycloakIdentityProviderMapperConfiguration", apis=[a for a in APIS if "IdentityProviderMapper" not in a])
     refused("no kind", ON, "KeycloakRealmFlowBinding", apis=[a for a in APIS if "RealmFlowBinding" not in a])
     # self-test: each mutant must be caught
     def mutant(label, rel, old, new, values=ON):
