@@ -53,6 +53,14 @@ Configuration by its kog.configurationRef. Rendered with identityLifecycle, so t
 {{- end }}
 {{- $kinds = concat $kinds (list "KeycloakAuthenticationFlowConfiguration" "KeycloakAuthenticationExecutionConfiguration" "KeycloakRequiredActionConfiguration" "KeycloakClientFlowBindingConfiguration") }}
 {{- end }}
+{{- /* resetCredentials: KeycloakAuthenticationExecutionConfiguration, when either setting is not null and the ladder (which renders it too) is off. */ -}}
+{{- if and (or (not (kindIs "invalid" $v.resetCredentials.disableOtpReset)) (not (kindIs "invalid" $v.resetCredentials.forceLogin))) (not $v.stepUpLadder.enabled) }}
+{{- $kaeApi := printf "%s/v1alpha1/KeycloakAuthenticationExecutionConfiguration" $v.resourceGroup }}
+{{- if not ($.Capabilities.APIVersions.Has $kaeApi) }}
+{{- fail (printf "resetCredentials needs the kind %s, which this cluster does not serve: install keycloak-config-kog first. For an offline render (helm template) pass --api-versions %s" $kaeApi $kaeApi) }}
+{{- end }}
+{{- $kinds = append $kinds "KeycloakAuthenticationExecutionConfiguration" }}
+{{- end }}
 {{- /* identityProviders[]: KeycloakIdentityProviderConfiguration for the providers, and KeycloakIdentityProviderMapperConfiguration only when a provider declares a mapper. The kinds exist since keycloak-config-kog 0.1.0; 0.10.0 is the floor for the mapper (Keycloak's own config keys survive an update, partialFields), under this chart's 0.16.0 floor. */ -}}
 {{- if $v.identityProviders }}
 {{- $idpApi := printf "%s/v1alpha1/KeycloakIdentityProviderConfiguration" $v.resourceGroup }}

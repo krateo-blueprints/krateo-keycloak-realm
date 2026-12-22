@@ -274,7 +274,13 @@ try:
     if rc == 0 or "_svc" not in err or "identity.krateo.io/user" not in err:
         errors.append(f"username '_svc' (bounded form starts with '-') must fail the render naming it, got rc={rc} {err.strip()[:200]!r}")
 
-    # regression: byte-identical to the last tag wherever the old chart could render at all
+    # regression: every object but the realm is identical to the last tag's, wherever the old chart could render at all (the realm itself
+    # gets new defaults over the releases, e.g. recorded event types, and carries no username label)
+    def not_realm(text):
+        return "\n---\n".join(d for d in text.split("\n---\n") if "\nkind: KeycloakRealm\n" not in "\n" + d + "\n")
+
+    if "\nkind: KeycloakUser\n" not in not_realm(render(cur, [U("ada")])[1]):
+        errors.append("self-test: the comparison without the realm holds no KeycloakUser, so it proves nothing")
     old_src = work / "old-src"
     p = subprocess.run(f"mkdir -p {old_src} && git archive {TAG} helm | tar -x -C {old_src}", shell=True, capture_output=True, text=True)
     if p.returncode:
@@ -291,13 +297,13 @@ try:
         a, b = render(old, us), render(cur, us, extra=["--set-json", "identityLifecycle.extraDefaultClientScopes=[]"])  # the new default client-scope CR is not part of this regression
         if a[0] or b[0]:
             errors.append(f"regression {name}: render failed old rc={a[0]} {a[2].strip()[:200]} / new rc={b[0]} {b[2].strip()[:200]}")
-        elif a[1] != b[1]:
-            errors.append(f"regression {name}: the render is not byte-identical to {TAG}")
+        elif not_realm(a[1]) != not_realm(b[1]):
+            errors.append(f"regression {name}: an object other than the realm differs from {TAG}")
     for ex in sorted(Path("examples").glob("*/values.yaml")):
         a = subprocess.run(["helm", "template", "r", str(old), "-f", str(ex)], capture_output=True, text=True)
         b = subprocess.run(["helm", "template", "r", str(cur), "-f", str(ex)], capture_output=True, text=True)
-        if a.returncode == b.returncode == 0 and a.stdout != b.stdout:
-            errors.append(f"regression {ex}: the render is not byte-identical to {TAG}")
+        if a.returncode == b.returncode == 0 and not_realm(a.stdout) != not_realm(b.stdout):
+            errors.append(f"regression {ex}: an object other than the realm differs from {TAG}")
 
     # negative control: the SAME checks on the old chart must fail on the e-mail user's label
     neg = judge("tag " + TAG, old, [U("ada"), U(EMAIL)])

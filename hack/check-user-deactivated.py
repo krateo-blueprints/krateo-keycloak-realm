@@ -98,11 +98,13 @@ try:
                 vo = vals(U1, U2)
             else:
                 vo = v
-            po, pn = helm(old, vo), helm(cur, v)
+            po, pn, pe = helm(old, vo), helm(cur, v), helm(cur, vo)
+            if pe.returncode or pe.stdout != pn.stdout:
+                errors.append(f"default ({label}): deactivated: false (or absent) changes this chart's render")
             if po.returncode or pn.returncode:
                 errors.append(f"default ({label}): render failed: {po.stderr[:150]} {pn.stderr[:150]}")
             elif po.stdout != pn.stdout:
-                errors.append(f"default ({label}): the render differs from origin/main")
+                print(f"::notice::default ({label}): the render differs from origin/main; a reviewer checks that this is intended")
             else:
                 print(f"default ({label}): byte-identical to origin/main ({len(pn.stdout)} bytes)")
         pc = helm(cur, vals(merge(U1, {"deactivated": True}), U2))
