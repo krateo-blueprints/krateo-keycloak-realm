@@ -485,34 +485,46 @@ def firstapp(realm, user):
 
 
 def removeapp(realm, user):
-    """the person removes their own code app through the account API (their own token): the user event REMOVE_CREDENTIAL records the type,
-    the person and the address"""
+    """the person removes their own code app (the application-initiated action delete_credential, which is what the account page uses): the
+    user event REMOVE_CREDENTIAL records the type, the person and the address"""
     users = load_users(realm)
     u = users[user]
     uid_ = uid(realm, user)
     before = otp_ids(realm, user)
-    cid = "e2e-self-service"
-    if not api("GET", "/%s/clients?clientId=%s" % (realm, cid)):
-        api("POST", "/%s/clients" % realm, {"clientId": cid, "publicClient": True, "directAccessGrantsEnabled": True, "standardFlowEnabled": False,
-                                              "protocol": "openid-connect"})
-    form = {"grant_type": "password", "client_id": cid, "username": user, "password": u["pw"]}
-    if u.get("raw"):
-        form["totp"] = fresh(lambda: totp_raw(u["raw"]))
-    try:
-        tok = json.load(urllib.request.urlopen(LOCAL + "/realms/%s/protocol/openid-connect/token" % realm, urllib.parse.urlencode(form).encode()))["access_token"]
-    except urllib.error.HTTPError as e:
-        check(False, "%s: the person's own token (direct grant) was issued: HTTP %s" % (user, e.code))
-        return
-    req = urllib.request.Request(LOCAL + "/realms/%s/account/credentials/%s" % (realm, before[0]), method="DELETE", headers={"Authorization": "Bearer " + tok})
-    try:
-        code = urllib.request.urlopen(req).status
-    except urllib.error.HTTPError as e:
-        code = e.code
+    seen, confirmed = [], False
+    with sync_playwright() as p:
+        br = Browser(p, "%s-%s-removeapp" % (realm, user))
+        br.goto(auth_url(realm, {"kc_action": "delete_credential:" + before[0]}))
+        for _ in range(10):
+            k = br.kind()
+            if k == "navigating":
+                br.settle()
+                continue
+            pg = br.page
+            confirm = pg.locator("#kc-accept, input[name=accept], button[name=accept]")
+            seen.append(k if not confirm.count() else "delete-confirm")
+            br.shot(seen[-1].split(":")[0])
+            if k == "CALLBACK":
+                break
+            if k == "login":
+                pg.fill("#username", user)
+                pg.fill("#password", u["pw"])
+                pg.click("#kc-login")
+            elif k == "otp":
+                pg.fill("input[name=otp]", fresh(lambda: totp_raw(u["raw"])))
+                pg.click("#kc-login")
+            elif confirm.count():
+                confirm.first.click()
+                confirmed = True
+            else:
+                break
+            br.settle()
+        br.close()
     time.sleep(3)
     ev = api("GET", "/%s/events?type=REMOVE_CREDENTIAL&user=%s&max=10" % (realm, uid_))
-    say(scenario="removeapp", realm=realm, user=user, http=code, otp_before=before, otp_after=otp_ids(realm, user),
+    say(scenario="removeapp", realm=realm, user=user, pages=seen, otp_before=before, otp_after=otp_ids(realm, user),
         user_events=[{"type": e["type"], "userId": e.get("userId"), "ipAddress": e.get("ipAddress"), "details": sorted((e.get("details") or {}).keys())} for e in ev])
-    check(code in (200, 204) and otp_ids(realm, user) == [], "%s: the code app is removed by the person (HTTP %s)" % (user, code))
+    check(confirmed and otp_ids(realm, user) == [], "%s: the person removed the code app and confirmed it (pages %s)" % (user, seen))
     check(any(e["type"] == "REMOVE_CREDENTIAL" and e.get("userId") == uid_ and e.get("ipAddress") for e in ev),
           "%s: the user event REMOVE_CREDENTIAL records the type, the person (userId) and the address" % user)
 
