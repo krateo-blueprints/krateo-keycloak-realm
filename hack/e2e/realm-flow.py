@@ -179,7 +179,11 @@ def walk(br, user, secret, nocode=False, prefer=None, max_steps=9):
             elif k == "webauthn-auth": tr.append("KEY"); pg.click("#authenticateWebAuthnButton")
             elif "Click here to proceed" in txt: pg.locator("a", has_text="Click here").first.click(); tr.append("proceed")
             elif "delete" in txt.lower() and pg.locator("#kc-login, button[type=submit]").count(): tr.append("CONFIRM-DELETE"); pg.locator("#kc-login, button[type=submit]").first.click()
-            else: tr.append("PAGE:" + re.sub(r"\s+", " ", txt)[:90]); break
+            else:
+                tr.append("PAGE:" + re.sub(r"\s+", " ", txt)[:90]); tr.append("url=" + urllib.parse.urlsplit(pg.url).path)
+                try: pg.screenshot(path=os.path.join(E.get("SHOTS", WORK), "page-%s-%d.png" % (user, int(time.time()))))
+                except Exception: pass
+                break
         except Exception as e:
             tr.append("ERR:" + str(e)[:60]); break
         br.settle()
@@ -237,6 +241,11 @@ def cmd_setup():
     json.dump(s, open(STATE, "w"))
     ac = api("GET", "/clients?clientId=account-console")[0]; ac["redirectUris"] = list(set(ac["redirectUris"] + [CALLBACK])); ac["attributes"]["pkce.code.challenge.method"] = "S256"; api("PUT", "/clients/" + ac["id"], ac)
     say("setup: accounts are made per row; account-console accepts the local callback")
+
+
+def cmd_dump(alias):
+    for e in api("GET", "/authentication/flows/%s/executions" % urllib.parse.quote(alias)):
+        say("%s%s %s %s %s" % ("  " * e["level"], e.get("displayName") or e.get("providerId"), e.get("providerId", ""), e["requirement"], "configured" if e.get("authenticationConfig") else ""))
 
 
 def cmd_state():
@@ -363,6 +372,7 @@ def cmd_session(what):
     with sync_playwright() as p:
         if what == "save":
             u = fresh(True); br = Browser(p); tr, tok = go(br, PORTAL, {}, u, nocode=False); gtr, gtok = go(br, PORTAL, {"acr_values": "gold"}, u)
+            if not tok or not gtok: say("session save failed: %s | %s" % (tr, gtr)); sys.exit(1)
             s = {"user": u, "silver": tok["refresh_token"], "gold": gtok["refresh_token"], "acr": [jwt(tok["id_token"]).get("acr"), jwt(gtok["id_token"]).get("acr")]}
             json.dump(s, open(f, "w")); say("session saved: silver and gold sessions of one person, acr %s" % s["acr"]); br.close()
         else:
@@ -377,6 +387,7 @@ def main():
     c = sys.argv[1]
     if c == "setup": cmd_setup()
     elif c == "state": cmd_state()
+    elif c == "dump": cmd_dump(sys.argv[2])
     elif c == "rows": sys.exit(rows(sys.argv[2]))
     elif c == "keycheck": sys.exit(cmd_keycheck(sys.argv[2]))
     elif c == "loop": cmd_loop(sys.argv[2], sys.argv[3])

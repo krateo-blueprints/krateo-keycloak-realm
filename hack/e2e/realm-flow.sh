@@ -53,6 +53,7 @@ cleanup() {
     kc -n $NS logs deploy/authn --tail=300 > "$OUT/authn.log" 2>&1
     kc -n $NS logs deploy/oasgen-provider --tail=300 > "$OUT/oasgen.log" 2>&1
     kc -n $NS logs deploy/snowplow --tail=300 > "$OUT/snowplow.log" 2>&1
+    kc -n keycloak-system logs keycloak-0 --tail=300 > "$OUT/keycloak.log" 2>&1
     kc get events -A --sort-by=.lastTimestamp 2>&1 | tail -100 > "$OUT/events.txt"
   fi
   kind delete cluster --name $NAME --kubeconfig "$KCFG" 2>&1 | tail -2
@@ -284,8 +285,8 @@ rel() { # rel install|upgrade DIR REALMFLOW KEYS ; the log is $WK/rel.log
   if [ $what = install ]; then hm install rf "$dir" -n $NS -f $WK/rf-values.yaml > $WK/rel.log 2>&1
   else hm upgrade rf "$dir" -n $NS -f $WK/rf-values.yaml > $WK/rel.log 2>&1; fi
 }
-state() { py state | tr '\n' ' '; }
-py() { rm -f /dev/null; env PUBLIC=$KC_PUBLIC_URL LOCAL=$LOCAL TLS_PORT=$TLS_PORT REALM=$REALM PORTAL=$CLIENT APPCLIENT=$APPC CALLBACK=$CALLBACK \
+state() { py state 2>/dev/null | tr '\n' ' '; }
+py() { mkdir -p $OUT/shots; env SHOTS=$OUT/shots PUBLIC=$KC_PUBLIC_URL LOCAL=$LOCAL TLS_PORT=$TLS_PORT REALM=$REALM PORTAL=$CLIENT APPCLIENT=$APPC CALLBACK=$CALLBACK \
   BOOT_ID_FILE=$WK/boot-id BOOT_SECRET_FILE=$WK/boot-secret WORK=$WK OLD_ALIAS=krateo-portal-stepup "$WK/venv/bin/python" -I -u $HERE/realm-flow.py "$@"; }
 want_state() { local want=$1; for _ in $(seq 1 90); do [ "$(state)" = "$want " ] && return 0; sleep 5; done; echo "state is: $(state)"; return 1; }
 count() { grep -c "$1" $OUT/$2 2>/dev/null || true; }
@@ -316,6 +317,7 @@ step "1. the base chart ($BASE) with the step-up ladder: Keycloak's own browser 
 rel install "$BASEDIR" false false && pass "install $BASE" || { fail "install base"; tail -20 $WK/rel.log; exit 1; }
 want_state "realm_browser_flow=browser portal_flow=krateo-portal-stepup" && pass "base state: $(state)" || { fail "base state"; exit 1; }
 py setup | tee -a $OUT/setup.log
+py dump krateo-portal-stepup > $OUT/old-portal-flow.txt 2>&1
 rows before
 py session save | tee -a $OUT/session.log
 
@@ -330,6 +332,7 @@ echo "switch window $T0 .. $T1 (UTC)"
 awk -v a=$T0 -v b=$T1 '{w=($1>=a && $1<=b)?"in-window":"outside"; r=($4=="OK")?"ok":"fail"; n[w" "r]++; if(r=="fail") print w, $0} END{for(k in n) print "count", k, n[k]+0}' $OUT/loop.log | tee $OUT/loop-summary.txt
 OUTF=$(awk -v a=$T0 -v b=$T1 '!($1>=a && $1<=b) && $4!="OK"' $OUT/loop.log | wc -l | tr -d ' ')
 [ "$OUTF" = 0 ] && pass "sign-ins outside the switch window: 0 failures" || fail "sign-ins outside the switch window: $OUTF failures"
+py dump krateo-portal-stepup-levels > $OUT/new-portal-flow.txt 2>&1; py dump krateo-realm-levels > $OUT/new-realm-flow.txt 2>&1
 rows on
 py session check | tee -a $OUT/session.log; FAILS=$((FAILS + $(grep -c '^FAIL' $OUT/session.log)))
 KEYCLOAK_TOKEN=$(admin_token) python3 $ROOT/hack/check-old-flow-clients.py --url $LOCAL --realm $REALM --alias krateo-portal-stepup > $OUT/old-flow-clients.txt 2>&1
