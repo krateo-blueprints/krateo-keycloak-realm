@@ -224,6 +224,8 @@ try:
             (old / sub / Path(f).name).write_text(subprocess.run(["git", "show", f"{base_sha}:{f}"], capture_output=True, text=True, check=True).stdout)
     oldc = stamp(old, "old")
     dump = lambda ds: yaml.safe_dump(ds, sort_keys=True)
+    # the regression is about the users' objects: the realm itself gets new defaults over the releases (e.g. recorded event types)
+    not_realm = lambda ds: [d for d in ds if d["kind"] != "KeycloakRealm"]
     ada = {"username": "ada", "name": "persona-a", "firstName": "A", "lastName": "P", "email": "ada@example.com", "emailVerified": True}
     bob = {"username": "bob", "enabled": False}
     cases = [("groups set", [dict(ada, groups=["tenants", "devs"]), dict(bob, groups=[])], []),
@@ -233,12 +235,12 @@ try:
         rc_n, new_docs, err_n = render(cur, users, [*extra, "--set-json", "identityLifecycle.extraDefaultClientScopes=[]"])  # the regression is about everything else
         if rc_o or rc_n:
             errors.append(f"regression ({label}): render failed: old rc={rc_o} {err_o[:200]}; new rc={rc_n} {err_n[:200]}")
-        elif (dump(old_docs) != dump([d for d in new_docs if d["kind"] != UGM_KIND])
+        elif (dump(not_realm(old_docs)) != dump(not_realm([d for d in new_docs if d["kind"] != UGM_KIND]))
               or len(new_docs) - len(old_docs) != (1 if any(d["kind"] == "KeycloakUserConfiguration" for d in old_docs) else 0)):
             # the one intended difference since 0.12.0 is the added KeycloakUserGroupMembershipConfiguration (identityLifecycle on)
             errors.append(f"regression ({label}): the render differs from 0.12.0 by more than the added {UGM_KIND}")
         else:
-            print(f"regression ({label}): render identical to 0.12.0 apart from the added {UGM_KIND} ({len(new_docs)} objects)")
+            print(f"regression ({label}): render identical to 0.12.0 apart from the realm and the added {UGM_KIND} ({len(new_docs)} objects)")
     # a user's KeycloakUser does not change when it gains groups
     _, no_g, _ = render(cur, [dict(ada, groups=[]), dict(bob, groups=[])])
     rc, g_docs, err = render(cur, [dict(ada, groups=["tenants"]), dict(bob, groups=[])])
