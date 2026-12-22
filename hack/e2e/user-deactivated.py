@@ -143,7 +143,7 @@ def signin(username):
     else:
         raise RuntimeError("too many forms")
     s, _, b = call(urllib.request.build_opener(), "POST", TOKEN_URL(), urllib.parse.urlencode(
-        {"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT, "client_id": CLIENT, "code_verifier": verifier}).encode(), FORM)
+        {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "client_id": client, "code_verifier": verifier}).encode(), FORM)
     j = json.loads(b) if b.startswith("{") else {}
     if "refresh_token" not in j:
         raise RuntimeError("token exchange failed: HTTP %s %s" % (s, j.get("error_description") or j.get("error")))
@@ -310,6 +310,10 @@ def step_dropped():
 
 # ---- the chain: a new administrator, declared in users[], from the first password to a group through the values -------------------
 CHAIN = E.get("CHAIN_USER", "dl-new")
+LIVE = E.get("CHAIN") == "live"   # the live platform's settings: the realm flow with levels, password rules, brute force, step-up
+ACCOUNT = "account-console"
+def account_redirect():
+    return "%s/realms/%s/account/" % (PUBLIC, REALM)
 CHAIN_STATE = E.get("CHAIN_STATE", RT_FILE + ".chain")
 
 
@@ -366,12 +370,13 @@ def form_of(body):
     return to_kc(m.group(1)), fields
 
 
-def chain_signin(st, extra=None, scope="openid", label="phone", set_up=False):
+def chain_signin(st, extra=None, scope="openid", label="phone", set_up=False, client=None, redirect=None):
     """a sign-in through the portal client with the password, and the code of the app when one is asked; a set-up page registers a new app"""
+    client, redirect = client or CLIENT, redirect or REDIRECT
     jar = http.cookiejar.CookieJar(http.cookiejar.DefaultCookiePolicy(secure_protocols=("http", "https")))
     op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), NoRedirect)
     verifier = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
-    q = {"client_id": CLIENT, "response_type": "code", "scope": scope, "redirect_uri": REDIRECT, "state": "st", "nonce": "no",
+    q = {"client_id": client, "response_type": "code", "scope": scope, "redirect_uri": redirect, "state": "st", "nonce": "no",
          "code_challenge": base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("="), "code_challenge_method": "S256"}
     q.update(extra or {})
     resp = call(op, "GET", "%s/realms/%s/protocol/openid-connect/auth?%s" % (KC, REALM, urllib.parse.urlencode(q)))
@@ -382,7 +387,7 @@ def chain_signin(st, extra=None, scope="openid", label="phone", set_up=False):
         if s in (302, 303):
             loc = h.get("Location", "")
             code = urllib.parse.parse_qs(urllib.parse.urlparse(loc).query).get("code", [None])[0]
-            if code or loc.startswith(REDIRECT.split("?")[0]):
+            if code or loc.startswith(redirect.split("?")[0]):
                 break
             pages.append("redirect")
             resp = call(op, "GET", to_kc(loc))  # Keycloak's own redirect, for example to a required action
@@ -442,16 +447,33 @@ def chain1():
     cl = admin_call("GET", "/clients?clientId=" + CLIENT)[1][0]
     sc = [x for x in admin_call("GET", "/client-scopes")[1] if x["name"] == "offline_access"][0]
     admin_call("PUT", "/clients/%s/optional-client-scopes/%s" % (cl["id"], sc["id"]))
-    j, pages = chain_signin(st, extra={"kc_action": "CONFIGURE_TOTP"})
-    otp = [c for c in ucreds(u) if c["type"] == "otp"]
-    verdict("c1c", "login" in pages and "totp-setup" in pages and len(otp) == 1, "the first sign-in registers the first code app (pages %s, %d app)" % (pages, len(otp)))
-    st["otp_id"] = otp[0]["id"] if otp else None
-    j_on, p_on = chain_signin(st)
-    j_off, p_off = chain_signin(st, scope="openid offline_access")
-    st["rt_online"], st["rt_offline"] = j_on["refresh_token"], j_off["refresh_token"]
-    offs = admin_call("GET", "/users/%s/offline-sessions/%s" % (u["id"], cl["id"]))[1] or []
-    verdict("c1d", "otp" in p_on and len(usessions(u)) >= 1 and len(offs) >= 1,
-            "with the app the sign-in asks for its code (pages %s), an online session (%d) and an offline one (%d) exist" % (p_on, len(usessions(u)), len(offs)))
+    if LIVE:
+        # the realm flow with levels: the portal's plain sign-in is level 1 (password only); the first code app comes with the first critical action
+        # (acr_values=gold), which offers the set-up to a person who has none
+        j, pages = chain_signin(st, extra={"acr_values": "gold"})
+        otp = [c for c in ucreds(u) if c["type"] == "otp"]
+        verdict("c1c", "login" in pages and "totp-setup" in pages and len(otp) == 1,
+                "the first critical action (acr_values=gold) offers the set-up and registers the first code app (pages %s, %d app, acr %s)" % (pages, len(otp), claims(j["id_token"]).get("acr")))
+        st["otp_id"] = otp[0]["id"] if otp else None
+        j_on, p_on = chain_signin(st)
+        j_off, p_off = chain_signin(st, scope="openid offline_access")
+        st["rt_online"], st["rt_offline"] = j_on["refresh_token"], j_off["refresh_token"]
+        offs = admin_call("GET", "/users/%s/offline-sessions/%s" % (u["id"], cl["id"]))[1] or []
+        verdict("c1d", "otp" not in p_on and "otp" not in p_off and len(usessions(u)) >= 1 and len(offs) >= 1,
+                "the portal's plain sign-in asks for no code (pages %s and %s), an online session (%d) and an offline one (%d) exist" % (p_on, p_off, len(usessions(u)), len(offs)))
+        j_ac, p_ac = chain_signin(st, client=ACCOUNT, redirect=account_redirect())
+        verdict("c1e", "otp" in p_ac, "the account console asks for the code (pages %s)" % p_ac)
+    else:
+        j, pages = chain_signin(st, extra={"kc_action": "CONFIGURE_TOTP"})
+        otp = [c for c in ucreds(u) if c["type"] == "otp"]
+        verdict("c1c", "login" in pages and "totp-setup" in pages and len(otp) == 1, "the first sign-in registers the first code app (pages %s, %d app)" % (pages, len(otp)))
+        st["otp_id"] = otp[0]["id"] if otp else None
+        j_on, p_on = chain_signin(st)
+        j_off, p_off = chain_signin(st, scope="openid offline_access")
+        st["rt_online"], st["rt_offline"] = j_on["refresh_token"], j_off["refresh_token"]
+        offs = admin_call("GET", "/users/%s/offline-sessions/%s" % (u["id"], cl["id"]))[1] or []
+        verdict("c1d", "otp" in p_on and len(usessions(u)) >= 1 and len(offs) >= 1,
+                "with the app the sign-in asks for its code (pages %s), an online session (%d) and an offline one (%d) exist" % (p_on, len(usessions(u)), len(offs)))
     st["ku"] = ku
     st["person"] = {k: u.get(k) for k in ("username", "email", "firstName", "lastName", "emailVerified")}
     chain_save(st)
@@ -495,8 +517,11 @@ def chain3():
             "name, address and emailVerified are as declared, and the declared object is Ready and unchanged (generation %s)" % ku["generation"])
     otp = [c["id"] for c in ucreds(u) if c["type"] == "otp"]
     verdict("c3c", otp == [st["otp_id"]], "the SAME code app (id kept)")
-    j, pages = chain_signin(st)
-    verdict("c3d", "login" in pages and "otp" in pages and j.get("refresh_token"), "the same password works and a code from the same app is accepted (pages %s)" % pages)
+    if LIVE:
+        j, pages = chain_signin(st, client=ACCOUNT, redirect=account_redirect())
+    else:
+        j, pages = chain_signin(st)
+    verdict("c3d", "login" in pages and "otp" in pages and j.get("refresh_token"), "the same password works and a code from the same app is accepted (%spages %s)" % ("through the account console, " if LIVE else "", pages))
     s1, _ = refresh(st["rt_online"])
     s2, _ = refresh(st["rt_offline"])
     verdict("c4", s1 != 200 and s2 != 200, "the old online and offline refresh tokens are refused (HTTP %s and %s)" % (s1, s2))
@@ -527,13 +552,50 @@ def chain5b():
     verdict("c5c", g == ["admins"] and len(usessions(u)) == 1, "the next sign-in's token holds exactly the added group (%s) and the only session is the new one (%d)" % (g, len(usessions(u))))
     otp = [c["id"] for c in ucreds(u) if c["type"] == "otp"]
     verdict("c5d", otp == [st["otp_id"]], "password and code app untouched by the group")
+    if LIVE:
+        j2, p2 = chain_signin(st, extra={"acr_values": "gold"})
+        verdict("c5e", "otp" in p2 and claims(j2["id_token"]).get("acr") == "gold",
+                "a critical action (acr_values=gold) asks for the code and gives acr gold (pages %s, acr %s)" % (p2, claims(j2["id_token"]).get("acr")))
+
+
+def liveset():
+    """The settings of the live platform, read back: a difference is a FAIL (and the run stops)."""
+    r = admin_call("GET", "")[1]
+    exp_pol = {"length(12)", "notUsername", "notEmail", "passwordHistory(5)", "forceExpiredPasswordChange(90)"}
+    pol = set((r.get("passwordPolicy") or "").split(" and "))
+    verdict("L1", pol == exp_pol, "password policy: %s" % sorted(pol))
+    bf = {k: r.get(k) for k in ("bruteForceProtected", "failureFactor", "waitIncrementSeconds", "maxFailureWaitSeconds", "permanentLockout")}
+    verdict("L2", bf == {"bruteForceProtected": True, "failureFactor": 5, "waitIncrementSeconds": 900, "maxFailureWaitSeconds": 43200, "permanentLockout": False}, "brute force: %s" % json.dumps(bf, sort_keys=True))
+    se = {k: r.get(k) for k in ("accessTokenLifespan", "ssoSessionIdleTimeout", "ssoSessionMaxLifespan")}
+    verdict("L3", se == {"accessTokenLifespan": 300, "ssoSessionIdleTimeout": 1800, "ssoSessionMaxLifespan": 3600}, "sessions: %s" % json.dumps(se, sort_keys=True))
+    loa = json.loads((r.get("attributes") or {}).get("acr.loa.map") or "{}")
+    verdict("L4", loa == {"silver": 1, "gold": 2}, "acr.loa.map: %s" % json.dumps(loa, sort_keys=True))
+    flows = {f["id"]: f["alias"] for f in admin_call("GET", "/authentication/flows")[1]}
+    cl = admin_call("GET", "/clients?clientId=" + CLIENT)[1][0]
+    portal = flows.get(((cl.get("authenticationFlowBindingOverrides") or {}).get("browser")))
+    verdict("L5", r.get("browserFlow") == "krateo-realm-levels" and portal == "krateo-portal-stepup-levels", "realm flow %s, portal flow %s" % (r.get("browserFlow"), portal))
+    ex = admin_call("GET", "/authentication/flows/reset%20credentials/executions")[1] or []
+    otp = [e for e in ex if e.get("displayName") == "Reset - Conditional OTP"]
+    mail = [e for e in ex if e.get("providerId") == "reset-credential-email"]
+    cfg = admin_call("GET", "/authentication/config/%s" % mail[0]["authenticationConfig"])[1] if mail and mail[0].get("authenticationConfig") else {}
+    verdict("L6", otp and otp[0]["requirement"] == "DISABLED" and (cfg or {}).get("config", {}).get("force-login") == "true",
+            "forgot password: the code step is %s, force-login is %s" % (otp[0]["requirement"] if otp else "?", ((cfg or {}).get("config") or {}).get("force-login")))
+    got = {}
+    for o in kjson("get", "oidcconfigs.oidc.authn.krateo.io")["items"]:
+        su = (o.get("spec") or {}).get("stepUp") or {}
+        got[o["metadata"]["name"]] = {k: su.get(k) for k in ("acrValues", "maxAge", "ttl")}
+    verdict("L7", got.get("keycloak") == {"acrValues": ["gold"], "maxAge": "5m", "ttl": "15m"} and (got.get("live-cli") or {}).get("maxAge") == "4m" and (got.get("live-cli") or {}).get("acrValues") == ["gold"],
+            "step-up of the OIDCConfigs: %s" % json.dumps(got, sort_keys=True))
+    pc = admin_call("GET", "/clients?clientId=live-cli")[1]
+    pf = flows.get(((pc[0].get("authenticationFlowBindingOverrides") or {}).get("browser"))) if pc else None
+    verdict("L8", pf == "krateo-portal-stepup-levels", "the public client live-cli is bound to the portal's flow: %s" % pf)
 
 
 def main():
     global PUBLIC
     PUBLIC = discover_public_base()
     {"signin": step_signin, "deactivated": step_deactivated, "dropped": step_dropped, "chain1": chain1, "chain2": chain2, "chain3": chain3,
-     "chain5a": chain5a, "chain5b": chain5b}[sys.argv[1]]()
+     "chain5a": chain5a, "chain5b": chain5b, "liveset": liveset}[sys.argv[1]]()
     print("RESULT %s (%s)" % ("FAIL (%s)" % ",".join(failures) if failures else "PASS", sys.argv[1]), flush=True)
     sys.exit(1 if failures else 0)
 

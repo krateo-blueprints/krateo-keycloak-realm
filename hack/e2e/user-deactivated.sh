@@ -217,6 +217,28 @@ identityLifecycle:
   baseURL: $KC_URL
   extraDefaultClientScopes: [$EXTRA_SCOPES]
 YAML
+# CHAIN=live: the settings of the live platform (switches and numbers only), written into the values and printed, so that the log says what it was measured with
+if [ "${CHAIN:-}" = live ]; then
+python3 - $WK/realm-values.yaml $KC_PUBLIC_URL $KC_URL <<'PY'
+import sys, yaml
+f, pub, inc = sys.argv[1:4]
+v = yaml.safe_load(open(f))
+v["stepUpLadder"] = {"enabled": True, "realmFlow": True}
+v["realm"] = {
+    "attributes": {"acr.loa.map": '{"silver":1,"gold":2}'},
+    "passwordPolicy": {"minLength": 12, "notUsername": True, "notEmail": True, "history": 5, "expireDays": 90},
+    "bruteForce": {"enabled": True, "failureFactor": 5, "waitIncrementSeconds": 900, "maxFailureWaitSeconds": 43200, "permanentLockout": False},
+    "sessions": {"accessTokenLifespan": 300, "ssoSessionIdleTimeout": 1800, "ssoSessionMaxLifespan": 3600},
+}
+v["oidcConfig"] = {"enabled": True, "keycloakUrl": pub, "discoveryUrl": inc + "/realms/krateo/.well-known/openid-configuration",
+                   "stepUp": {"acrValues": ["gold"], "maxAge": "5m", "ttl": "15m"}}
+v["publicClients"] = [{"clientId": "live-cli", "redirectUris": ["http://127.0.0.1:8250/callback"], "stepUp": True,
+                       "oidcConfig": {"enabled": True, "name": "live-cli", "redirectURI": "http://127.0.0.1:8250/callback", "stepUp": {"acrValues": ["gold"], "maxAge": "4m"}}}]
+v["resetCredentials"] = {"disableOtpReset": True, "forceLogin": True}
+yaml.safe_dump(v, open(f, "w"), default_flow_style=False)
+PY
+echo "== the effective values of this run (realm chart, switches and numbers) =="; cat $WK/realm-values.yaml; echo "== end of values =="
+fi
 hm install krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/realm-values.yaml > $WK/r1.log 2>&1 \
   && pass "krateo-keycloak-realm (working tree), no users" || { fail "realm chart"; tail -20 $WK/r1.log; exit 1; }
 for t in keycloakrealm keycloakgroup keycloakclient keycloakserviceaccountrolemapping; do
@@ -298,11 +320,16 @@ pf() { while true; do kc port-forward "$@" >/dev/null 2>&1; sleep 1; done; }
 pf -n keycloak-system svc/keycloak-service 18080:8080 &
 waitfor 30 curl -sf http://127.0.0.1:18080/realms/$REALM/.well-known/openid-configuration && pass "Keycloak reachable through the port-forward" || { fail "Keycloak not reachable"; exit 1; }
 KC_URL_IN=$KC_URL
-export KUBECONFIG=$KCFG NS REALM KC_URL=http://127.0.0.1:18080 PORTAL_CLIENT=krateo-portal PORTAL_REDIRECT LEAVER CONTROL RT_FILE=$WK/rt.json RESYNC_WINDOW=${RESYNC_WINDOW:-420}
+export KUBECONFIG=$KCFG NS REALM KC_URL=http://127.0.0.1:18080 PORTAL_CLIENT=krateo-portal PORTAL_REDIRECT LEAVER CONTROL CHAIN RT_FILE=$WK/rt.json RESYNC_WINDOW=${RESYNC_WINDOW:-420}
+skiplive() { [ "${CHAIN:-}" = live ]; }
 acc() { timeout 1500 python3 -I -u $HERE/user-deactivated.py "$1" 2>&1 | tee -a $OUT/accept.log; [ "${PIPESTATUS[0]}" = 0 ] && pass "acceptance $1" || fail "acceptance $1"; }
 
+if skiplive; then
+step "the live platform's settings, read back from Keycloak and the cluster (a difference stops the run)"
+acc liveset; [ "$FAILS" = 0 ] || { echo "a live setting is not what was asked for: stopping"; exit 1; }
+fi
 step "both users sign in"
-acc signin
+skiplive || acc signin
 
 step "users[$LEAVER].deactivated: true"
 python3 - $WK/realm-values.yaml $WK/values-deact.yaml $WK/values-dropped.yaml <<'PY'
@@ -314,15 +341,15 @@ yaml.safe_dump(v, open(sys.argv[2], "w"), default_flow_style=False)
 v["users"] = [x for x in v["users"] if x["username"] != "dl-leaver"]
 yaml.safe_dump(v, open(sys.argv[3], "w"), default_flow_style=False)
 PY
-hm upgrade krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/values-deact.yaml > $WK/r3.log 2>&1 \
+skiplive || { hm upgrade krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/values-deact.yaml > $WK/r3.log 2>&1 \
   && pass "helm upgrade: $LEAVER deactivated" || { fail "helm upgrade deactivated"; tail -20 $WK/r3.log; exit 1; }
-acc deactivated
+acc deactivated; }
 
 step "the leaver's entry is dropped from users[]"
-hm upgrade krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/values-dropped.yaml > $WK/r4.log 2>&1 \
+skiplive || { hm upgrade krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/values-dropped.yaml > $WK/r4.log 2>&1 \
   && pass "helm upgrade: entry dropped" || { fail "helm upgrade dropped"; tail -20 $WK/r4.log; exit 1; }
-acc dropped
-if [ "${CHAIN:-}" = 1 ]; then
+acc dropped; }
+if [ "${CHAIN:-}" = 1 ] || skiplive; then
 step "the chain: a new administrator declared in users[] (name, address verified, no group): first password, code app, sessions, a hand-made UserLifecycle Deactivated then Active, then a group through the values"
 export CHAIN_USER=dl-new CHAIN_STATE=$WK/chain.json
 python3 - $WK/values-dropped.yaml $WK/values-chain.yaml $WK/values-chain-group.yaml <<'PY'
