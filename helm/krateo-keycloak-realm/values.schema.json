@@ -1709,6 +1709,113 @@
         }
       },
       "additionalProperties": false
+    },
+    "secondFactor": {
+      "type": "object",
+      "title": "Second factor",
+      "description": "Opt-in second factor (code or security key) at every sign-in for the members of the given groups, in the realm browser flow, the portal step-up flow, a post broker login flow per identity provider and the direct grant flow. Needs keycloak-config-kog with KeycloakRealmFlowBinding and authn-crds newer than 0.81.0. See docs/second-factor.md.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "Enabled",
+          "default": false
+        },
+        "groups": {
+          "type": "array",
+          "title": "Groups",
+          "description": "Names of groups declared in groups[] whose members give a second factor.",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "default": []
+        },
+        "attribute": {
+          "type": "object",
+          "title": "Group attribute",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+              "default": "second-factor"
+            },
+            "value": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "default": "required"
+            }
+          },
+          "additionalProperties": false
+        },
+        "flowAlias": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "default": "krateo-second-factor",
+          "description": "Alias of the realm browser flow."
+        },
+        "directGrantFlowAlias": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "default": "krateo-second-factor-direct",
+          "description": "Alias of the direct grant flow."
+        },
+        "referenceMaxAge": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 31536000,
+          "default": 0,
+          "description": "Reference max age in seconds of every step that proves a factor; 0 = the longest session the realm can hold."
+        },
+        "upstreams": {
+          "type": "array",
+          "title": "Upstream providers whose own second factor counts",
+          "maxItems": 64,
+          "default": [],
+          "items": {
+            "type": "object",
+            "properties": {
+              "alias": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "claim": {
+                "type": "string",
+                "enum": [
+                  "amr",
+                  "acr"
+                ],
+                "default": "amr"
+              },
+              "acceptedValues": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              }
+            },
+            "required": [
+              "alias",
+              "acceptedValues"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
     }
   },
   "definitions": {

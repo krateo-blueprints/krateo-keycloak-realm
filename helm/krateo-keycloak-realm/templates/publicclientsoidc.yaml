@@ -46,6 +46,9 @@ spec:
   {{- end }}
   listed: {{ $listed }}
   {{- if $listed }}
+  {{- if $v.secondFactor.enabled }}
+  {{- include "kr.sfOidcConfig" . | nindent 2 }}
+  {{- end }}
   {{- $g := $p.graphics | default dict }}
   graphics:
     displayName: {{ $g.displayName | default $c.name | default $c.clientId | quote }}

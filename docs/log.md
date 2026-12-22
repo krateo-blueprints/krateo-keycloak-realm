@@ -9,6 +9,14 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — `secondFactor`: a code or a security key at every sign-in for the members of the given groups
+
+**Why.** Some people (for example the administrators) must give a second factor at every sign-in, in every way in, with the proof visible in the token (`amr`).
+
+**What.** `secondFactor` (off by default; see `docs/second-factor.md`): one CONDITIONAL block (group condition first, then "has a code or a key: ask" and "has none: set up"), built by one helper, in the realm browser flow, the portal step-up flow, a post broker login flow per identity provider and the direct grant flow; a level-2 step that is last; reference values `pwd`, `otp`, `pop` with the realm's longest session as max age; the fixed value `upstream_mfa` for a provider that confirmed a factor; `KeycloakRealmFlowBinding` objects for the browser and direct grant flows; `spec.secondFactor` in every OIDCConfig.
+
+**Upgrading.** Off, the render is byte-identical to the previous release (`hack/check-second-factor.py`). Turning it on needs a keycloak-config-kog that serves `KeycloakRealmFlowBinding` and the field `postBrokerLoginFlowAlias`, and authn-crds newer than 0.81.0.
+
 ## Unreleased — `groupsClient`: the client of identity-lifecycle's groups service; a correction about mappers and missing groups
 
 **Why.** identity-lifecycle's groups service (the portal's group management) calls Keycloak's admin API with a client of its own, which this chart should declare like identity-lifecycle's.

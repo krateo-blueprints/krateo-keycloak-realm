@@ -19,7 +19,13 @@ spec:
   {{- include "kr.configurationRef" . | nindent 2 }}
   realm: {{ $v.realm.name | quote }}
   attributes:
-    {{- toYaml (concat $default.attributes $v.userProfile.attributes) | nindent 4 }}
+    {{- $extra := list }}
+    {{- if $v.secondFactor.enabled }}
+    {{- range $v.secondFactor.upstreams }}
+    {{- $extra = append $extra (dict "name" (include "kr.sfUpstreamAttr" .alias) "displayName" "-" "multivalued" true "permissions" (dict "view" (list "admin") "edit" (list "admin"))) }}
+    {{- end }}
+    {{- end }}
+    {{- toYaml (concat $default.attributes $v.userProfile.attributes $extra) | nindent 4 }}
   groups:
     {{- toYaml $default.groups | nindent 4 }}
 {{- end }}

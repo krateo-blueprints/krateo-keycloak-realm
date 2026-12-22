@@ -45,6 +45,8 @@ spec:
   enabled: true
   defaultAction: false
   priority: 10
+{{- /* With secondFactor.enabled the flow and its steps are rendered by secondfactor.yaml (the same alias), with the block and a level 2 that accepts a code or a key. */}}
+{{- if not $v.secondFactor.enabled }}
 ---
 apiVersion: {{ $v.resourceGroup }}/v1
 kind: KeycloakAuthenticationFlow
@@ -232,6 +234,7 @@ spec:
   provider: auth-otp-form
   requirement: REQUIRED
   priority: 20
+{{- end }}
 ---
 # Binds the flow to the portal client as its `browser` flow, by the flow's ALIAS (keycloak-config-kog >= 0.19.0): the
 # controller resolves flow and client at reconcile time and writes only that one override key, so a flow recreated with

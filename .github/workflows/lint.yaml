@@ -70,6 +70,9 @@ jobs:
           # stepUpLadder (opt-in): off renders nothing; on renders the portal's browser flow, its nine executions, the client
           # flow binding and CONFIGURE_TOTP, and refuses what would leave the second factor unasked.
           python3 hack/check-stepup-ladder.py
+          # secondFactor (opt-in): off renders nothing and equals origin/main; on renders one block into every way in, the realm flow bindings,
+          # the post broker flows and spec.secondFactor in every OIDCConfig; every refusal fires.
+          python3 hack/check-second-factor.py
           # publicClients[] (opt-in): the default render equals origin/main's; an entry renders a public PKCE client with the portal's flags,
           # scopes and mappers (one helper), an optional ladder binding and an authn OIDCConfig valid against authn-crds 0.63.0; every refusal fires.
           python3 hack/check-public-clients.py

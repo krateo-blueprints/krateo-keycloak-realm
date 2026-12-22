@@ -1,6 +1,3 @@
-# The defaults of values.yaml, as a chart file the templates can read (kr.values in _helpers.tpl).
-# `helm upgrade --reuse-values` does not apply values.yaml's defaults, and Helm does not expose
-# values.yaml through .Files. CI (hack/check-reuse-values.py) requires this file to equal values.yaml.
 # krateo-keycloak-realm
 #
 # Every object here is a keycloak-config-kog custom resource, reconciled against Keycloak by the
@@ -358,6 +355,28 @@ identityProviders: []
 #          - key: groups
 #            value: team-a
 #        regex: false              # are the claim/attribute values regular expressions (default false)
+#      - name: team-a-to-subgroup  # includeAncestors: also make the user an EXPLICIT member of every ancestor of `group`
+#        type: oidc-advanced-group-idp-mapper
+#        syncMode: FORCE
+#        group: /tenants/test      # ancestors: /tenants. (/a/b/c has /a and /a/b.)
+#        includeAncestors: true    # optional, default false
+#        claims:
+#          - key: groups
+#            value: team-a
+#        # Why: consumers match group strings EXACTLY (Kubernetes RBAC Group subjects, deny lists, authn allowedGroups), so a user
+#        # only in /tenants/test misses every grant bound to /tenants. Why not write that mapper by hand: it duplicates the team
+#        # list and drifts. So the chart renders ONE extra (one source, so it cannot drift from the subgroup mappers; fail closed, so a
+#        # source removed from values drops its value from the ancestor). It is one mapper per (provider, ancestor), from this same list: name "ancestor-<groupName of the path>", the same type, claim
+#        # (or attribute) key and syncMode, group = the ancestor, regex true, value ^(v1|v2|...)$ (the source values of every
+#        # includeAncestors mapper below that ancestor, sorted, deduplicated, regex-escaped). Deletion policy and labels as every mapper.
+#        # The render FAILS (naming identityProviders[i].mappers[j].includeAncestors) unless the mapper is an
+#        # oidc-advanced-group-idp-mapper or saml-advanced-group-idp-mapper with a full-path group of depth 2 or more, exactly one
+#        # claims (oidc) or attributes (saml) pair and regex not true; and when sources sharing an ancestor differ in type, key or
+#        # syncMode, when the generated name is already a declared mapper's, or when a declared mapper of the provider targets an
+#        # ancestor this provider generates. Mappers naming one group OR together (Keycloak 26, AbstractClaimToGroupMapper
+#        # updateBrokeredUser and AbstractAttributeToGroupMapper skip a group another mapper assigned, hasMapperAssignedGroup), so such
+#        # a mapper would be a second, hidden path into the ancestor that the generated mapper does not show: put the value in an
+#        # includeAncestors mapper into a subgroup instead. A provider without includeAncestors may still map /tenants as before.
 #      - name: group-from-attribute
 #        type: saml-advanced-group-idp-mapper
 #        group: tenants
@@ -397,7 +416,7 @@ userProfile:
           max: 36
 
 # The portal's OIDC client: public (no secret), authorization code + PKCE S256, with a `groups`
-# claim carrying bare group names (`tenants`, not `/tenants`).
+# claim carrying bare group names (`tenants`, not `/tenants`), or full paths when groupsFullPath is true.
 parentClient:
   enabled: true
   clientId: krateo-portal
@@ -435,6 +454,46 @@ stepUpLadder:
   # The browser flow's alias; the subflows are <alias>-forms, -loa1 and -loa2. Not a Keycloak built-in flow's alias.
   # The conditions' loa-max-age are fixed in the template, not values: level 1 36000 s (Keycloak's default), level 2 0.
   flowAlias: krateo-portal-stepup
+
+# A second factor at every sign-in for the members of the given groups, by code (an authenticator app) or by security key. OFF by default: nothing
+# below is rendered and nothing in Keycloak changes while enabled is false. See docs/second-factor.md for the design and what was measured.
+# What it renders (keycloak-config-kog objects only):
+#   - a group attribute (attribute.name: attribute.value) on every group named in groups; Keycloak's "user attribute" condition with "include group
+#     attributes" reads it for subgroups too, so nobody can take themselves out;
+#   - ONE block, used in every way in: [member?] -> has a code app or a key: ask for one of them -> has none: set up a code app now;
+#   - the realm's browser flow (flowAlias) and the portal's step-up flow (stepUpLadder.flowAlias), both built as a ladder: level 1 = password + the block,
+#     level 2 LAST = code or key, always asked. Keycloak reads the level of each factor from the last occurrence, so removing a factor needs level 2;
+#   - the direct grant flow (directGrantFlowAlias): members are refused;
+#   - a post broker login flow per identityProviders[] entry: the block, skipped only for a provider listed in upstreams whose token confirmed a factor;
+#   - KeycloakRealmFlowBinding objects that bind the browser and direct grant flows to the realm (removing them puts Keycloak's own flows back);
+#   - spec.secondFactor in every OIDCConfig, so authn knows which amr values prove a factor (needs authn-crds newer than 0.81.0).
+# Needs: stepUpLadder.enabled, userProfile.enabled, realm.attributes["acr.loa.map"] with a level 1 and a level 2 acr.
+secondFactor:
+  enabled: false
+  # Names of groups declared in groups[] whose members give a second factor. Required when enabled.
+  groups: []
+  # The group attribute the condition reads. The chart sets it on every group named above.
+  attribute:
+    name: second-factor
+    value: required
+  # Aliases of the realm flows this renders; not Keycloak built-in aliases.
+  flowAlias: krateo-second-factor
+  directGrantFlowAlias: krateo-second-factor-direct
+  # Reference max age, in seconds, of every step that proves a factor. 0 = the longest session the realm can hold (realm.sessions.ssoSessionMaxLifespan,
+  # Keycloak's 10 h when unset; the larger of that and realm.rememberMeSessions.maxLifespan with remember-me). A shorter age drops the factor from
+  # amr while the session lives.
+  referenceMaxAge: 0
+  # Providers (aliases of identityProviders[], OIDC only) whose own second factor counts. Everything else, and a SAML provider, always gets ours.
+  #   alias           the provider's alias
+  #   claim           amr (default) or acr: the claim of the provider's token that says what was confirmed
+  #   acceptedValues  plain values (no regular expression): one of them in the claim counts. The chart escapes them and builds one anchored expression.
+  # A confirmed sign-in puts the value upstream_mfa into amr for that session only.
+  upstreams: []
+  # - alias: upstream
+  #   claim: amr
+  #   acceptedValues:
+  #     - otp
+  #     - mfa
 
 # The client that names the landing page of Keycloak's emailed account-action links (identity-lifecycle's
 # PUT /users/{id}/execute-actions-email with client_id + redirect_uri, after an access request is approved).

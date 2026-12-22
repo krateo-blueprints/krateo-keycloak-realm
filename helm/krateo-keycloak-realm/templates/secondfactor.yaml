@@ -1,0 +1,126 @@
+{{- $v := include "kr.values" . | fromYaml }}
+{{- include "kr.check" . }}
+{{- $sf := $v.secondFactor }}
+{{- if $sf.enabled }}
+{{- $age := include "kr.sfMaxAge" . }}
+{{- $p := printf "%s-sf" (include "kr.objName" $v.realm.name) | trunc 24 | trimSuffix "-" }}
+{{- $F := $sf.flowAlias }}
+{{- $P := $v.stepUpLadder.flowAlias }}
+{{- $D := $sf.directGrantFlowAlias }}
+# The second factor (secondFactor.enabled; docs/second-factor.md). One block, used in every way in:
+# [member of a group carrying the attribute?] -> has a code app or a key: ask for one of them -> has none: set up a code app now.
+# Ways in: the realm's browser flow, the portal's step-up flow, a post broker login flow per provider, and the direct grant flow (refused for members).
+# The realm's flows are bound through KeycloakRealmFlowBinding (needs a keycloak-config-kog that serves it); removing the binding puts Keycloak's own flow back.
+{{- /* the realm's browser flow */}}
+{{- include "kr.sfFlow" (dict "root" . "v" $v "p" $p "name" "realm" "alias" $F "description" "Realm browser flow with a second factor for members of the configured groups") }}
+{{- range $st := (include "kr.sfLadder" (dict "v" $v "flow" $F "t" "r" "ordinary" true "age" $age) | fromJsonArray) }}
+{{- include "kr.sfExec" (dict "root" $ "v" $v "p" $p "step" $st) }}
+{{- end }}
+{{- /* the portal's step-up flow: the same ladder, without the standard code step for ordinary people (as today); stepupladder.yaml renders its required action and bindings */}}
+{{- include "kr.sfFlow" (dict "root" . "v" $v "p" $p "name" "portal" "alias" $P "description" "Portal browser flow: step-up ladder with a second factor for members of the configured groups") }}
+{{- range $st := (include "kr.sfLadder" (dict "v" $v "flow" $P "t" "p" "ordinary" false "age" $age) | fromJsonArray) }}
+{{- include "kr.sfExec" (dict "root" $ "v" $v "p" $p "step" $st) }}
+{{- end }}
+{{- /* the direct grant flow: members are refused, the others as before */}}
+{{- include "kr.sfFlow" (dict "root" . "v" $v "p" $p "name" "direct" "alias" $D "description" "Direct grant: refused for members of the configured groups") }}
+{{- $dg := list }}
+{{- $dg = append $dg (dict "n" "d-user" "flow" $D "provider" "direct-grant-validate-username" "req" "REQUIRED" "prio" 10) }}
+{{- $dg = append $dg (dict "n" "d-pwd" "flow" $D "provider" "direct-grant-validate-password" "req" "REQUIRED" "prio" 20) }}
+{{- $dg = append $dg (dict "n" "d-deny" "flow" $D "sub" (printf "%s-deny" $D) "req" "CONDITIONAL" "prio" 30) }}
+{{- $dg = append $dg (dict "n" "d-deny-grp" "flow" (printf "%s-deny" $D) "provider" "conditional-user-attribute" "req" "REQUIRED" "prio" 10 "config" (include "kr.sfGroupCond" (dict "v" $v "not" false) | fromJson)) }}
+{{- $dg = append $dg (dict "n" "d-deny-no" "flow" (printf "%s-deny" $D) "provider" "deny-access-authenticator" "req" "REQUIRED" "prio" 20 "config" (dict "denyErrorMessage" "A second factor is required: sign in through the browser")) }}
+{{- $dg = append $dg (dict "n" "d-otp" "flow" $D "sub" (printf "%s-otp" $D) "req" "CONDITIONAL" "prio" 40) }}
+{{- $dg = append $dg (dict "n" "d-otp-conf" "flow" (printf "%s-otp" $D) "provider" "conditional-user-configured" "req" "REQUIRED" "prio" 10) }}
+{{- $dg = append $dg (dict "n" "d-otp-form" "flow" (printf "%s-otp" $D) "provider" "direct-grant-validate-otp" "req" "REQUIRED" "prio" 20) }}
+{{- range $st := $dg }}
+{{- include "kr.sfExec" (dict "root" $ "v" $v "p" $p "step" $st) }}
+{{- end }}
+{{- /* a post broker login flow per identity provider */}}
+{{- range $i, $ip := $v.identityProviders }}
+{{- $u := dict }}
+{{- range $sf.upstreams }}{{- if eq .alias $ip.alias }}{{- $u = . }}{{- end }}{{- end }}
+{{- $pf := include "kr.sfPblAlias" (list $F $ip.alias) }}
+{{- $t := printf "u%s" ($ip.alias | sha256sum | trunc 8) }}
+{{- $extra := list }}
+{{- $attr := include "kr.sfUpstreamAttr" $ip.alias }}
+{{- if $u }}
+{{- $extra = append $extra (dict "n" "notconf" "provider" "conditional-user-attribute" "config" (dict "attribute_name" $attr "attribute_expected_value" (include "kr.sfAccepted" $u.acceptedValues) "regex" "true" "not" "true")) }}
+{{- end }}
+{{- include "kr.sfFlow" (dict "root" $ "v" $v "p" $p "name" (printf "%s-pbl" $t) "alias" $pf "description" (printf "Post broker login of %s: the second factor, skipped only when the provider confirmed one" $ip.alias)) }}
+{{- $steps := list (dict "n" (printf "%s-allow" $t) "flow" $pf "provider" "allow-access-authenticator" "req" "REQUIRED" "prio" 10) }}
+{{- $steps = concat $steps (include "kr.sfBlock" (dict "v" $v "flow" $pf "t" $t "prio" 20 "age" $age "extra" $extra) | fromJsonArray) }}
+{{- if $u }}
+{{- /* The silent step: runs only for a member whose provider confirmed a factor (the provider's mapper has just rewritten the attribute), and puts upstream_mfa into amr for this session. The config on this step is not documented by Keycloak (the factory says isConfigurable=false); hack/e2e guards it. */}}
+{{- $c := printf "%s-confirmed" $pf }}
+{{- $steps = append $steps (dict "n" (printf "%s-conf" $t) "flow" $pf "sub" $c "req" "CONDITIONAL" "prio" 30) }}
+{{- $steps = append $steps (dict "n" (printf "%s-conf-grp" $t) "flow" $c "provider" "conditional-user-attribute" "req" "REQUIRED" "prio" 10 "config" (include "kr.sfGroupCond" (dict "v" $v "not" false) | fromJson)) }}
+{{- $steps = append $steps (dict "n" (printf "%s-conf-attr" $t) "flow" $c "provider" "conditional-user-attribute" "req" "REQUIRED" "prio" 20 "config" (dict "attribute_name" $attr "attribute_expected_value" (include "kr.sfAccepted" $u.acceptedValues) "regex" "true")) }}
+{{- $steps = append $steps (dict "n" (printf "%s-conf-ref" $t) "flow" $c "provider" "allow-access-authenticator" "req" "REQUIRED" "prio" 30 "config" (include "kr.sfRef" (dict "value" "upstream_mfa" "age" $age) | fromJson)) }}
+{{- end }}
+{{- range $st := $steps }}
+{{- include "kr.sfExec" (dict "root" $ "v" $v "p" $p "step" $st) }}
+{{- end }}
+{{- if $u }}
+---
+# The provider's claim ({{ $u.claim | default "amr" }}) is written at EVERY sign-in into an attribute of this provider's own (admin-only in the user profile); a missing claim empties it.
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakIdentityProviderMapper
+metadata:
+  name: {{ include "kr.idpObjName" (list $v.realm.name "idpmapper" $ip.alias "second-factor") }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $ | nindent 4 }}
+  annotations:
+    krateo.io/deletion-policy: delete
+spec:
+  {{- include "kr.configurationRef" $ | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  alias: {{ $ip.alias | quote }}
+  name: second-factor-confirmation
+  identityProviderAlias: {{ $ip.alias | quote }}
+  identityProviderMapper: oidc-user-attribute-idp-mapper
+  config:
+    claim: {{ $u.claim | default "amr" | quote }}
+    user.attribute: {{ $attr | quote }}
+    syncMode: FORCE
+{{- end }}
+{{- end }}
+{{- /* the realm's flows, bound through the new kind: removing a binding puts Keycloak's own flow back */}}
+{{- range $b := list (dict "n" "browser" "type" "browser" "alias" $F) (dict "n" "directgrant" "type" "directGrant" "alias" $D) }}
+---
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakRealmFlowBinding
+metadata:
+  name: {{ printf "%s-bind-%s" $p $b.n | trunc 63 | trimSuffix "-" }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $ | nindent 4 }}
+  annotations:
+    krateo.io/deletion-policy: delete
+spec:
+  {{- include "kr.configurationRef" $ | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  type: {{ $b.type }}
+  flowAlias: {{ $b.alias | quote }}
+{{- end }}
+---
+# The security key is added on the account page; Keycloak's own required action, adopted by alias and never a default action.
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakRequiredAction
+metadata:
+  name: {{ $p }}-webauthn-register
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kr.labels" . | nindent 4 }}
+  annotations:
+    krateo.io/deletion-policy: orphan
+spec:
+  {{- include "kr.configurationRef" . | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  alias: webauthn-register
+  name: Webauthn Register
+  providerId: webauthn-register
+  enabled: true
+  defaultAction: false
+  priority: 70
+{{- end }}
