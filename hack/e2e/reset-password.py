@@ -89,16 +89,19 @@ def totp_b32(b32, t=None):
     return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 10 ** 6)
 
 
-_used = set()
-
-
 def fresh(code_fn):
-    """a code Keycloak has not yet seen from this run (it refuses a code twice in the same 30 s step)"""
+    """a code Keycloak has not yet seen from this run (it refuses a code twice in the same 30 s step); the codes already used are kept in a
+    file of the state directory, because every command is its own process"""
+    path = "%s/used-codes.json" % STATE
+    used = set(json.load(open(path))) if os.path.exists(path) else set()
     c = code_fn()
-    while c in _used:
+    while c in used:
         time.sleep(3)
         c = code_fn()
-    _used.add(c)
+    used.add(c)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(sorted(used), f)
     return c
 
 
