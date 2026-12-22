@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""CI gate: stepUpLadder.realmFlow renders the realm's sign-in flow with levels, or nothing.
+
+WHAT.
+  - off (the default): the render equals origin/main's, with and without the ladder, and no KeycloakRealmFlowBinding or realm-flow object exists;
+  - on:
+      * the realm's flow (realmFlowAlias) has level 1 (condition, password, the standard Conditional 2FA) and level 2 LAST (condition with loa-max-age 0,
+        then "have": user configured + code OR key, and "setup": runs only when "have" did not);
+      * the portal's flow <flowAlias>-levels has the same shape without the Conditional 2FA; the portal client and every publicClients[].stepUp client
+        are bound to it by alias, and the old flow's objects are no longer rendered;
+      * one KeycloakRealmFlowBinding (browser) names the realm flow; its waitFor equals what the gate COUNTS in the rendered tree (steps other than
+        DISABLED, and steps with a config), never a typed number;
+      * webauthn-register-passwordless and CONFIGURE_RECOVERY_AUTHN_CODES are rendered disabled;
+  - refused, naming the key: realmFlow without the ladder, the same alias for both flows, a cluster without the binding kind.
+
+SELF-TEST. A mutant whose waitFor counts the wrong thing must be detected, so a gate that reads nothing cannot pass.
+"""
+import copy, shutil, subprocess, sys, tempfile
+from pathlib import Path
+import yaml
+
+CHART = Path("helm/krateo-keycloak-realm")
+G = "keycloak.ogen.krateo.io/v1alpha1/"
+APIS = [G + k + "Configuration" for k in ("KeycloakClientFlowBinding", "KeycloakRealmFlowBinding")]
+BASE = ["--set", "parentClient.redirectUris[0]=https://cmp.example.com/auth?kind=oidc", "--set", "oidcConfig.keycloakUrl=https://keycloak.example.com"]
+LOA = '{"silver":1,"gold":2}'
+LADDER = {"realm": {"attributes": {"acr.loa.map": LOA}}, "stepUpLadder": {"enabled": True}}
+ON = {"realm": {"attributes": {"acr.loa.map": LOA}}, "stepUpLadder": {"enabled": True, "realmFlow": True},
+      "publicClients": [{"clientId": "cli", "redirectUris": ["http://127.0.0.1/cb"], "stepUp": True}]}
+errors = []
+
+
+def merge(a, b):
+    a = copy.deepcopy(a)
+    for k, v in b.items():
+        a[k] = merge(a[k], v) if isinstance(v, dict) and isinstance(a.get(k), dict) else v
+    return a
+
+
+def render(values, apis=APIS, chart=CHART):
+    work = Path(tempfile.mkdtemp(prefix="rf-"))
+    try:
+        dst = work / "c"
+        shutil.copytree(chart, dst)
+        cy = dst / "Chart.yaml"
+        cy.write_text(cy.read_text().replace("CHART_VERSION", "0.0.0-ci"))
+        vf = work / "values.yaml"
+        vf.write_text(yaml.safe_dump(values))
+        args = ["helm", "template", "r", str(dst), "-n", "krateo-system", *BASE, "-f", str(vf)]
+        for a in apis:
+            args += ["--api-versions", a]
+        return subprocess.run(args, capture_output=True, text=True)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def docs(values, **kw):
+    p = render(values, **kw)
+    if p.returncode != 0:
+        sys.exit(f"::error::render failed: {p.stderr.strip()[:600]}")
+    return [d for d in yaml.safe_load_all(p.stdout) if d]
+
+
+def refused(label, values, *needles, **kw):
+    p = render(values, **kw)
+    if p.returncode == 0:
+        errors.append(f"{label}: rendered, expected a refusal")
+    elif not all(n in p.stderr for n in needles):
+        errors.append(f"{label}: refused without {needles}: {p.stderr.strip()[:300]}")
+
+
+def tree(ds):
+    out = {}
+    for d in ds:
+        if d["kind"] == "KeycloakAuthenticationExecution":
+            out.setdefault(d["spec"]["flowAlias"], []).append(d["spec"])
+    return {k: sorted(v, key=lambda x: x["priority"]) for k, v in out.items()}
+
+
+def under(t, alias):
+    """every step of the flow tree below alias"""
+    out = []
+    for s in t.get(alias, []):
+        out.append(s)
+        if s.get("subFlow"):
+            out += under(t, s["alias"])
+    return out
+
+
+def names(t, alias):
+    return [s.get("provider") or "sub:" + s["alias"] for s in t[alias]]
+
+
+def check(ds, chart_ok=True):
+    byk = {}
+    for d in ds:
+        byk.setdefault(d["kind"], []).append(d)
+    t = tree(ds)
+    R, P = "krateo-realm-levels", "krateo-portal-stepup-levels"
+    for F, ordinary in ((R, True), (P, False)):
+        if names(t, F) != ["auth-cookie", "identity-provider-redirector", f"sub:{F}-forms"]:
+            errors.append(f"{F}: top level is {names(t, F)}")
+        if names(t, f"{F}-forms") != [f"sub:{F}-loa1", f"sub:{F}-loa2"]:
+            errors.append(f"{F}-forms: {names(t, F + '-forms')}: level 2 must come LAST")
+        want = ["conditional-level-of-authentication", "auth-username-password-form"] + ([f"sub:{F}-loa1-2fa"] if ordinary else [])
+        if names(t, f"{F}-loa1") != want:
+            errors.append(f"{F}-loa1: {names(t, F + '-loa1')}")
+        if ordinary and names(t, f"{F}-loa1-2fa") != ["conditional-user-configured", "auth-otp-form"]:
+            errors.append(f"{F}: the standard Conditional 2FA is {names(t, F + '-loa1-2fa')}")
+        l2 = t[f"{F}-loa2"]
+        if l2[0]["config"] != {"loa-condition-level": "2", "loa-max-age": "0"}:
+            errors.append(f"{F}-loa2: first step is not the level 2 condition with loa-max-age 0")
+        if [s.get("provider") or "sub:" + s["alias"] for s in l2[1:]] != [f"sub:{F}-loa2-have", f"sub:{F}-loa2-setup"]:
+            errors.append(f"{F}-loa2: {names(t, F + '-loa2')}")
+        have = {s["provider"]: s["requirement"] for s in t[f"{F}-loa2-have"]}
+        if have != {"conditional-user-configured": "REQUIRED", "auth-otp-form": "ALTERNATIVE", "webauthn-authenticator": "ALTERNATIVE"}:
+            errors.append(f"{F}: level 2 'have' is {have}: a code AND a key must both have a level")
+        setup = t[f"{F}-loa2-setup"]
+        if setup[0]["provider"] != "conditional-sub-flow-executed" or setup[0]["config"] != {"flow_to_check": f"{F}-loa2-have", "check_result": "not-executed"}:
+            errors.append(f"{F}: level 2 'setup' does not run only when 'have' did not")
+    b = byk.get("KeycloakRealmFlowBinding", [])
+    if len(b) != 1 or {k: b[0]["spec"].get(k) for k in ("realm", "type", "flowAlias")} != {"realm": "krateo", "type": "browser", "flowAlias": R}:
+        errors.append(f"realm binding: {[x['spec'] for x in b]}")
+    else:
+        steps = under(t, R)
+        wf = b[0]["spec"].get("waitFor")
+        counted = {"executions": len([s for s in steps if s["requirement"] != "DISABLED"]), "configured": len([s for s in steps if s.get("config")])}
+        if wf != counted:
+            errors.append(f"waitFor {wf} is not what the rendered tree holds {counted}")
+        if (b[0]["metadata"]["annotations"] or {}).get("krateo.io/deletion-policy") != "delete":
+            errors.append("the realm binding must be deleted with the release (deleting it restores Keycloak's own flow)")
+    cb = {d["spec"]["clientId"]: d["spec"]["flowAlias"] for d in byk.get("KeycloakClientFlowBinding", [])}
+    if cb != {"krateo-portal": P, "cli": P}:
+        errors.append(f"client bindings: {cb}")
+    fl = sorted(d["spec"]["alias"] for d in byk.get("KeycloakAuthenticationFlow", []))
+    if fl != sorted([R, P]):
+        errors.append(f"flows rendered: {fl}")
+    ra = {d["spec"]["alias"]: d["spec"]["enabled"] for d in byk.get("KeycloakRequiredAction", [])}
+    for a in ("webauthn-register-passwordless", "CONFIGURE_RECOVERY_AUTHN_CODES"):
+        if ra.get(a) is not False:
+            errors.append(f"required action {a}: {ra.get(a)} (must be disabled)")
+    if not byk.get("KeycloakRealmFlowBindingConfiguration"):
+        errors.append("no KeycloakRealmFlowBindingConfiguration")
+    return byk
+
+
+def main():
+    old = Path(tempfile.mkdtemp(prefix="rfo-"))
+    subprocess.run(f"git archive origin/main helm | tar -x -C {old}", shell=True, check=True)
+    for label, vals in (("defaults", {}), ("ladder", LADDER)):
+        a, b = render(vals, chart=old / CHART), render(vals)
+        if a.returncode or b.returncode or a.stdout != b.stdout:
+            errors.append(f"{label}: the render with realmFlow off differs from origin/main's")
+    off = docs(LADDER)
+    if [d for d in off if d["kind"] == "KeycloakRealmFlowBinding"]:
+        errors.append("a binding is rendered with realmFlow off")
+    check(docs(ON))
+    refused("no ladder", {"stepUpLadder": {"realmFlow": True}}, "stepUpLadder.realmFlow", "stepUpLadder.enabled")
+    refused("same alias", merge(ON, {"stepUpLadder": {"realmFlowAlias": "krateo-portal-stepup"}}), "realmFlowAlias")
+    refused("no kind", ON, "KeycloakRealmFlowBinding", apis=APIS[:1])
+    # self-test: a waitFor that counts the wrong thing must be caught
+    mut = Path(tempfile.mkdtemp(prefix="rfm-")) / "c"
+    shutil.copytree(CHART, mut)
+    h = mut / "templates/_helpers.tpl"
+    t = h.read_text()
+    assert '{{- $m = add $m 1 -}}' in t
+    h.write_text(t.replace('{{- $m = add $m 1 -}}', '{{- $m = add $m 2 -}}'))
+    pm = render(ON, chart=mut)
+    if pm.returncode != 0:
+        sys.exit(f"::error::self-test render failed: {pm.stderr[:300]}")
+    before = len(errors)
+    check([d for d in yaml.safe_load_all(pm.stdout) if d])
+    caught = len(errors) > before
+    del errors[before:]
+    if not caught:
+        errors.append("self-test: a wrong waitFor was not detected")
+    if errors:
+        for e in errors:
+            print(f"::error::{e}")
+        sys.exit(1)
+    print("realmFlow: off renders what main renders; on renders the levels flows, the binding and a waitFor equal to the rendered tree")
+
+
+main()

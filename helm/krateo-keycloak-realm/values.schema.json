@@ -1706,6 +1706,19 @@
           "maxLength": 63,
           "pattern": "^[a-z0-9][a-z0-9-]*$",
           "default": "krateo-portal-stepup"
+        },
+        "realmFlow": {
+          "type": "boolean",
+          "title": "Realm flow with levels",
+          "description": "The realm sign-in flow records levels, so Keycloak asks for the existing factor before it adds or removes one. Needs keycloak-config-kog with KeycloakRealmFlowBinding and spec.waitFor.",
+          "default": false
+        },
+        "realmFlowAlias": {
+          "type": "string",
+          "title": "Realm flow alias",
+          "maxLength": 63,
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "default": "krateo-realm-levels"
         }
       },
       "additionalProperties": false

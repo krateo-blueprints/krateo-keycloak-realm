@@ -9,6 +9,14 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — `stepUpLadder.realmFlow`: the realm's sign-in flow records levels
+
+**Why.** Keycloak decides whether to ask for the existing factor before a factor is added or removed from the level recorded in the sign-in flow. The realm's own flow records none, so only the portal's flow asked.
+
+**What.** `stepUpLadder.realmFlow` (off by default; `docs/realm-flow.md`): a realm browser flow with level 1 (password, the standard "Conditional 2FA") and level 2 last (code or key), bound by `KeycloakRealmFlowBinding` with a `waitFor` computed from the rendered tree; the portal's flow as a new `<flowAlias>-levels` flow with the same level 2; the unused credential actions disabled.
+
+**Upgrading.** Off, the render is byte-identical to the previous release (`hack/check-realm-flow.py`). On needs a keycloak-config-kog that serves `KeycloakRealmFlowBinding` with `spec.waitFor`.
+
 ## Unreleased — `groupsClient`: the client of identity-lifecycle's groups service; a correction about mappers and missing groups
 
 **Why.** identity-lifecycle's groups service (the portal's group management) calls Keycloak's admin API with a client of its own, which this chart should declare like identity-lifecycle's.
