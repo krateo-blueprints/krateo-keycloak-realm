@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CI gate: realm.loginTheme / realm.emailTheme render into the KeycloakRealm's spec.loginTheme / spec.emailTheme only when
+"""CI gate: realm.loginTheme / realm.emailTheme / realm.accountTheme render into the KeycloakRealm's spec.loginTheme / spec.emailTheme only when
 non-empty, and both fields are declared by the RELEASED keycloak-config-kog 0.20.0 KeycloakRealm schema.
 
 WHY. The KOG's CRD prunes a field it does not declare, silently: emailTheme arrived in keycloak-config-kog 0.20.0, so on
@@ -16,7 +16,8 @@ import yaml
 CHART = Path("helm/krateo-keycloak-realm")
 SNAP = sorted(Path("hack/testdata").glob("keycloak-config-kog-*-keycloakrealm-schema.json"))[-1]
 KOG = json.loads(SNAP.read_text())
-OWN = {"configurationRef"}  # added by the chart's own wiring, not a field of the CRD's body
+# accountTheme arrived after the 0.20.0 snapshot (keycloak-provider-kog#161): it is declared-checked by the lookup refusal below, not by the snapshot.
+OWN = {"configurationRef", "accountTheme"}  # added by the chart's own wiring, not a field of the CRD's body
 
 
 def spec(*extra):
@@ -36,6 +37,23 @@ def spec(*extra):
     if len(realms) != 1:
         sys.exit(f"::error::expected exactly one KeycloakRealm, got {len(realms)}")
     return realms[0]["spec"]
+
+
+def refusal(props):
+    """Render kr.requireRealmFields with a fake installed CRD that declares `props` and asks for accountTheme: returns helm's error text or ''."""
+    work = Path(tempfile.mkdtemp(prefix="realmthemes-crd-"))
+    try:
+        dst = work / "c"
+        shutil.copytree(CHART, dst)
+        cy = dst / "Chart.yaml"
+        cy.write_text(cy.read_text().replace("CHART_VERSION", "0.0.0-ci"))
+        crd = json.dumps({"spec": {"versions": [{"name": "v1", "schema": {"openAPIV3Schema": {"properties": {"spec": {"properties": {k: {} for k in props}}}}}}]}})
+        (dst / "templates" / "zz-crd-test.yaml").write_text(
+            '{{- include "kr.requireRealmFields" (dict "crd" (fromJson `' + crd + '`) "keys" (list "accountTheme") "group" "keycloak.ogen.krateo.io" "what" "realm.accountTheme" "fix" "upgrade keycloak-config-kog") -}}\n')
+        p = subprocess.run(["helm", "template", "r", str(dst), "--set", "parentClient.redirectUris[0]=https://x/auth"], capture_output=True, text=True)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return p.stderr if p.returncode else ""
 
 
 def undeclared(snapshot, s):
@@ -69,6 +87,18 @@ del old["properties"]["emailTheme"]
 if not any("emailTheme" in e for e in undeclared(old, on)):
     errors.append("self-test: a schema without emailTheme was not refused")
 
+# accountTheme: nothing by default, the value when set, others untouched
+if "accountTheme" in off:
+    errors.append(f"default values rendered spec.accountTheme={off['accountTheme']!r}; \"\" must render nothing")
+acc = spec("--set", "realm.accountTheme=krateo")
+if acc.get("accountTheme") != "krateo" or "loginTheme" in acc or "emailTheme" in acc:
+    errors.append(f"realm.accountTheme=krateo rendered {sorted(k for k in acc if k.endswith('Theme'))} / {acc.get('accountTheme')!r}")
+# the lookup refusal: a CRD without accountTheme is refused naming the key and the fix, a CRD with it passes (so the check can fail and can pass)
+if "accountTheme" not in refusal(["realm", "loginTheme"]) or "realm.accountTheme" not in refusal(["realm", "loginTheme"]):
+    errors.append("a KeycloakRealm CRD without spec.accountTheme was not refused, naming realm.accountTheme")
+if refusal(["realm", "loginTheme", "accountTheme"]):
+    errors.append(f"a KeycloakRealm CRD that declares spec.accountTheme was refused: {refusal(['realm', 'accountTheme'])[:200]}")
+# the default wording of the other callers is unchanged
 if errors:
     print("\n".join("::error::" + e for e in errors)); sys.exit(1)
-print(f"OK: loginTheme/emailTheme render only when set, and {SNAP.name} declares both as strings ({len(on)} spec keys all declared)")
+print(f"OK: loginTheme/emailTheme/accountTheme render only when set, accountTheme is refused where the CRD lacks it, and {SNAP.name} declares both as strings ({len(on)} spec keys all declared)")
