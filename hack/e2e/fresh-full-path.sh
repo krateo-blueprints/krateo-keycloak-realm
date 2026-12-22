@@ -447,10 +447,10 @@ done
 
 step "A1: every declared kind of the one install becomes Ready"
 # The live objects of the release's manifest, read back from the cluster. Kinds that carry no Ready condition by design are named, never skipped silently.
-live_ready() { # every KOG object (groups keycloak.ogen and identity .krateo.io) of the release HAS Ready=True; a missing condition counts as not ready
-  hm get manifest $REL -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -e '[.items[] | select(.apiVersion | test("^(keycloak[.]ogen|identity)[.]krateo[.]io/")) | select(([(.status.conditions // [])[] | select(.type == "Ready")][0].status) != "True")] | length == 0' >/dev/null
+live_ready() { # every KOG object (not the *Configuration kinds, which carry no condition by design; groups keycloak.ogen and identity .krateo.io) of the release HAS Ready=True; a missing condition counts as not ready
+  hm get manifest $REL -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -e '[.items[] | select((.apiVersion | test("^(keycloak[.]ogen|identity)[.]krateo[.]io/")) and (.kind | endswith("Configuration") | not)) | select(([(.status.conditions // [])[] | select(.type == "Ready")][0].status) != "True")] | length == 0' >/dev/null
 }
-not_ready_names() { hm get manifest $REL -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -r '.items[] | select(.apiVersion | test("^(keycloak[.]ogen|identity)[.]krateo[.]io/")) | select(([(.status.conditions // [])[] | select(.type == "Ready")][0].status) != "True") | .kind + "/" + .metadata.name + " (" + (([(.status.conditions // [])[] | select(.type == "Ready")][0].status) // "no Ready condition") + ")"'; }
+not_ready_names() { hm get manifest $REL -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -r '.items[] | select((.apiVersion | test("^(keycloak[.]ogen|identity)[.]krateo[.]io/")) and (.kind | endswith("Configuration") | not)) | select(([(.status.conditions // [])[] | select(.type == "Ready")][0].status) != "True") | .kind + "/" + .metadata.name + " (" + (([(.status.conditions // [])[] | select(.type == "Ready")][0].status) // "no Ready condition") + ")"'; }
 xready() { kc -n $NS get groupmemberships.identity.krateo.io -l app.kubernetes.io/part-of=fresh-full-path-e2e -o json | jq -e '(.items | length == 2) and ([.items[] | [.status.conditions[]? | select(.type == "Ready")][0].status] | all(. == "True"))' >/dev/null; }
 until_cmd 300 5 live_ready && until_cmd 60 5 xready && A1=ok || { A1=bad; echo "not Ready, or without a Ready condition: $(not_ready_names | tr '\n' ' ')"; }
 hm get manifest $REL -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -r '.items[] | [.kind, .metadata.name, (([.status.conditions[]? | select(.type == "Ready")][0].status) // "no-Ready-condition")] | @tsv' | sort | tee $OUT/ready.tsv

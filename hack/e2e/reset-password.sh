@@ -316,10 +316,10 @@ parentClient:
     - $CALLBACK
 YAML
 }
-live_ready() { # live_ready RELEASE: every KOG object (groups keycloak.ogen and identity .krateo.io) of the release HAS Ready=True; a missing condition counts as not ready
-  hm get manifest $1 -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -e '[.items[] | select(.apiVersion | test("^(keycloak[.]ogen|identity)[.]krateo[.]io/")) | select(([(.status.conditions // [])[] | select(.type == "Ready")][0].status) != "True")] | length == 0' >/dev/null
+live_ready() { # live_ready RELEASE: every KOG object (not the *Configuration kinds, which carry no condition by design; groups keycloak.ogen and identity .krateo.io) of the release HAS Ready=True; a missing condition counts as not ready
+  hm get manifest $1 -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -e '[.items[] | select((.apiVersion | test("^(keycloak[.]ogen|identity)[.]krateo[.]io/")) and (.kind | endswith("Configuration") | not)) | select(([(.status.conditions // [])[] | select(.type == "Ready")][0].status) != "True")] | length == 0' >/dev/null
 }
-not_ready_names() { hm get manifest $1 -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -r '.items[] | select(.apiVersion | test("^(keycloak[.]ogen|identity)[.]krateo[.]io/")) | select(([(.status.conditions // [])[] | select(.type == "Ready")][0].status) != "True") | .kind + "/" + .metadata.name + " (" + (([(.status.conditions // [])[] | select(.type == "Ready")][0].status) // "no Ready condition") + ")"'; }
+not_ready_names() { hm get manifest $1 -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -r '.items[] | select((.apiVersion | test("^(keycloak[.]ogen|identity)[.]krateo[.]io/")) and (.kind | endswith("Configuration") | not)) | select(([(.status.conditions // [])[] | select(.type == "Ready")][0].status) != "True") | .kind + "/" + .metadata.name + " (" + (([(.status.conditions // [])[] | select(.type == "Ready")][0].status) // "no Ready condition") + ")"'; }
 flow_is() { # flow_is REALM SUB-REQUIREMENT EMAIL-CONFIG: Keycloak's flow holds exactly these (EMAIL-CONFIG none = no config attached)
   local f; f=$(flowjson "$1") || return 1
   [ "$(echo "$f" | sub_req)" = "$2" ] && [ "$(echo "$f" | email_cfg)" = "$3" ]
