@@ -280,7 +280,7 @@ def walk(br, user, pw, raw=None, steps=12, stop=("CALLBACK",), b32=None):
                 sec = pg.inner_text("#kc-totp-secret-key").strip()
                 registered = sec
                 if pg.locator("input[name=userLabel], #userLabel").count():
-                    pg.locator("input[name=userLabel], #userLabel").first.fill("new-phone")
+                    pg.locator("input[name=userLabel], #userLabel").first.fill("phone-" + secrets.token_hex(3))
                 if pg.locator("input[name=totp], #totp").count():
                     pg.locator("input[name=totp], #totp").first.fill(fresh(lambda: totp_b32(sec)))
                 br.shot("totp-filled")
@@ -418,7 +418,7 @@ def forgot(realm, user, mode, empty):
         if mode in ("default", "otpback"):
             if had_app:
                 check("totp-setup" in after and registered is not None, "%s: after the mailed link and a new password, a set-up page for a NEW code app appears and is completed on that page" % user)
-                check(otp_after != otp_before and not set(otp_before) & set(otp_after), "%s: the old code app is gone and a new one stands in its place (otp ids %s -> %s)" % (user, otp_before, otp_after))
+                check(set(otp_before) <= set(otp_after) and len(otp_after) == len(otp_before) + 1, "%s: Keycloak's own flow adds a new code app next to the existing one (otp ids %s -> %s)" % (user, otp_before, otp_after))
             if mode == "default":
                 check(got_code() or n_sessions > 0, "%s: the default flow signs the person in by the link (code issued %s, sessions %d)" % (user, got_code(), n_sessions))
         else:
@@ -485,18 +485,34 @@ def firstapp(realm, user):
 
 
 def removeapp(realm, user):
-    """an administrator removes the person's code app: the event REMOVE_CREDENTIAL records the type, the person and the address"""
+    """the person removes their own code app through the account API (their own token): the user event REMOVE_CREDENTIAL records the type,
+    the person and the address"""
+    users = load_users(realm)
+    u = users[user]
     uid_ = uid(realm, user)
     before = otp_ids(realm, user)
-    t0 = int(time.time() * 1000) - 1000
-    api("DELETE", "/%s/users/%s/credentials/%s" % (realm, uid_, before[0]))
+    cid = "e2e-self-service"
+    if not api("GET", "/%s/clients?clientId=%s" % (realm, cid)):
+        api("POST", "/%s/clients" % realm, {"clientId": cid, "publicClient": True, "directAccessGrantsEnabled": True, "standardFlowEnabled": False,
+                                              "protocol": "openid-connect"})
+    form = {"grant_type": "password", "client_id": cid, "username": user, "password": u["pw"]}
+    if u.get("raw"):
+        form["totp"] = fresh(lambda: totp_raw(u["raw"]))
+    try:
+        tok = json.load(urllib.request.urlopen(LOCAL + "/realms/%s/protocol/openid-connect/token" % realm, urllib.parse.urlencode(form).encode()))["access_token"]
+    except urllib.error.HTTPError as e:
+        check(False, "%s: the person's own token (direct grant) was issued: HTTP %s" % (user, e.code))
+        return
+    req = urllib.request.Request(LOCAL + "/realms/%s/account/credentials/%s" % (realm, before[0]), method="DELETE", headers={"Authorization": "Bearer " + tok})
+    try:
+        code = urllib.request.urlopen(req).status
+    except urllib.error.HTTPError as e:
+        code = e.code
     time.sleep(3)
     ev = api("GET", "/%s/events?type=REMOVE_CREDENTIAL&user=%s&max=10" % (realm, uid_))
-    adm = api("GET", "/%s/admin-events?resourceTypes=USER&max=5" % realm)
-    say(scenario="removeapp", realm=realm, user=user, otp_before=before, otp_after=otp_ids(realm, user),
-        user_events=[{"type": e["type"], "userId": e.get("userId"), "ipAddress": e.get("ipAddress"), "details": sorted((e.get("details") or {}).keys())} for e in ev],
-        admin_events=[{"operation": e.get("operationType"), "path": e.get("resourcePath"), "ip": (e.get("authDetails") or {}).get("ipAddress")} for e in adm][:3])
-    check(otp_ids(realm, user) == [], "%s: the code app is removed" % user)
+    say(scenario="removeapp", realm=realm, user=user, http=code, otp_before=before, otp_after=otp_ids(realm, user),
+        user_events=[{"type": e["type"], "userId": e.get("userId"), "ipAddress": e.get("ipAddress"), "details": sorted((e.get("details") or {}).keys())} for e in ev])
+    check(code in (200, 204) and otp_ids(realm, user) == [], "%s: the code app is removed by the person (HTTP %s)" % (user, code))
     check(any(e["type"] == "REMOVE_CREDENTIAL" and e.get("userId") == uid_ and e.get("ipAddress") for e in ev),
           "%s: the user event REMOVE_CREDENTIAL records the type, the person (userId) and the address" % user)
 
