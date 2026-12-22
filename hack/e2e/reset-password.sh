@@ -428,5 +428,43 @@ run_pw forgot $FRESH bob set
 run_pw signin $FRESH bob "person without a code app"
 run_pw newperson $FRESH carol
 
+step "declared person: users[] with a name and an address, no group, never a password: Forgot password? -> first password -> sign in -> first code app at the step-up -> the next step-up asks for the code"
+cp $WK/fresh-values.yaml $WK/fresh-values2.yaml
+cat >> $WK/fresh-values2.yaml <<'YAML'
+users:
+  - username: hanna
+    email: hanna@example.com
+    emailVerified: true
+    firstName: Hanna
+    lastName: Test
+  - username: ivan
+    email: ivan@example.com
+    firstName: Ivan
+    lastName: Test
+  - username: june
+    firstName: June
+    lastName: Test
+YAML
+hm upgrade fresh $CHARTTGZ -n $NS -f $WK/fresh-values2.yaml > $WK/fr2.log 2>&1 && pass "release fresh upgraded with one declared person" || { fail "fresh upgrade with users[]"; tail -20 $WK/fr2.log; exit 1; }
+ready_wait "declared person" fresh
+run_pw declared $FRESH hanna hanna@example.com
+run_pw declared $FRESH ivan ivan@example.com
+run_pw declared $FRESH june ""
+run_pw forgot $FRESH hanna set
+run_pw signin $FRESH hanna "declared person: after the first password nothing forces a code app"
+run_pw firstapp $FRESH hanna
+step "declared person: an upgrade that changes the declared person (last name): the password and the code app stay untouched"
+sed 's/lastName: Test/lastName: Changed/' $WK/fresh-values2.yaml > $WK/fresh-values3.yaml
+hm upgrade fresh $CHARTTGZ -n $NS -f $WK/fresh-values3.yaml > $WK/fr3.log 2>&1 && pass "release fresh upgraded with the declared person changed" || { fail "fresh upgrade 3"; tail -20 $WK/fr3.log; exit 1; }
+ready_wait "declared person changed" fresh
+run_pw declared $FRESH hanna hanna@example.com Changed
+run_pw still $FRESH hanna
+step "declared person without emailVerified: the mail goes out, its link first asks to confirm the address; a person without an address gets nothing"
+run_pw unverified $FRESH ivan
+run_pw noemail $FRESH june
+step "declared person: the group (through the admin API; the way through the values is covered by identity-lifecycle's own suite): the token before and after"
+run_pw groupcase $FRESH hanna e2e-newadmins
+run_pw still $FRESH hanna
+
 echo; echo "SUMMARY fails=$FAILS keycloak=$KCVER kog=$KOGV keycloak-chart=$KCCHARTV authn=$AUTHNV snowplow=$SNOWV oasgen=$OASGENV"
 exit $FAILS
