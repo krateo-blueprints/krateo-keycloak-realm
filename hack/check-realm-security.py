@@ -92,6 +92,29 @@ try:
     if {k: f[k] for k in KEYS & set(f)} != {"bruteForceProtected": False}:
         errors.append(f"bruteForce.enabled=false rendered {sorted(KEYS & set(f))}")
 
+    # realm.bruteForce.preset: unset and "" render as before; "standard" renders its four numbers; an explicit key overrides it;
+    # an explicit enabled: false wins (only bruteForceProtected false); an unknown value is refused by the schema.
+    STD = {"bruteForceProtected": True, "failureFactor": 10, "waitIncrementSeconds": 300, "maxFailureWaitSeconds": 900, "permanentLockout": False}
+    pick = lambda spec: {k: spec[k] for k in KEYS & set(spec)}
+    _, empty_preset = realm("--set", "realm.bruteForce.preset=")
+    if empty_preset != off_text:
+        errors.append("preset \"\" changes the render")
+    ps, _ = realm("--set", "realm.bruteForce.preset=standard")
+    if pick(ps) != STD:
+        errors.append(f"preset standard rendered {pick(ps)}, want {STD}")
+    po, _ = realm("--set", "realm.bruteForce.preset=standard", "--set", "realm.bruteForce.failureFactor=5")
+    if pick(po) != {**STD, "failureFactor": 5}:
+        errors.append(f"preset standard with failureFactor 5 rendered {pick(po)}")
+    pl, _ = realm("--set", "realm.bruteForce.preset=standard", "--set", "realm.bruteForce.permanentLockout=true")
+    if pick(pl) != {**STD, "permanentLockout": True}:
+        errors.append(f"preset standard with permanentLockout true rendered {pick(pl)}")
+    pf, _ = realm("--set", "realm.bruteForce.preset=standard", "--set", "realm.bruteForce.enabled=false")
+    if pick(pf) != {"bruteForceProtected": False}:
+        errors.append(f"preset standard with enabled false rendered {pick(pf)}, want bruteForceProtected false alone")
+    refused("an unknown preset", "preset", "--set", "realm.bruteForce.preset=strict")
+    refused("a preset with enabled false and a detail", "is set but realm.bruteForce.enabled is not true",
+            "--set", "realm.bruteForce.preset=standard", "--set", "realm.bruteForce.enabled=false", "--set", "realm.bruteForce.failureFactor=5")
+
     # realm.sessions: ssoSessionIdleTimeout / ssoSessionMaxLifespan render only when set; idle above max is refused, naming both.
     ss, _ = realm("--set", "realm.sessions.ssoSessionIdleTimeout=3600", "--set", "realm.sessions.ssoSessionMaxLifespan=3600")
     if (ss.get("ssoSessionIdleTimeout"), ss.get("ssoSessionMaxLifespan")) != (3600, 3600):

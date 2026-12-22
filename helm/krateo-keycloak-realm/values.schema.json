@@ -383,6 +383,13 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "preset": {
+              "type": "string",
+              "enum": [
+                "",
+                "standard"
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",

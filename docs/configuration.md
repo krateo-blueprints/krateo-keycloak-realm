@@ -23,7 +23,7 @@ timestamp: 2026-11-11T00:00:00Z
 | `realm.accountTheme` | `""` | the Keycloak theme of the account console, where a person manages their own profile and password (the theme must be in the Keycloak image). `""` renders nothing, so Keycloak keeps its own value. Needs keycloak-config-kog >= 0.28.0, whose KeycloakRealm declares `accountTheme`: an older CRD prunes it silently, so on a real install or upgrade the render looks the CRD up and fails, naming the key and the fix; `helm template` has no cluster and renders it (CI proves both in `hack/check-realm-themes.py`) |
 | `realm.editUsernameAllowed` | `null` | whether users of the realm may change their own username. `null` (unset) renders nothing, so Keycloak keeps its own value and nothing changes on upgrade; `false` and `true` are declarations rendered into `KeycloakRealm.spec.editUsernameAllowed` and put back at the next poll if changed in the console. Needs keycloak-config-kog >= 0.30.0: where the installed CRD does not declare the field the render fails, naming the version (`helm template` has no cluster and renders it) |
 | `realm.passwordPolicy` | all unset | structured password policy, rendered into Keycloak's expression in this order: `minLength` (`length`), `upperCase`, `lowerCase`, `digits`, `specialChars`, `notUsername`, `notEmail`, `history` (`passwordHistory`), `expireDays` (`forceExpiredPasswordChange`, days from the password's creation), then `extra`, a list of raw expressions for policies without a key (e.g. `maxLength(64)`). 0 / false / empty render nothing, so the default render is unchanged and an unset value never clears a policy an administrator set. Needs the keycloak-config-kog release that declares the fields (the first release that carries krateo-blueprints/keycloak-provider-kog#144): the render fails, naming it, when the installed KeycloakRealm CRD lacks them (checked against the cluster with `lookup`; an offline `helm template` cannot check) |
-| `realm.bruteForce` | all unset | `enabled` (`null` renders nothing; `true`/`false` renders `bruteForceProtected`, so `false` really switches it off) and, only with `enabled: true`, `failureFactor`, `waitIncrementSeconds`, `maxFailureWaitSeconds`, `minimumQuickLoginWaitSeconds`, `quickLoginCheckMilliSeconds`, `maxDeltaTimeSeconds`, `permanentLockout`, `maxTemporaryLockouts`; 0 / `null` render nothing and keep Keycloak's own value. A detail without `enabled: true` fails the render. Same KOG requirement as `realm.passwordPolicy` |
+| `realm.bruteForce` | all unset | `preset` (`""` = none; `standard` = `enabled: true`, `failureFactor: 10`, `waitIncrementSeconds: 300`, `maxFailureWaitSeconds: 900`, `permanentLockout: false`; every key set explicitly overrides it, and `enabled: false` switches the protection off whatever the preset says; see "Keycloak's pause after wrong attempts" below), `enabled` (`null` renders nothing; `true`/`false` renders `bruteForceProtected`, so `false` really switches it off) and, only with `enabled: true`, `failureFactor`, `waitIncrementSeconds`, `maxFailureWaitSeconds`, `minimumQuickLoginWaitSeconds`, `quickLoginCheckMilliSeconds`, `maxDeltaTimeSeconds`, `permanentLockout`, `maxTemporaryLockouts`; 0 / `null` render nothing and keep Keycloak's own value. A detail without `enabled: true` fails the render. Same KOG requirement as `realm.passwordPolicy` |
 | `realm.sessions` | all unset | `ssoSessionIdleTimeout`, `ssoSessionMaxLifespan` and `accessTokenLifespan`, seconds, rendered into the KeycloakRealm; 0 renders nothing and keeps Keycloak's own value (30 min idle, 10 h max). The render fails, naming both, when idle is greater than max (both set). The Remember-me caps stay `realm.rememberMeSessions` and may exceed these. Needs nothing beyond the chart's keycloak-config-kog floor: the KeycloakRealm CRD declares these fields there (still guarded against the installed CRD) |
 | `realm.registrationAllowed` | `false` | accounts only through an administrator-approved joiner flow |
 | `realm.resetPasswordAllowed` / `verifyEmail` / `loginWithEmailAllowed` | `true` | |
@@ -97,6 +97,22 @@ timestamp: 2026-11-11T00:00:00Z
 For Microsoft 365, set `realm.smtp.token.scope` explicitly (`examples/microsoft-365`): Microsoft documents `https://outlook.office365.com/.default` as the SMTP client-credentials scope;
 the Keycloak server admin guide's example shows `https://outlook.office.com/.default`. The token URL
 embeds the Entra tenant id: identifying, not secret, and visible wherever values are readable.
+
+## Keycloak's pause after wrong attempts (`realm.bruteForce`)
+
+`realm.bruteForce.preset: standard` is a shorthand for the values above (10 failures, 300 s increment, 900 s maximum, no permanent lockout); without a
+preset and without keys nothing is rendered, so an upgrade never changes a realm that did not ask for it. The behaviour of that setting, measured on Keycloak 26.8.3:
+
+| Question | Behaviour |
+|---|---|
+| Length of the pause | `waitIncrementSeconds` x floor(failures / `failureFactor`), never above `maxFailureWaitSeconds`: 300 s, 600 s, then 900 s for the 10th, 20th and 30th failure and later ones. |
+| What counts | Wrong passwords and wrong codes together. A right sign-in before the limit resets the count. Attempts made during a pause are not counted; the first wrong attempt after a pause starts the next one. |
+| Quick failures | Two wrong attempts within one second pause the account for `minimumQuickLoginWaitSeconds` (60 s by default), whatever the factor. |
+| People already signed in | Open sessions and refresh tokens keep working, also when the protection is switched on later or while a pause is running. Only new sign-ins are refused, also with the right password. |
+| What the person sees | The same text as for a wrong password ("Invalid username or password.", "Invalid authenticator code."). Nothing says that the account is paused. |
+| Lifting a pause | The "Temporarily locked" switch of the user in the admin console (it sends `enabled: true` for the user and changes no other field), or a finished "Forgot password?". |
+
+Accounts that programs sign in with are paused by repeated failures like any other: keep `failureFactor` above the number of retries such a program makes.
 
 ## A generated password for an account a program signs in with (`users[].generatedPassword`)
 

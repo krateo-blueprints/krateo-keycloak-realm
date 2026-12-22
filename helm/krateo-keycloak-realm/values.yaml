@@ -90,6 +90,9 @@ realm:
   # and only the ones set are rendered; the rest keep Keycloak's own values (26.x: 30 failures, 60 s wait increment,
   # 15 min maximum wait, 1000 ms and 60 s for quick failures, a 12 h window, no permanent lockout).
   bruteForce:
+    # A named set of values for the keys below: "" = none; "standard" = enabled, 10 failures, 300 s wait increment, 900 s maximum wait,
+    # no permanent lockout. Keys set explicitly override the preset, and enabled: false switches the protection off whatever the preset says.
+    preset: ""
     enabled: null
     # Failed logins in the window that lock the user.
     failureFactor: 0

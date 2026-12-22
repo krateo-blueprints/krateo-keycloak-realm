@@ -9,6 +9,20 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — `realm.bruteForce.preset`: one named set of brute-force values
+
+**What.** `realm.bruteForce.preset` (`""` by default, enum `""` and `standard`) expands to `enabled: true`, `failureFactor: 10`, `waitIncrementSeconds: 300`,
+`maxFailureWaitSeconds: 900`, `permanentLockout: false` in `kr.realmSecurity`. Keys set explicitly override the preset; an explicit `enabled: false` wins and
+the preset then renders nothing. **The default render does not change** (unset stays unset). The schema stays closed, no conditionals; an unknown value is refused
+by the enum. `hack/check-realm-security.py` proves unset, `""`, preset alone, preset plus one explicit key, preset plus `enabled: false` and the refusal; the step L2 of
+`e2e/user-deactivated` proves the preset and an overridden key against a real Keycloak. The behaviour of the setting is measured and written in `configuration.md`.
+
+**Why a preset and not a changed default.** An upgrade without explicit values would switch the pause on in every existing realm, including accounts that programs sign
+in with, which fail more often than people; a paused account cannot sign in even with the right password and the page does not say so.
+**Why no "new installation" detection in the chart.** `.Release.IsInstall` is true only for the first install, so the next upgrade would render nothing and the
+declaration would disappear; `lookup` returns nothing under `helm template` and GitOps renderers, so those would apply the preset to existing installations. A value set
+by the installer for new installations is visible and stays on upgrade. Changing the default itself belongs to a major release marked as breaking.
+
 ## Unreleased — `realm.editUsernameAllowed`: whether users may change their own username
 
 **What.** `realm.editUsernameAllowed` (default unset) renders `KeycloakRealm.spec.editUsernameAllowed`, Keycloak's "Edit username" setting: unset renders
