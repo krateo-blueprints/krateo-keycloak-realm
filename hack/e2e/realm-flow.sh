@@ -316,8 +316,10 @@ ready_binding() { kc -n $NS get keycloakclientflowbinding -o json | jq -e '[.ite
 step "1. the base chart ($BASE) with the step-up ladder: Keycloak's own browser flow for the realm, the old ladder for the portal"
 rel install "$BASEDIR" false false && pass "install $BASE" || { fail "install base"; tail -20 $WK/rel.log; exit 1; }
 want_state "realm_browser_flow=browser portal_flow=krateo-portal-stepup" && pass "base state: $(state)" || { fail "base state"; exit 1; }
+# The base chart has no waitFor: its binding can be Ready while the flow is still being filled. Wait until the old flow stops growing (two reads 30 s apart agree).
+n0=-1; for _ in $(seq 1 30); do n1=$(py dump krateo-portal-stepup 2>/dev/null | wc -l | tr -d ' '); [ "$n1" -ge 8 ] && [ "$n1" = "$n0" ] && break; n0=$n1; sleep 30; done
+py dump krateo-portal-stepup > $OUT/old-portal-flow.txt 2>&1; echo "old portal flow: $(wc -l < $OUT/old-portal-flow.txt | tr -d ' ') executions" 
 py setup | tee -a $OUT/setup.log
-py dump krateo-portal-stepup > $OUT/old-portal-flow.txt 2>&1
 rows before
 py session save | tee -a $OUT/session.log
 
@@ -339,7 +341,8 @@ KEYCLOAK_TOKEN=$(admin_token) python3 $ROOT/hack/check-old-flow-clients.py --url
 [ $? = 0 ] && pass "no client is bound to the old flow: $(head -1 $OUT/old-flow-clients.txt)" || { fail "clients still on the old flow"; cat $OUT/old-flow-clients.txt; }
 
 step "3. a second client bound to the old flow by its own binding object"
-api POST /clients -d '{"clientId":"rf-other","publicClient":true,"standardFlow":true,"redirectUris":["'$CALLBACK'"],"attributes":{"pkce.code.challenge.method":"S256"}}' >/dev/null
+c=$(api POST /clients -o /dev/null -w '%{http_code}' -d '{"clientId":"rf-other","enabled":true,"publicClient":true,"standardFlowEnabled":true,"redirectUris":["'$CALLBACK'"],"attributes":{"pkce.code.challenge.method":"S256"}}')
+[ "$c" = 201 ] && pass "client rf-other created" || { fail "client rf-other not created (HTTP $c)"; }
 kc -n $NS apply -f - >/dev/null <<YAML
 apiVersion: keycloak.ogen.krateo.io/v1
 kind: KeycloakClientFlowBinding
