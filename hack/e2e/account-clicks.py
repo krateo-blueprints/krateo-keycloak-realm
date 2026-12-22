@@ -41,7 +41,11 @@ def page(br, label, secret=None):
     """Print the page word for word (title, visible text) and keep a screenshot. A set-up page's secret is hidden first."""
     pg = br.page; N[0] += 1
     try:
-        pg.add_style_tag(content="#kc-totp-secret-key, #kc-totp-secret-qr-code, #kc-totp-secret-qr-code *, img[alt*=QR], canvas {visibility:hidden !important}")
+        pg.add_style_tag(content="#kc-totp-secret-key, #kc-totp-secret-qr-code, #kc-totp-secret-qr-code *, img[alt*=QR], img[src^='data:'], canvas {visibility:hidden !important}")
+        if secret:
+            pg.evaluate("""(sec) => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let n; const hit = [];
+                while ((n = w.nextNode())) { if (n.nodeValue.replace(/\\s+/g, '').includes(sec)) hit.push(n); }
+                hit.forEach(x => { x.nodeValue = '[secret]'; }); }""", secret)
     except Exception:
         pass
     try: title = pg.title()
@@ -118,11 +122,16 @@ def follow(br, user, secret=None, stop=("otp", "totp-setup"), label=""):
 
 
 def setup_app(br, user, label):
-    """The set-up page: the page as first shown, the manual mode, the code, the name, save. Keeps the secret in the state file for later codes."""
+    """The set-up page: the page as first shown, the manual mode, the code, the name, save. The secret is read from the form's hidden field (never printed);
+    it is kept in the state file for later codes."""
     pg = br.page
-    page(br, label + " set-up first view")
-    if pg.locator("#mode-manual").count(): pg.click("#mode-manual"); br.settle()
-    sec = pg.inner_text("#kc-totp-secret-key").strip().replace(" ", "")
+    raw = pg.input_value("input[name=totpSecret]")
+    sec = __import__("base64").b32encode(raw.encode()).decode().rstrip("=")
+    page(br, label + " set-up first view", secret=sec)
+    m = pg.get_by_text(re.compile("Can.t scan", re.I))
+    if m.count():
+        try: m.first.click(); br.settle()
+        except Exception: pass
     page(br, label + " set-up manual view", secret=sec)
     pg.fill("#totp", rf.fresh_totp(sec))
     if pg.locator("#userLabel").count(): pg.fill("#userLabel", "phone-%s" % os.urandom(3).hex())
