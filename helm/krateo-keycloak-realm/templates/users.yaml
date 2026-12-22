@@ -1,6 +1,7 @@
 {{- $v := include "kr.values" . | fromYaml }}
 {{- include "kr.check" . }}
-{{- /* Realm users this chart owns (users[]). No credentials are ever rendered: a user sets the first
+{{- /* Realm users this chart owns (users[]). No credential is rendered unless a user opts in with generatedPassword (a password made in the
+     cluster that nobody sees, for an account a program signs in with): a person sets the first
      password with the login page's "Forgot password?" (realm.resetPasswordAllowed + realm.smtp).
      helm.sh/resource-policy keep: an uninstall or a feature-off must not delete the CR, and the
      chart's deletionPolicy (default orphan) means deleting the CR would not delete the person either. */}}
@@ -18,6 +19,12 @@ metadata:
   annotations:
     {{- include "kr.deletionPolicy" $ | nindent 4 }}
     helm.sh/resource-policy: keep
+    {{- if and .generatedPassword .generatedPassword.enabled }}
+    {{- $obj := .name | default (include "kr.userObjName" (dict "realm" $v.realm.name "username" .username)) }}
+    {{- $plan := include "kr.generatedPasswordPlan" (dict "v" $v "user" . "obj" $obj) | fromYaml }}
+    krateo.io/generated-password-generation: {{ $plan.generation | quote }}
+    krateo.io/generated-password-expires-after-days: {{ $plan.expireDays | quote }}
+    {{- end }}
 spec:
   {{- include "kr.configurationRef" $ | nindent 2 }}
   realm: {{ $v.realm.name | quote }}
@@ -37,7 +44,27 @@ spec:
   {{- if hasKey . "emailVerified" }}
   emailVerified: {{ .emailVerified }}
   {{- end }}
+  {{- /* users[].generatedPassword: the password generated in the cluster (kr.generatedUserPassword below) is read by the KOG from its Secret
+       (valueSecretRef: the plaintext is never on this object). applyOn always: the update is the only way a new generation reaches Keycloak
+       (create sends it only when the user is created). temporary false: no required action at the first sign-in. userLabel names the
+       generation in Keycloak's credential list, and is what changes when generation is raised. */}}
+  {{- if and .generatedPassword .generatedPassword.enabled }}
+  {{- $obj := .name | default (include "kr.userObjName" (dict "realm" $v.realm.name "username" .username)) }}
+  {{- $plan := include "kr.generatedPasswordPlan" (dict "v" $v "user" . "obj" $obj) | fromYaml }}
+  credentials:
+    - type: password
+      temporary: false
+      applyOn: always
+      userLabel: {{ printf "generated, generation %d" (int $plan.generation) | quote }}
+      valueSecretRef:
+        name: {{ $plan.secret | quote }}
+        key: password
+  {{- end }}
 {{- $user := . }}
+{{- if and .generatedPassword .generatedPassword.enabled }}
+{{- $obj := .name | default (include "kr.userObjName" (dict "realm" $v.realm.name "username" .username)) }}
+{{- include "kr.generatedUserPassword" (dict "user" . "obj" $obj "plan" (include "kr.generatedPasswordPlan" (dict "v" $v "user" . "obj" $obj) | fromYaml) "root" $) }}
+{{- end }}
 {{- /* users[].groups: one GroupMembership per (user, group), authoritative and UNLIKE the user above NOT kept: a group removed
      from values deletes its membership (identity-lifecycle's controller then removes the user from the group in Keycloak),
      and so does an uninstall. spec.username and spec.group are immutable, so a changed group is a different object, which

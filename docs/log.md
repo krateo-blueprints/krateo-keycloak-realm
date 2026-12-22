@@ -17,6 +17,25 @@ timestamp: 2026-11-11T00:00:00Z
 
 **Upgrading.** All switches off, the render is the previous release's (`hack/check-second-factor.py`). Roll the switches one after the other, each after the previous one is Ready; back out in the opposite order.
 
+## Unreleased — `realm.accountTheme`
+
+**What.** A string value, `""` by default, rendered into the KeycloakRealm as `spec.accountTheme` only when non-empty (same as `loginTheme` and
+`emailTheme`), so Keycloak keeps its own value otherwise. The field exists only in keycloak-config-kog >= 0.28.0; an older CRD would prune it silently, so the render looks the installed CRD up and fails, naming the
+key and the fix. `helm template` cannot look anything up and renders it. The default render is unchanged. `hack/check-realm-themes.py` (lint) proves
+the default, the set value, the refusal where the CRD lacks the field, and that a CRD declaring it passes.
+
+## Unreleased — `users[].generatedPassword`: a password made in the cluster for an account a program signs in with
+
+**Why.** `users[]` renders no credentials (a person sets a password by mail), but a program's account (a monitoring check that signs in through the browser pages and only reads) has no mailbox and no person.
+
+**What.** `users[].generatedPassword` (`enabled` false by default, `length`, `generation`, `rotateEvery`, `secretName`) renders External Secrets' Password generators (one per character class), one `ExternalSecret` and `spec.credentials[]` on the `KeycloakUser` (a `valueSecretRef`, `applyOn: always`, `temporary: false`). The Secret (`<KeycloakUser name>-password` by default; keys `username` and `password`; label `krateo.io/generated-password`) is the one the consumer reads, and it keeps its name through rotations. The password satisfies `realm.passwordPolicy` (length and classes derived from it; at least one lower-case, one upper-case, one digit and one symbol are guaranteed, not likely; the render refuses what cannot be satisfied and says that `extra` is not checked apart from `maxLength(N)`). `rotateEvery` regenerates it by itself (at most half of `expireDays`); `generation` forces a new one. Details, what happens at expiry, for an account that already exists and when it is switched off: `docs/configuration.md`.
+
+**Upgrading.** Nothing renders differently with it off: the default render is byte for byte origin/main's (`hack/check-generated-password.py`), and an installation from chart 0.22.0's values upgrades without `--reuse-values` (the end-to-end test does it). New keys are declared in `values.schema.json` (closed: `additionalProperties: false`, bounds, no conditionals); the installer's closed schema needs the same node.
+
+**Checks.** `hack/check-generated-password.py` in lint (default render, the credential by reference, the five generators and every class's count over a matrix of policies, an `ExternalSecret` that depends on `generation` and `rotateEvery` only, every refusal); `hack/e2e/generated-password.sh` (`e2e-generated-password`): Keycloak 26.8.3, keycloak-config-kog 0.27.0, External Secrets 2.15.0, real browser and password-grant sign-ins before and after a rotation, an expired password, an account that already has one, the option switched off and on, and a search for any password in values, objects, events and logs with a positive control.
+
+**Not changed, and why.** The expired-password required action cannot be cleared by this chart (the KOG treats `requiredActions` as create-only), and the KOG re-sends the current Secret value on every update of the `KeycloakUser` (`applyOn` has only `always` and `create`): both are documented, and a KOG option that sends a credential only when its Secret changed would remove the second.
+
 ## Unreleased — `stepUpLadder.realmFlow`: the realm's sign-in flow records levels
 
 **Why.** Keycloak asks for the existing factor before a factor is added or removed when the sign-in flow records levels. With levels in the realm's own flow too, it does so whichever client the person came through.

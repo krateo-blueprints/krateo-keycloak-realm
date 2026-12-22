@@ -48,6 +48,10 @@ realm:
   # keycloak-config-kog >= 0.20.0, whose KeycloakRealm CRD declares it (an older one prunes it silently).
   loginTheme: ""
   emailTheme: ""
+  # The theme of the account console (where a person manages their own profile and password). "" renders nothing. Needs the
+  # keycloak-config-kog >= 0.28.0, whose KeycloakRealm declares accountTheme; the
+  # render fails, naming it, where the installed CRD does not.
+  accountTheme: ""
   enabled: true
   # Accounts are created only through an administrator-approved joiner flow, never by self-registration.
   registrationAllowed: false
@@ -290,6 +294,22 @@ users: []
 #                                 # re-enabling is outside this chart. Needs identityLifecycle.enabled, baseURL and identity-lifecycle's CRDs.
 #    groups:                      # required while sign-in is group-restricted; [] opts out (see above)
 #      - tenants
+#    generatedPassword:           # optional, OFF by default: a password made INSIDE the cluster for an account that a PROGRAM signs in with (a
+#                                 # monitoring check that reads through the browser pages): no mailbox, no person, nobody sees it. External Secrets
+#                                 # Operator generates it into the Secret <KeycloakUser object name>-password (keys username and password, label
+#                                 # krateo.io/generated-password=true, same namespace as the release) and the KeycloakUser applies it (credentials[],
+#                                 # temporary false: no required action at the first sign-in). It satisfies realm.passwordPolicy: length at least
+#                                 # max(32, minLength), at least one lower-case letter, one upper-case letter, one digit and one symbol (or the policy's
+#                                 # counts), guaranteed; the render refuses what cannot be satisfied. The policy's `extra` entries are NOT checked
+#                                 # except maxLength(N). Needs External Secrets Operator (external-secrets.io/v1 and its Password generator).
+#                                 # The account must carry what the realm's user profile requires (firstName, lastName, email), or the first sign-in
+#                                 # stops at an update-profile page. Refused with deactivated: true and with enabled: false.
+#      enabled: true             # default false
+#      length: 0                 # 0 = derived from the policy
+#      generation: 1             # raise it (never lower it) to set a NEW password in the same Secret. With realm.passwordPolicy.expireDays the password
+#                                # EXPIRES: raise generation BEFORE expireDays elapse and before the program next signs in after that, or use rotateEvery
+#      rotateEvery: ""           # e.g. 720h: regenerate by itself (at most two thirds of expireDays); the KOG pushes it within its 3 minute poll
+#      secretName: ""            # default <KeycloakUser object name>-password; unique per user
 
 # Upstream identity providers this realm brokers sign-in from (OIDC or SAML), declared as keycloak-config-kog
 # KeycloakIdentityProvider and KeycloakIdentityProviderMapper custom resources. Empty (the default) renders nothing, and

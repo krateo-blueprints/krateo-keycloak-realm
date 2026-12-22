@@ -50,6 +50,10 @@
         "emailTheme": {
           "type": "string"
         },
+        "accountTheme": {
+          "type": "string",
+          "maxLength": 128
+        },
         "enabled": {
           "type": "boolean"
         },
@@ -1266,7 +1270,7 @@
     },
     "users": {
       "type": "array",
-      "description": "Realm users this chart owns. No credentials: a user sets the first password via \"Forgot password?\".",
+      "description": "Realm users this chart owns. No credentials by default: a user sets the first password via \"Forgot password?\". generatedPassword opts one account (that a program uses) into a password generated in the cluster.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -1317,6 +1321,44 @@
             "items": {
               "type": "string",
               "minLength": 1
+            }
+          },
+          "generatedPassword": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "A password generated INSIDE the cluster for an account that a program signs in with (a monitoring check, a probe): no mailbox, no person. Off by default. External Secrets Operator generates it into a Secret (keys username and password) and the KeycloakUser applies it; nobody sees it. It satisfies realm.passwordPolicy (length and character classes derived from it; the render refuses what cannot be satisfied). With realm.passwordPolicy.expireDays the password EXPIRES: raise generation before that. See docs/configuration.md.",
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "default": false,
+                "description": "Render the generator, the ExternalSecret and the KeycloakUser credential. Refused together with deactivated: true or enabled: false."
+              },
+              "length": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1024,
+                "default": 0,
+                "description": "Characters. 0 derives it from realm.passwordPolicy (at least 32). Refused below minLength or the characters the policy's classes need, and above the realm's maximum (64, or the maxLength(N) entry of passwordPolicy.extra)."
+              },
+              "generation": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000,
+                "default": 1,
+                "description": "Raise it (never lower it) to set a NEW password: the Secret changes and the KOG applies it once. Needed before realm.passwordPolicy.expireDays elapses."
+              },
+              "secretName": {
+                "type": "string",
+                "maxLength": 253,
+                "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+                "description": "Name of the Secret the consumer reads (same namespace as the release). Default <KeycloakUser object name>-password. Unique per user."
+              },
+              "rotateEvery": {
+                "type": "string",
+                "maxLength": 32,
+                "pattern": "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$",
+                "description": "Regenerate the password at this interval (e.g. 720h): External Secrets writes a new one into the same Secret and the KOG pushes it to Keycloak at its next poll (3 minutes). Empty (the default) never regenerates it on its own. With realm.passwordPolicy.expireDays it must not exceed two thirds of it, so a failed rotation can be noticed."
+              }
             }
           }
         }
