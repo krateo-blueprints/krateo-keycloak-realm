@@ -433,6 +433,7 @@ cat >> $WK/fresh-values2.yaml <<'YAML'
 users:
   - username: hanna
     email: hanna@example.com
+    emailVerified: true
     firstName: Hanna
     lastName: Test
 YAML
