@@ -146,7 +146,7 @@ realm:
       - EXECUTE_ACTION_TOKEN_ERROR
       - UPDATE_CREDENTIAL
       - UPDATE_CREDENTIAL_ERROR
-      # A credential removed (a person's code app removed by an administrator, or by the person), and its failure.
+      # The person removed a credential of their own (a code app, for example), and its failure. An administrator's removal is an admin event (realm.adminEvents).
       - REMOVE_CREDENTIAL
       - REMOVE_CREDENTIAL_ERROR
       - VERIFY_EMAIL

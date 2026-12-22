@@ -21,7 +21,7 @@ Each is one `KeycloakAuthenticationExecution` that ADOPTS the existing built-in 
 
 **A lost code app.** With `disableOtpReset: true` a person who lost their code app cannot reset it by mail: an administrator removes it. Recommended together with `stepUpLadder`.
 
-**Events.** The default `realm.events.types` now also records `REMOVE_CREDENTIAL` and `REMOVE_CREDENTIAL_ERROR` (a code app removed). Set `realm.events.types` explicitly to keep a shorter list.
+**Events.** The default `realm.events.types` now also records `REMOVE_CREDENTIAL` and `REMOVE_CREDENTIAL_ERROR` (a person removes a code app of their own; an administrator's removal is in the admin events). Set `realm.events.types` explicitly to keep a shorter list.
 
 **Upgrading.** With both keys unset the render is byte-identical to 0.23.0 except for the two new default event types. `forceLogin: true` works with keycloak-config-kog 0.27.0; `forceLogin: false` after `true` needs a KOG that compares authenticator config values (krateo-blueprints/keycloak-provider-kog#158) and is refused at render against an older CRD.
 
