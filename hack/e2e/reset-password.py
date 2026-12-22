@@ -204,7 +204,7 @@ class Browser:
         self.n += 1
         if SHOTS:
             try:
-                self.page.screenshot(path="%s/%s-%02d-%s.png" % (SHOTS, self.tag, self.n, label))
+                self.page.screenshot(path="%s/%s-%02d-%s.png" % (SHOTS, self.tag, self.n, label), full_page=True)
             except Exception:
                 pass
 
@@ -282,7 +282,13 @@ def walk(br, user, pw, raw=None, steps=12, stop=("CALLBACK",)):
                 pg.fill("#totp", fresh(lambda: totp_b32(sec)))
                 if pg.locator("#userLabel").count():
                     pg.fill("#userLabel", "new-phone")
+                br.shot("totp-filled")
                 pg.click("#saveTOTPBtn")
+                br.settle()
+                if br.kind() == "totp-setup":
+                    errs = " ".join(t.strip() for t in pg.locator("[class*=alert], [class*=error], [role=alert], .kc-feedback-text").all_inner_texts() if t.strip())
+                    seen.append("totp-setup-error:" + errs[:120])
+                    br.shot("totp-error")
             elif k == "update-password":
                 break  # the caller sets the password
             elif k.startswith("page:"):
@@ -369,6 +375,11 @@ def forgot(realm, user, mode, empty):
     with sync_playwright() as p:
         a = Browser(p, "%s-%s-mail" % (realm, user))
         a.goto(auth_url(realm))
+        try:
+            a.page.wait_for_selector("#username", timeout=30000)
+        except Exception:
+            a.goto(auth_url(realm))
+        a.shot("signin")
         forgot_link = a.page.get_by_text(re.compile(r"forgot", re.I))
         check(forgot_link.count() > 0, "%s: the sign-in page offers Forgot password?" % user)
         forgot_link.first.click()
