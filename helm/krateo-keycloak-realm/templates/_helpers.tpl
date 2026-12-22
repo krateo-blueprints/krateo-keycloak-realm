@@ -1512,7 +1512,7 @@ Args: flow (alias), t (name prefix), ordinary (bool). Returns a JSON list of ste
 {{- $c := printf "%s-loa1-2fa" $F -}}
 {{- $s = append $s (dict "n" (printf "%s-2fa" $t) "flow" (printf "%s-loa1" $F) "sub" $c "req" "CONDITIONAL" "prio" (ternary 40 30 (default false $sf.block))) -}}
 {{- if $sf.block -}}
-{{- $s = append $s (dict "n" (printf "%s-2fa-grp" $t) "flow" $c "provider" "conditional-user-attribute" "req" "REQUIRED" "prio" 5 "config" (include "kr.sfGroupCond" (dict "v" $sf.v "not" true) | fromJson)) -}}
+{{- $s = append $s (dict "n" (printf "%s-2fa-grp" $t) "flow" $c "provider" "conditional-user-attribute" "req" "REQUIRED" "prio" 5 "del" true "config" (include "kr.sfGroupCond" (dict "v" $sf.v "not" true) | fromJson)) -}}
 {{- end -}}
 {{- $s = append $s (dict "n" (printf "%s-2fa-conf" $t) "flow" $c "provider" "conditional-user-configured" "req" "REQUIRED" "prio" 10) -}}
 {{- $o2 := dict "n" (printf "%s-2fa-otp" $t) "flow" $c "provider" "auth-otp-form" "req" "ALTERNATIVE" "prio" 20 -}}
@@ -1562,7 +1562,12 @@ metadata:
   labels:
     {{- include "kr.labels" .root | nindent 4 }}
   annotations:
+    {{- if $st.del }}
+    {{- /* the steps of the second factor block: removing them (switch secondFactor.enabled off) takes them out of the flow, whatever deletionPolicy says; they would otherwise keep asking for the factor */}}
+    krateo.io/deletion-policy: delete
+    {{- else }}
     {{- include "kr.deletionPolicy" .root | nindent 4 }}
+    {{- end }}
 spec:
   {{- include "kr.configurationRef" .root | nindent 2 }}
   realm: {{ .v.realm.name | quote }}
@@ -1678,6 +1683,7 @@ Args: v, flow, t, prio, age, extra (a list of {n, provider, config}: more REQUIR
 {{- $p = add $p 1 -}}
 {{- end -}}
 {{- $s = concat $s (include "kr.lvHaveSetup" (dict "flow" $b "t" (printf "%s-b" .t) "age" .age) | fromJsonArray) -}}
+{{- range $st := $s -}}{{- $_ := set $st "del" true -}}{{- end -}}
 {{- $s | toJson -}}
 {{- end -}}
 

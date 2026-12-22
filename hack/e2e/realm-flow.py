@@ -368,6 +368,14 @@ def cmd_sf(phase):
     """secondFactor rows: phase off | amr | oidc | on (the state of the three switches); fresh people in every row, members of the group `admins` where named."""
     listen()
     gid = api("GET", "/group-by-path/admins")["id"]
+    # rf-app is this run's own client, not one the chart owns (the chart puts the amr mapper on the clients it renders an OIDCConfig for): it gets the
+    # mapper from the run, as a deployer's own client would, while the amr switch is on, and loses it when the switch is backed out.
+    app = api("GET", "/clients?clientId=" + APPC)[0]
+    have = [m for m in app.get("protocolMappers") or [] if m["protocolMapper"] == "oidc-amr-mapper"]
+    if phase in ("amr", "oidc", "on") and not have:
+        api("POST", "/clients/%s/protocol-mappers/models" % app["id"], {"name": "amr", "protocol": "openid-connect", "protocolMapper": "oidc-amr-mapper", "config": {"id.token.claim": "true", "access.token.claim": "true", "introspection.token.claim": "true"}})
+    if phase == "off":
+        for m in have: api("DELETE", "/clients/%s/protocol-mappers/models/%s" % (app["id"], m["id"]))
     if not api("GET", "/clients?clientId=sf-direct"):
         api("POST", "/clients", {"clientId": "sf-direct", "enabled": True, "publicClient": True, "standardFlowEnabled": False, "directAccessGrantsEnabled": True})
     def person(app, member):

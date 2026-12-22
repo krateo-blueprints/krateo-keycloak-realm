@@ -203,6 +203,20 @@ def groups_mappers(ds):
                   for m in (d["spec"].get("protocolMappers") or []) if m.get("protocolMapper") == "oidc-group-membership-mapper")
 
 
+def block_deleted(ds, label):
+    """The steps of the block (and the not-member condition of the ordinary two-factor step) are deleted in Keycloak when they leave the render, whatever
+    deletionPolicy says; every other step follows deletionPolicy (orphan by default)."""
+    import re
+    for d in ds:
+        if d["kind"] != "KeycloakAuthenticationExecution" or d["spec"]["flowAlias"].endswith("-direct") or "-pbl-" in d["spec"]["flowAlias"]:
+            continue
+        n = d["metadata"]["name"]
+        want = "delete" if re.search(r"-(block|2fa-grp|b-(have|setup))", n) else "orphan"
+        got = (d["metadata"].get("annotations") or {}).get("krateo.io/deletion-policy")
+        if got != want:
+            errors.append(f"{label}: {n}: deletion policy {got}, expected {want}")
+
+
 def main():
     LAD = {"realm": ON["realm"], "stepUpLadder": ON["stepUpLadder"]}
     # layers: all off, then switch 1, then 1 and 2: the same objects each time, only configs and the OIDCConfig block differ
@@ -243,6 +257,7 @@ def main():
     if len(byk["OIDCConfig"]) < 1:
         errors.append("no OIDCConfig rendered")
     amr_mappers(ds, True, "all switches on")
+    block_deleted(ds, "all switches on")
     # with a public client's own OIDCConfig the block is there too
     pc = docs(merge(ON, {"publicClients": [{"clientId": "cli", "redirectUris": ["http://127.0.0.1/cb"], "oidcConfig": {"enabled": True, "name": "cli", "redirectURI": "http://127.0.0.1/cb"}}]}))
     if len([d for d in pc if d["kind"] == "OIDCConfig"]) != 2:
@@ -293,6 +308,8 @@ def main():
         if on:
             check(pd)
         amr_mappers(pd, on, label)
+        if on:
+            block_deleted(pd, label)
         caught = len(errors) > before
         del errors[before:]
         if not caught:
@@ -301,6 +318,7 @@ def main():
     mutant("a wrong waitFor on the direct grant binding", "templates/secondfactor.yaml", '(dict "steps" $dg)', '(dict "steps" (list))')
     mutant("a second browser binding", "templates/secondfactor.yaml", "  type: directGrant\n", "  type: browser\n")
     mutant("no amr mapper", "templates/_helpers.tpl", '{{- include "kr.amrMapper" . | nindent 2 }}', "")
+    mutant("a block step that follows deletionPolicy", "templates/_helpers.tpl", '"prio" 5 "del" true', '"prio" 5')
     mutant("an amr mapper with the switch off", "templates/client.yaml", '(and $v.secondFactor.amr.enabled $v.oidcConfig.enabled)', "true", values=merge(ON, {"secondFactor": {"amr": {"enabled": False}, "oidcConfig": {"enabled": False}, "enabled": False}}), on=False)
     if errors:
         for e in errors:
