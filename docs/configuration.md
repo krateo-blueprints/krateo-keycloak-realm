@@ -104,7 +104,7 @@ without the key (`hack/check-generated-password.py` compares against origin/main
 | key | default | meaning |
 |---|---|---|
 | `enabled` | `false` | renders the generators, one `ExternalSecret`, and `spec.credentials[]` on the `KeycloakUser` (`type: password`, `valueSecretRef`, `temporary: false`, `applyOn: always`): no required action at the first sign-in. Refused with `deactivated: true` and with `enabled: false` (an account that signs in nowhere), and when the External Secrets kinds (`external-secrets.io/v1` ExternalSecret and its `Password` generator) are not served |
-| `length` | `0` | `0` derives it: at least 24, and at least `realm.passwordPolicy.minLength` plus one. Refused below `minLength`, not above the characters the classes need, and above the realm's maximum (64, Keycloak's default, or the `maxLength(N)` entry of `realm.passwordPolicy.extra`) |
+| `length` | `0` | `0` derives it: at least 24, at least `realm.passwordPolicy.minLength`, and more than the characters the policy's classes need. Refused below `minLength`, not above the characters the classes need, and above the realm's maximum (64, Keycloak's default, or the `maxLength(N)` entry of `realm.passwordPolicy.extra`) |
 | `generation` | `1` | raise it (never lower it) to set a **new** password, see "Rotation and expiry" |
 | `rotateEvery` | `""` | e.g. `720h`: the password is regenerated at that interval without anyone running anything. Refused above half of `realm.passwordPolicy.expireDays` |
 | `secretName` | `<KeycloakUser object name>-password` | the Secret the consumer reads. Unique per user |
@@ -124,8 +124,8 @@ a blacklist, any entry other than `maxLength(N)`): a password that breaks one is
 
 **The account must be complete.** The realm's user profile makes `firstName`, `lastName` and `email` required: an account declared without them signs in with
 the right password and then stops at an update-profile page, which a program cannot answer (recorded by the end-to-end test). Declare all three, with
-`emailVerified: true` while `realm.verifyEmail` is on. A person's e-mail flow ("Forgot password?") still works on such an account if it has an address;
-the generated password does not block it, but a password a person sets this way is replaced at the next rotation.
+`emailVerified: true` while `realm.verifyEmail` is on. The e-mail flow ("Forgot password?") is not refused for an account that has an address (the render cannot know whether a person also uses it): it and the generated password write the
+account's one password, so the last of the two wins, and the next rotation replaces what a person set. Give an account a program uses no mailbox people can reach.
 
 ### Rotation and expiry
 
@@ -150,8 +150,8 @@ user. A program cannot answer, so **the render does not promise a password that 
   policy refuses ("must not equal any of last N passwords"), repeatedly, and the change is not applied. Raise `generation` with the change.
 - **An upgrade of the chart does not change the password.** The `ExternalSecret` depends on the user, the Secret name, `generation` and `rotateEvery` only
   (no chart version, no policy value): External Secrets regenerates when its spec changes, and a password that Keycloak was not given would lock the account.
-  A policy change (`minLength`, the classes, `expireDays`) takes effect at the next generation. Changing `secretName` or `rotateEvery` regenerates the
-  password (the KOG then pushes it).
+  A policy change (`minLength`, the classes, `expireDays`) takes effect at the next generation. Changing `secretName` regenerates the password into the
+  new Secret (a changed `valueSecretRef.name` is pushed at once, measured on a fixture user); changing `rotateEvery` changes the `ExternalSecret`, so it regenerates too.
 
 ### An account that already exists
 
@@ -162,6 +162,7 @@ in). Raise `generation` once (to 2): the update sends the generated password, an
 ### Switching it off, uninstalling
 
 The Secret, the `ExternalSecret` and the generators are **not kept**: they live only as long as the option is on (no `helm.sh/resource-policy: keep`; a kept Secret would
-hold a credential nobody maintains). Removing the option (or the release) leaves the password in Keycloak as it is, still valid and now known to nobody, and
-the `KeycloakUser` stays (its existing keep policy) without credentials. Switching it on again at the same `generation` generates a **different** password and
-the KOG does not push a Secret it sees for the first time unless the generation is higher than any used before: raise `generation` when you re-enable it.
+hold a credential nobody maintains). Removing the option (or the release) leaves the password in Keycloak as it is, still valid and now known to nobody (measured:
+it still signs in), and the `KeycloakUser` stays (its existing keep policy) without `credentials`. Switching the option on again generates a **new** password, and the
+KOG sends it when the credential returns to the `KeycloakUser` (measured: it signs in within 200 s and the previous one is refused); a higher `generation` is not needed
+then, though it does no harm.
