@@ -326,6 +326,13 @@ acc() { timeout 1500 python3 -I -u $HERE/user-deactivated.py "$1" 2>&1 | tee -a 
 
 if hardened; then
 step "the hardened realm's settings, read back from Keycloak and the cluster (a difference stops the run)"
+# The flows are bound only once every step is there (spec.waitFor), which takes minutes on a fresh realm: wait for the bindings and the steps,
+# each Ready, and for at least one realm binding and two client bindings, so that an empty list never counts as ready.
+flows_ready() { kc -n $NS get keycloakrealmflowbindings.keycloak.ogen.krateo.io,keycloakclientflowbindings.keycloak.ogen.krateo.io,keycloakauthenticationflows.keycloak.ogen.krateo.io,keycloakauthenticationexecutions.keycloak.ogen.krateo.io -o json | jq -e '
+  [.items[] | {k: .kind, r: ([.status.conditions[]? | select(.type == "Ready") | .status] | first)}]
+  | (map(select(.k == "KeycloakRealmFlowBinding")) | length) >= 1 and (map(select(.k == "KeycloakClientFlowBinding")) | length) >= 2 and all(.[]; .r == "True")' >/dev/null 2>&1; }
+F0=$(date +%s)
+waitfor 120 flows_ready && pass "every flow, step and flow binding is Ready ($(( $(date +%s) - F0 )) s)" || { fail "flows and bindings not Ready after 600 s"; kc -n $NS get keycloakrealmflowbindings,keycloakclientflowbindings,keycloakauthenticationexecutions -o wide | tail -45; exit 1; }
 acc hardset; [ "$FAILS" = 0 ] || { echo "a setting is not what was asked for: stopping"; exit 1; }
 fi
 step "both users sign in"
