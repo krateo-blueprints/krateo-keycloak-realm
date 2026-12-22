@@ -70,12 +70,19 @@ jobs:
           # stepUpLadder (opt-in): off renders nothing; on renders the portal's browser flow, its nine executions, the client
           # flow binding and CONFIGURE_TOTP, and refuses what would leave the second factor unasked.
           python3 hack/check-stepup-ladder.py
+          # stepUpLadder.realmFlow (opt-in): off renders what main renders; on renders the realm and portal flows with levels (code or key at level 2),
+          # one realm binding whose waitFor equals the rendered tree, and the unused credential actions disabled.
+          python3 hack/check-realm-flow.py
           # publicClients[] (opt-in): an empty list renders the same as none (a difference from origin/main is shown as a notice); an entry renders a public PKCE client with the portal's flags,
           # scopes and mappers (one helper), an optional ladder binding and an authn OIDCConfig valid against authn-crds 0.63.0; every refusal fires.
           python3 hack/check-public-clients.py
           # users[].deactivated (opt-in): false renders the same as absent (a difference from origin/main is shown as a notice); a deactivated user renders an unchanged KeycloakUser, no GroupMembership and
           # one UserLifecycle derived from identityLifecycle, valid against identity-lifecycle's CRD; every refusal fires.
           python3 hack/check-user-deactivated.py
+          # users[].generatedPassword (opt-in): the default render equals origin/main's; the option renders one credential by reference, one ExternalSecret
+          # (OnChange) over five generators that guarantee every character class of realm.passwordPolicy; the ExternalSecret changes with generation ONLY
+          # (a policy, chart-version or user change would regenerate a password Keycloak was not given); every refusal fires with its message.
+          python3 hack/check-generated-password.py
           # Keycloak stores any event type name and records nothing for an unknown one (0.2.0/0.3.0
           # shipped two). Every enabled type must be in the pinned Keycloak EventType list.
           python3 hack/check-event-types.py

@@ -1,0 +1,86 @@
+name: e2e-realm-flow
+
+# Kind end-to-end of stepUpLadder.realmFlow and stepUpLadder.realmFlowSecurityKeys with real browser sign-ins (hack/e2e/realm-flow.sh): the realm's browser flow
+# with levels, the portal's flow with levels, the factor changes asked for the existing factor through three clients, REST removals refused, plain sign-ins,
+# the switch (and back) while sign-ins run, sessions open before the switch, a second client bound to the old flow, and security keys behind their own value.
+# Starts from the published charts 0.22.0 and 0.24.0 (matrix), the second with keycloak-config-kog 0.27.0 upgraded in place. keycloak-config-kog is packaged from a git ref of the public repository because the
+# flow binding kinds need `waitFor` (KOG_REF; set it to the release tag once it is published and the ref is no longer needed).
+# No secrets: Keycloak runs in the cluster and every credential is generated inside it.
+on:
+  pull_request:
+    paths:
+      - "helm/krateo-keycloak-realm/**"
+      - "hack/e2e/realm-flow.sh"
+      - "hack/e2e/realm-flow.py"
+      - "hack/check-old-flow-clients.py"
+      - "hack/e2e/fixtures/postgres.yaml"
+      - ".github/workflows/e2e-realm-flow.yaml"
+  workflow_dispatch:
+    inputs:
+      kog_ref:
+        description: "git ref of krateo-blueprints/keycloak-provider-kog to package (waitFor on both flow binding kinds)"
+        default: "feat/realm-flow-binding"
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: from ${{ matrix.base }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - base: "0.22.0"
+            oasgen: "1.17.0"
+            authn: "0.74.0"
+            snowplow: "1.12.93"
+            kog_base: ""
+          # the versions of a current platform: keycloak-config-kog is upgraded in place first, then this chart, while sign-ins run
+          - base: "0.24.0"
+            oasgen: "1.18.0"
+            authn: "0.81.0"
+            snowplow: "1.12.96"
+            kog_base: "0.27.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      # Installs the kind binary only; the script creates its own cluster with an explicit kubeconfig.
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: End-to-end
+        timeout-minutes: 60
+        env:
+          OUT: ${{ runner.temp }}/out
+          BASE_CHART: ${{ matrix.base }}
+          KOG_REF: ${{ inputs.kog_ref || 'feat/realm-flow-binding' }}
+          KOG_BASE: ${{ matrix.kog_base }}
+          OASGEN_VERSION: ${{ matrix.oasgen }}
+          AUTHN_VERSION: ${{ matrix.authn }}
+          SNOWPLOW_VERSION: ${{ matrix.snowplow }}
+        run: hack/e2e/realm-flow.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
+
+      - name: Summary (verdicts only)
+        if: always()
+        run: |
+          {
+            echo '### realm flow end-to-end, from ${{ matrix.base }}'
+            echo '```'
+            grep -hE '^(PASS|FAIL|INFO)|^count |^switch window' "$RUNNER_TEMP/e2e.log" || echo "no verdicts"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-realm-flow-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn

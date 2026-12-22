@@ -158,7 +158,20 @@ satisfied by the password. Args: v, path, acrValues. */ -}}
 
 {{- define "kr.check" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
+{{- /* users[].generatedPassword is for an account that signs in: refused first, so this is the message a leaver or a disabled account gets. */ -}}
+{{- range $v.users -}}
+{{- if and .generatedPassword .generatedPassword.enabled -}}
+{{- $at := printf "users[%s].generatedPassword" .username -}}
+{{- if .deactivated -}}
+{{- fail (printf "%s.enabled with users[%s].deactivated: a deactivated account is switched off and signs in nowhere, so a password for it is never used. Remove one of the two" $at .username) -}}
+{{- end -}}
+{{- if and (hasKey . "enabled") (not .enabled) -}}
+{{- fail (printf "%s.enabled with users[%s].enabled: false: the account is created disabled and signs in nowhere, so a password for it is never used. Remove one of the two" $at .username) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- include "kr.checkIdentityProviders" . -}}
+{{- include "kr.checkRealmFlow" . -}}
 {{- include "kr.checkGroupChildren" . -}}
 {{- /* users[].groups renders one identity-lifecycle GroupMembership per (user, group). Every precondition fails the render,
 naming the key: a skipped membership would leave a persona without the group and nothing would say so. Only when at least
@@ -222,6 +235,27 @@ touched (the KOG treats it as create-only; the UserLifecycle is the only thing t
 {{- $ulApi := "identity.krateo.io/v1alpha1/UserLifecycle" -}}
 {{- if not ($.Capabilities.APIVersions.Has $ulApi) -}}
 {{- fail (printf "users[].deactivated needs the kind %s, which this cluster does not serve: install identity-lifecycle (its CRDs chart) first. For an offline render (helm template) pass --api-versions %s" $ulApi $ulApi) -}}
+{{- end -}}
+{{- end -}}
+{{- /* users[].generatedPassword: a password made inside the cluster for an account a PROGRAM signs in with. Every refusal names the key.
+The plan helper checks the password against realm.passwordPolicy (length and character classes). */ -}}
+{{- $genSecrets := dict -}}
+{{- range $v.users -}}
+{{- if and .generatedPassword .generatedPassword.enabled -}}
+{{- $at := printf "users[%s].generatedPassword" .username -}}
+{{- $obj := .name | default (include "kr.userObjName" (dict "realm" $v.realm.name "username" .username)) -}}
+{{- $plan := include "kr.generatedPasswordPlan" (dict "v" $v "user" . "obj" $obj) | fromYaml -}}
+{{- if hasKey $genSecrets $plan.secret -}}
+{{- fail (printf "%s.secretName %q is also the Secret of users[%s]: two accounts would write one Secret. Give each its own" $at $plan.secret (get $genSecrets $plan.secret)) -}}
+{{- end -}}
+{{- $_ := set $genSecrets $plan.secret .username -}}
+{{- end -}}
+{{- end -}}
+{{- if $genSecrets -}}
+{{- range $api := list "external-secrets.io/v1/ExternalSecret" "generators.external-secrets.io/v1alpha1/Password" -}}
+{{- if not ($.Capabilities.APIVersions.Has $api) -}}
+{{- fail (printf "users[].generatedPassword (set on %s) needs the kind %s, which this cluster does not serve: install the External Secrets Operator (a release serving external-secrets.io/v1 and its Password generator) first. For an offline render (helm template) pass --api-versions %s" (values $genSecrets | sortAlpha | join ", ") $api $api) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if $withGroups -}}
@@ -540,6 +574,174 @@ spec:
           apiVersion: generators.external-secrets.io/v1alpha1
           kind: Password
           name: {{ .obj }}-secret
+{{- end -}}
+
+{{- /* users[].generatedPassword: what the password must look like, derived from realm.passwordPolicy, as the YAML of a dict
+(length, lower, upper, digits, symbols, body, maxLength, expireDays, generation, secret). Fails the render, naming the key,
+for what cannot be satisfied. Input: dict v (the effective values), user (the users[] entry), obj (the KeycloakUser object name).
+What it reads: minLength, upperCase, lowerCase, digits, specialChars, and `maxLength(N)` from realm.passwordPolicy.extra. notUsername,
+notEmail and history hold for a random password (a collision has a probability of about 2^-140). What it cannot read: any other entry of
+`extra` (regexPattern, passwordBlacklist, ...): the render does not check them (docs/configuration.md says so). */ -}}
+{{- define "kr.generatedPasswordPlan" -}}
+{{- $v := .v -}}
+{{- $u := .user -}}
+{{- $gp := $u.generatedPassword -}}
+{{- $at := printf "users[%s].generatedPassword" $u.username -}}
+{{- $pp := $v.realm.passwordPolicy | default dict -}}
+{{- $minLen := int ($pp.minLength | default 0) -}}
+{{- $lower := max 1 (int ($pp.lowerCase | default 0)) -}}
+{{- $upper := max 1 (int ($pp.upperCase | default 0)) -}}
+{{- $digits := max 1 (int ($pp.digits | default 0)) -}}
+{{- $symbols := max 1 (int ($pp.specialChars | default 0)) -}}
+{{- /* Keycloak refuses a password longer than 64 characters unless realm.passwordPolicy sets maxLength(N) (its own default). */ -}}
+{{- $maxLen := 64 -}}
+{{- range ($pp.extra | default list) -}}
+{{- $m := regexFindAll "^\\s*maxLength\\(\\s*([0-9]+)\\s*\\)\\s*$" (toString .) 1 -}}
+{{- if $m -}}{{- $maxLen = int (regexReplaceAll "[^0-9]" (index $m 0) "") -}}{{- end -}}
+{{- end -}}
+{{- $need := add $lower $upper $digits $symbols -}}
+{{- $floor := max $minLen (add $need 1) -}}
+{{- if gt $floor $maxLen -}}
+{{- fail (printf "%s: realm.passwordPolicy asks for at least %d characters (minLength %d; the character classes need %d plus one free character, with at least one lower-case letter, one upper-case letter, one digit and one symbol in every generated password) but allows at most %d: no password can satisfy it. Fix: lower realm.passwordPolicy.minLength or the class counts, or raise the maxLength(N) entry of realm.passwordPolicy.extra" $at $floor $minLen $need $maxLen) -}}
+{{- end -}}
+{{- $length := int ($gp.length | default 0) -}}
+{{- if eq $length 0 -}}{{- $length = min (max 32 $floor) $maxLen -}}{{- end -}}
+{{- if lt $length $minLen -}}
+{{- fail (printf "%s.length (%d) is below realm.passwordPolicy.minLength (%d): Keycloak would refuse the password. Raise length or leave it unset (0 derives it from the policy)" $at $length $minLen) -}}
+{{- end -}}
+{{- if le $length $need -}}
+{{- fail (printf "%s.length (%d) must exceed %d, the characters the policy's classes need (lowerCase %d, upperCase %d, digits %d, specialChars %d; every generated password carries at least one lower-case letter, one upper-case letter, one digit and one symbol, plus one free character). Raise length or leave it unset" $at $length $need $lower $upper $digits $symbols) -}}
+{{- end -}}
+{{- if gt $length $maxLen -}}
+{{- fail (printf "%s.length (%d) is above the longest password this realm accepts (%d: Keycloak's default of 64, or the maxLength(N) entry of realm.passwordPolicy.extra). Lower length or leave it unset" $at $length $maxLen) -}}
+{{- end -}}
+{{- /* rotateEvery: ESO regenerates the password at that interval (refreshPolicy Periodic) and the KOG pushes the changed Secret to Keycloak at its next
+poll (3 minutes), so a password that expires is replaced before it does. At most two thirds of expireDays: the last third is the time to notice a failed rotation. */ -}}
+{{- $rot := 0 -}}
+{{- if $gp.rotateEvery -}}
+{{- $rot = int (include "kr.durationSeconds" $gp.rotateEvery) -}}
+{{- if lt $rot 60 -}}{{- fail (printf "%s.rotateEvery (%s) is below one minute" $at $gp.rotateEvery) -}}{{- end -}}
+{{- $exp := mul (int ($pp.expireDays | default 0)) 86400 -}}
+{{- if and (gt $exp 0) (gt (mul $rot 3) (mul $exp 2)) -}}
+{{- fail (printf "%s.rotateEvery (%s) is more than two thirds of realm.passwordPolicy.expireDays (%d days): too little time left to notice a failed rotation. Use at most %s" $at $gp.rotateEvery (int $pp.expireDays) (printf "%dh" (div (mul (int $exp) 2) 10800))) -}}
+{{- end -}}
+{{- end -}}
+{{- $gen := int ($gp.generation | default 1) -}}
+{{- if lt $gen 1 -}}{{- fail (printf "%s.generation must be 1 or more (it is raised to rotate the password, never lowered)" $at) -}}{{- end -}}
+length: {{ $length }}
+lower: {{ $lower }}
+upper: {{ $upper }}
+digits: {{ $digits }}
+symbols: {{ $symbols }}
+body: {{ sub $length $need }}
+maxLength: {{ $maxLen }}
+expireDays: {{ int ($pp.expireDays | default 0) }}
+rotateEvery: {{ $gp.rotateEvery | default "" | quote }}
+rotateSeconds: {{ $rot }}
+generation: {{ $gen }}
+secret: {{ $gp.secretName | default (printf "%s-password" .obj) | quote }}
+{{- end -}}
+
+{{- /* A user's generated password, made INSIDE the cluster by External Secrets Operator and held by nobody: one Password generator per
+piece, and ONE ExternalSecret whose template joins them into the Secret (keys username and password). Why pieces: ESO's Password
+generator (go-password, ESO 2.15.0 generators/v1/password) places EXACTLY `digits` digits and `symbols` symbols but draws every other
+character from the lower and upper letters at random, so upper and lower case are only likely, never guaranteed. Each class a policy can
+require therefore has a generator of exactly its count, and the upper-case piece is lower-case text through the template's upper(): the
+password holds at least the required count of each class by construction, not by chance.
+The generators are named by `generation`: raising it points the ExternalSecret at NEW generators and (refreshPolicy OnChange) ESO writes
+the new password into the SAME Secret. Nothing here is kept: the Secret goes with its ExternalSecret when the option is switched off or the
+release removed. Everything in the ExternalSecret's spec, labels and annotations is a function of the user, the Secret name and `generation` ONLY (no chart
+version, no policy value, and every one of the five pieces is always present): with OnChange ESO regenerates whenever the ExternalSecret changes, and a new password that Keycloak was not
+given locks the account. The policy's values (expireDays, lengths) therefore live on the KeycloakUser's annotations and in the generators,
+which ESO does not watch: a policy change takes effect at the next generation.
+Args: user, obj, plan (kr.generatedPasswordPlan, as a dict), root (the top context). */ -}}
+{{- define "kr.generatedUserPassword" -}}
+{{- $p := .plan -}}
+{{- $g := printf "%s-pw-g%d" .obj (int $p.generation) -}}
+{{- $pieces := list -}}
+{{- $pieces = append $pieces (dict "k" "body" "length" $p.body "digits" (div (int $p.body) 4) "symbols" 0 "noUpper" false) -}}
+{{- $pieces = append $pieces (dict "k" "lower" "length" $p.lower "digits" 0 "symbols" 0 "noUpper" true) -}}
+{{- $pieces = append $pieces (dict "k" "upper" "length" $p.upper "digits" 0 "symbols" 0 "noUpper" true) -}}
+{{- $pieces = append $pieces (dict "k" "digit" "length" $p.digits "digits" $p.digits "symbols" 0 "noUpper" true) -}}
+{{- $pieces = append $pieces (dict "k" "symbol" "length" $p.symbols "digits" 0 "symbols" $p.symbols "noUpper" true) -}}
+{{- $expr := "" -}}
+{{- range $pc := $pieces -}}{{- $expr = printf "%s{{ .%s%s }}" $expr $pc.k (ternary " | upper" "" (eq $pc.k "upper")) -}}{{- end -}}
+{{- range $pc := $pieces }}
+---
+# One piece of {{ $.user.username }}'s generated password (generation {{ $p.generation }}). It goes with the ExternalSecret below.
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: Password
+metadata:
+  name: {{ $g }}-{{ $pc.k }}
+  namespace: {{ $.root.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $.root | nindent 4 }}
+spec:
+  length: {{ $pc.length }}
+  digits: {{ $pc.digits }}
+  symbols: {{ $pc.symbols }}
+  noUpper: {{ $pc.noUpper }}
+  allowRepeat: true
+  {{- if gt (int $pc.symbols) 0 }}
+  symbolCharacters: "-_."
+  {{- end }}
+{{- end }}
+---
+# The password of the account {{ .user.username }}, generated inside the cluster and written into the Secret {{ $p.secret }} (keys username and
+# password). Nobody sets or sees it. The KeycloakUser's credentials apply it to Keycloak when generation changes (and on create).
+{{- if gt (int $p.rotateSeconds) 0 }}
+# It is REGENERATED every {{ $p.rotateEvery }} (users[].generatedPassword.rotateEvery): the KOG pushes each new password to Keycloak at its next poll
+# (3 minutes). {{- if gt (int $p.expireDays) 0 }} realm.passwordPolicy.expireDays is {{ $p.expireDays }}, so it is always replaced long before it expires.{{- end }}
+{{- else if gt (int $p.expireDays) 0 }}
+# IT EXPIRES: realm.passwordPolicy.expireDays is {{ $p.expireDays }}, so Keycloak demands a new password {{ $p.expireDays }} days after the last one was set,
+# and a program that cannot answer is locked out. Raise users[].generatedPassword.generation within {{ $p.expireDays }} days of the last change
+# (this chart cannot do it by itself).
+{{- else }}
+# It does not expire (realm.passwordPolicy.expireDays is unset).
+{{- end }}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ .obj }}-pw
+  namespace: {{ .root.Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: krateo-keycloak-realm
+    app.kubernetes.io/instance: {{ .root.Release.Name | quote }}
+    app.kubernetes.io/managed-by: {{ .root.Release.Service | quote }}
+spec:
+  {{- if gt (int $p.rotateSeconds) 0 }}
+  refreshPolicy: Periodic
+  refreshInterval: {{ $p.rotateEvery | quote }}
+  {{- else }}
+  refreshPolicy: OnChange
+  {{- end }}
+  target:
+    name: {{ $p.secret }}
+    creationPolicy: Owner
+    template:
+      metadata:
+        labels:
+          krateo.io/generated-password: "true"
+          app.kubernetes.io/name: krateo-keycloak-realm
+          app.kubernetes.io/instance: {{ .root.Release.Name | quote }}
+        annotations:
+          krateo.io/generated-password-username: {{ .user.username | quote }}
+          krateo.io/generated-password-generation: {{ $p.generation | quote }}
+      data:
+        username: {{ .user.username | quote }}
+        password: {{ $expr | quote }}
+  dataFrom:
+    {{- range $pc := $pieces }}
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: Password
+          name: {{ $g }}-{{ $pc.k }}
+      rewrite:
+        - regexp:
+            source: "^password$"
+            target: {{ $pc.k | quote }}
+    {{- end }}
 {{- end -}}
 
 {{- /* The `mcp` client scope's id: deterministic (a UUIDv5-shaped digest of the realm name), so its mappers
@@ -1237,4 +1439,149 @@ spec:
   clientId: {{ $il.clientId | quote }}
   clientScope: {{ $scope | quote }}
 {{- end }}
+{{- end -}}
+
+{{- /* ---- stepUpLadder.realmFlow: the realm's sign-in flow records levels (see docs/realm-flow.md). One set of helpers builds every flow, so the realm's and the portal's cannot drift. ---- */ -}}
+
+{{- /* The effective alias of the portal's step-up flow: the flow of stepUpLadder.flowAlias, or, with realmFlow, its levels version <flowAlias>-levels (a NEW flow: the existing one is left as it is and unbound, because
+a step cannot be turned into a sub-flow in place). Every client binding of the ladder reads it from here. */ -}}
+{{- define "kr.ladderAlias" -}}
+{{- $v := include "kr.values" . | fromYaml -}}
+{{- if $v.stepUpLadder.realmFlow -}}{{ printf "%s-levels" $v.stepUpLadder.flowAlias }}{{- else -}}{{ $v.stepUpLadder.flowAlias }}{{- end -}}
+{{- end -}}
+
+{{- /* Level 2: "code or key", with the set-up of a code app when the person has neither. A CONDITIONAL "have" sub-flow (a factor is configured: code OR key) and a CONDITIONAL "setup" sub-flow that runs only when "have" did not.
+Args: flow (parent flow alias), t (name prefix). Returns a JSON list of steps. */ -}}
+{{- define "kr.lvHaveSetup" -}}
+{{- $f := .flow -}}{{- $t := .t -}}{{- $have := printf "%s-have" $f -}}{{- $setup := printf "%s-setup" $f -}}
+{{- $s := list -}}
+{{- $s = append $s (dict "n" (printf "%s-have" $t) "flow" $f "sub" $have "req" "CONDITIONAL" "prio" 20) -}}
+{{- $s = append $s (dict "n" (printf "%s-have-conf" $t) "flow" $have "provider" "conditional-user-configured" "req" "REQUIRED" "prio" 10) -}}
+{{- $s = append $s (dict "n" (printf "%s-have-otp" $t) "flow" $have "provider" "auth-otp-form" "req" "ALTERNATIVE" "prio" 20) -}}
+{{- $s = append $s (dict "n" (printf "%s-have-key" $t) "flow" $have "provider" "webauthn-authenticator" "req" "ALTERNATIVE" "prio" 30) -}}
+{{- $s = append $s (dict "n" (printf "%s-setup" $t) "flow" $f "sub" $setup "req" "CONDITIONAL" "prio" 30) -}}
+{{- $s = append $s (dict "n" (printf "%s-setup-not" $t) "flow" $setup "provider" "conditional-sub-flow-executed" "req" "REQUIRED" "prio" 10 "config" (dict "flow_to_check" $have "check_result" "not-executed")) -}}
+{{- $s = append $s (dict "n" (printf "%s-setup-otp" $t) "flow" $setup "provider" "auth-otp-form" "req" "REQUIRED" "prio" 20) -}}
+{{- $s | toJson -}}
+{{- end -}}
+
+{{- /* A browser flow with levels: cookie and identity provider redirector as Keycloak's own browser flow; forms: level 1 = password and, when ordinary, Keycloak's standard "Browser - Conditional 2FA" (its condition and its code form; the standard one's other steps are DISABLED in Keycloak); level 2 LAST = code or key. Keycloak reads the level of each credential from its LAST occurrence in the flow, so a flow without a key step has no level for a key, and registering or removing one would ask for nothing.
+Args: flow (alias), t (name prefix), ordinary (bool). Returns a JSON list of steps (every one with a requirement other than DISABLED counts for waitFor). */ -}}
+{{- define "kr.lvLadder" -}}
+{{- $F := .flow -}}{{- $t := .t -}}
+{{- $s := list -}}
+{{- $s = append $s (dict "n" (printf "%s-cookie" $t) "flow" $F "provider" "auth-cookie" "req" "ALTERNATIVE" "prio" 10) -}}
+{{- $s = append $s (dict "n" (printf "%s-idp" $t) "flow" $F "provider" "identity-provider-redirector" "req" "ALTERNATIVE" "prio" 25) -}}
+{{- $s = append $s (dict "n" (printf "%s-forms" $t) "flow" $F "sub" (printf "%s-forms" $F) "req" "ALTERNATIVE" "prio" 30) -}}
+{{- $s = append $s (dict "n" (printf "%s-loa1" $t) "flow" (printf "%s-forms" $F) "sub" (printf "%s-loa1" $F) "req" "CONDITIONAL" "prio" 10) -}}
+{{- $s = append $s (dict "n" (printf "%s-loa1-cond" $t) "flow" (printf "%s-loa1" $F) "provider" "conditional-level-of-authentication" "req" "REQUIRED" "prio" 10 "config" (dict "loa-condition-level" "1" "loa-max-age" "36000")) -}}
+{{- $s = append $s (dict "n" (printf "%s-pwd" $t) "flow" (printf "%s-loa1" $F) "provider" "auth-username-password-form" "req" "REQUIRED" "prio" 20) -}}
+{{- if .ordinary -}}
+{{- $c := printf "%s-loa1-2fa" $F -}}
+{{- $s = append $s (dict "n" (printf "%s-2fa" $t) "flow" (printf "%s-loa1" $F) "sub" $c "req" "CONDITIONAL" "prio" 30) -}}
+{{- $s = append $s (dict "n" (printf "%s-2fa-conf" $t) "flow" $c "provider" "conditional-user-configured" "req" "REQUIRED" "prio" 10) -}}
+{{- $s = append $s (dict "n" (printf "%s-2fa-otp" $t) "flow" $c "provider" "auth-otp-form" "req" "ALTERNATIVE" "prio" 20) -}}
+{{- end -}}
+{{- $s = append $s (dict "n" (printf "%s-loa2" $t) "flow" (printf "%s-forms" $F) "sub" (printf "%s-loa2" $F) "req" "CONDITIONAL" "prio" 20) -}}
+{{- $s = append $s (dict "n" (printf "%s-loa2-cond" $t) "flow" (printf "%s-loa2" $F) "provider" "conditional-level-of-authentication" "req" "REQUIRED" "prio" 10 "config" (dict "loa-condition-level" "2" "loa-max-age" "0")) -}}
+{{- $s = concat $s (include "kr.lvHaveSetup" (dict "flow" (printf "%s-loa2" $F) "t" (printf "%s-l2" $t)) | fromJsonArray) -}}
+{{- $s | toJson -}}
+{{- end -}}
+
+{{- /* waitFor of a binding, computed from the steps that are rendered (never typed): the number of steps of the flow tree and the number of them that carry a config. Args: steps (list). Returns JSON {executions, configured}. */ -}}
+{{- define "kr.lvWaitFor" -}}
+{{- $n := 0 -}}{{- $m := 0 -}}
+{{- range .steps -}}{{- if ne .req "DISABLED" -}}{{- $n = add $n 1 -}}{{- if .config -}}{{- $m = add $m 1 -}}{{- end -}}{{- end -}}{{- end -}}
+{{- dict "executions" $n "configured" $m | toJson -}}
+{{- end -}}
+
+{{- /* One step as a KeycloakAuthenticationExecution. Args: root, v, p (object name prefix), step. */ -}}
+{{- define "kr.lvExec" -}}
+{{- $st := .step -}}
+{{ "\n" }}---
+apiVersion: {{ .v.resourceGroup }}/v1
+kind: KeycloakAuthenticationExecution
+metadata:
+  name: {{ printf "%s-%s" .p $st.n | trunc 63 | trimSuffix "-" }}
+  namespace: {{ .root.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" .root | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" .root | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" .root | nindent 2 }}
+  realm: {{ .v.realm.name | quote }}
+  flowAlias: {{ $st.flow | quote }}
+  {{- if $st.sub }}
+  subFlow: true
+  alias: {{ $st.sub | quote }}
+  description: {{ printf "levels: %s" $st.n | quote }}
+  {{- else }}
+  provider: {{ $st.provider }}
+  {{- end }}
+  requirement: {{ $st.req }}
+  priority: {{ $st.prio }}
+  {{- if $st.config }}
+  configAlias: {{ printf "%s-%s" .p $st.n | quote }}
+  config:
+    {{- toYaml $st.config | nindent 4 }}
+  {{- end }}
+{{- end -}}
+
+{{- /* One authentication flow object. Args: root, v, p, name, alias, description. */ -}}
+{{- define "kr.lvFlow" -}}
+{{ "\n" }}---
+apiVersion: {{ .v.resourceGroup }}/v1
+kind: KeycloakAuthenticationFlow
+metadata:
+  name: {{ printf "%s-%s" .p .name | trunc 63 | trimSuffix "-" }}
+  namespace: {{ .root.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" .root | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" .root | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" .root | nindent 2 }}
+  realm: {{ .v.realm.name | quote }}
+  alias: {{ .alias | quote }}
+  description: {{ .description | quote }}
+  providerId: basic-flow
+  topLevel: true
+  builtIn: false
+{{- end -}}
+
+{{- define "kr.checkRealmFlow" -}}
+{{- $v := include "kr.values" . | fromYaml -}}
+{{- $s := $v.stepUpLadder -}}
+{{- if and $s.realmFlowSecurityKeys (not $s.realmFlow) -}}{{- fail "stepUpLadder.realmFlowSecurityKeys needs stepUpLadder.realmFlow: a key is protected only where the flows have levels" -}}{{- end -}}
+{{- if $s.realmFlow -}}
+{{- if not $s.enabled -}}{{- fail "stepUpLadder.realmFlow needs stepUpLadder.enabled: the realm's flow and the portal's flow are built from the same ladder" -}}{{- end -}}
+{{- if eq $s.realmFlowAlias $s.flowAlias -}}{{- fail "stepUpLadder.realmFlowAlias must differ from stepUpLadder.flowAlias" -}}{{- end -}}
+{{- /* waitFor (a binding waits for the whole flow) exists only in a keycloak-config-kog that has it, on BOTH binding kinds; the API server would drop it silently otherwise (same lookup pattern as the OIDCConfig fields). */ -}}
+{{- range $kind := list "keycloakrealmflowbindings" "keycloakclientflowbindings" -}}
+{{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "%s.%s" $kind $v.resourceGroup) -}}
+{{- if $crd -}}
+{{- range $ver := $crd.spec.versions -}}
+{{- if $ver.served -}}
+{{- if not (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" (dict) $ver) "waitFor") -}}
+{{- fail (printf "stepUpLadder.realmFlow: the cluster's %s CRD has no `waitFor` field, so a binding could point at a half-built flow. Install a keycloak-config-kog that serves it first" $kind) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $s.realmFlowSecurityKeys -}}
+{{- /* Clients bound to the old step-up flow by another chart (a binding object that this release does not own) keep that flow, which does not accept a key. */ -}}
+{{- $own := dict -}}
+{{- $objs := lookup (printf "%s/v1" $v.resourceGroup) "KeycloakClientFlowBinding" "" "" -}}
+{{- if $objs -}}{{- range $o := $objs.items -}}
+{{- if and (eq (dig "spec" "flowAlias" "" $o) $s.flowAlias) (ne (dig "metadata" "labels" "app.kubernetes.io/instance" "" $o) $.Release.Name) -}}
+{{- $_ := set $own (printf "%s/%s (client %s)" $o.metadata.namespace $o.metadata.name (dig "spec" "clientId" "" $o)) true -}}
+{{- end -}}
+{{- end -}}{{- end -}}
+{{- if $own -}}
+{{- fail (printf "stepUpLadder.realmFlowSecurityKeys: these KeycloakClientFlowBinding objects still bind a client to the old step-up flow %q and it does not accept a key: %s. Bind them to %q first" $s.flowAlias (keys $own | sortAlpha | join ", ") (include "kr.ladderAlias" .)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}

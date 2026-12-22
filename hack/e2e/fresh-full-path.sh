@@ -2,13 +2,13 @@
 # Kind end-to-end of a FRESH install in full-path mode: an empty cluster, THIS chart (the working tree) installed once with
 # groupsFullPath: true and groupsFullPathTransition: false (no later helm upgrade), then REAL browser sign-ins whose tokens are read.
 #
-#   KOG_VERSION=0.27.0 KC_CHART_VERSION=0.12.0 OASGEN_VERSION=1.17.0 hack/e2e/fresh-full-path.sh
+#   KOG_VERSION=0.28.0 KC_CHART_VERSION=0.14.0 OASGEN_VERSION=1.17.0 hack/e2e/fresh-full-path.sh
 #
 # Setup: groups admins, devs, tenants -> [test, other]; oidcConfig.allowedGroups /admins, /devs, /tenants/test; local users made by the
 # chart's users[] (admin in admins, dev in devs), one more local user in /tenants and /tenants/test (see "memberships" below); one upstream realm
 # of the same Keycloak as an OIDC identity provider with includeAncestors mappers (team-a -> /tenants/test, team-b -> /tenants/other).
 # Acceptance lines (PASS/FAIL, labelled A1..A8), the exit status is the number of FAIL lines:
-#   A1  every object of the one install that has a Ready condition is Ready (kinds named), and the release was installed exactly once
+#   A1  every KOG object of the one install HAS Ready=True (kinds named), and the release was installed exactly once
 #   A2  the local admin's id_token groups claim is exactly ["/admins"] (the whole sorted list, never "contains")
 #   A3  the user in tenants and tenants/test: exactly ["/tenants","/tenants/test"]
 #   A4  a brokered user from the upstream realm mapped to /tenants/test: exactly ["/tenants","/tenants/test"] and nothing of /tenants/other
@@ -28,7 +28,7 @@
 #   administrator and no Admin API call (the only Admin API use for this user is a read of its credentials list, R0); then A2 is that user's sign-in.
 # Every credential is generated inside this script and never printed; JWT payloads are decoded here and only groups and subjects are printed.
 set -uo pipefail
-OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.74.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.12.0} KOGV=${KOG_VERSION:-0.27.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
+OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.74.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.14.0} KOGV=${KOG_VERSION:-0.28.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CHART=$ROOT/helm/krateo-keycloak-realm
@@ -293,6 +293,7 @@ cat > $WK/fp-values.yaml <<YAML
 realm:
   name: $REALM
   loginTheme: krateo
+  accountTheme: krateo
   resetPasswordAllowed: true
   smtp:
     enabled: true
@@ -447,15 +448,16 @@ done
 
 step "A1: every declared kind of the one install becomes Ready"
 # The live objects of the release's manifest, read back from the cluster. Kinds that carry no Ready condition by design are named, never skipped silently.
-live_ready() {
-  hm get manifest $REL -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -e '[.items[] | select((.status.conditions // []) | map(select(.type == "Ready")) | length > 0)
-    | select(([.status.conditions[] | select(.type == "Ready")][0].status) != "True")] | length == 0' >/dev/null
+live_ready() { # every KOG object (not the *Configuration kinds, which carry no condition by design; groups keycloak.ogen and identity .krateo.io) of the release HAS Ready=True; a missing condition counts as not ready; the list must not be empty and must hold the KeycloakRealm (so the check cannot pass on nothing)
+  hm get manifest $REL -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -e '[.items[] | select((.apiVersion | test("^(keycloak[.]ogen|identity)[.]krateo[.]io/")) and (.kind | endswith("Configuration") | not))] | (length > 0) and any(.[]; .kind == "KeycloakRealm") and all(.[]; ([(.status.conditions // [])[] | select(.type == "Ready")][0].status) == "True")' >/dev/null
 }
+seen_count() { hm get manifest $REL -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -r '[.items[] | select((.apiVersion | test("^(keycloak[.]ogen|identity)[.]krateo[.]io/")) and (.kind | endswith("Configuration") | not))] | length'; }
+not_ready_names() { hm get manifest $REL -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -r '.items[] | select((.apiVersion | test("^(keycloak[.]ogen|identity)[.]krateo[.]io/")) and (.kind | endswith("Configuration") | not)) | select(([(.status.conditions // [])[] | select(.type == "Ready")][0].status) != "True") | .kind + "/" + .metadata.name + " (" + (([(.status.conditions // [])[] | select(.type == "Ready")][0].status) // "no Ready condition") + ")"'; }
 xready() { kc -n $NS get groupmemberships.identity.krateo.io -l app.kubernetes.io/part-of=fresh-full-path-e2e -o json | jq -e '(.items | length == 2) and ([.items[] | [.status.conditions[]? | select(.type == "Ready")][0].status] | all(. == "True"))' >/dev/null; }
-until_cmd 180 5 live_ready && until_cmd 60 5 xready && A1=ok || A1=bad
+until_cmd 300 5 live_ready && until_cmd 60 5 xready && A1=ok || { A1=bad; echo "not Ready, or without a Ready condition: $(not_ready_names | tr '\n' ' ')"; }
 hm get manifest $REL -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -r '.items[] | [.kind, .metadata.name, (([.status.conditions[]? | select(.type == "Ready")][0].status) // "no-Ready-condition")] | @tsv' | sort | tee $OUT/ready.tsv
 if [ $A1 = ok ]; then
-  pass "A1: every object of release $REL that has a Ready condition is Ready ($(awk -F'\t' '$3=="True"' $OUT/ready.tsv | wc -l | tr -d ' ') objects; the two extra GroupMemberships of fp-tenant too)"
+  pass "A1: every KOG object of release $REL has Ready=True ($(seen_count) looked at, the KeycloakRealm among them; $(awk -F'\t' '$3=="True"' $OUT/ready.tsv | wc -l | tr -d ' ') objects; the two extra GroupMemberships of fp-tenant too)"
 else
   fail "A1: objects not Ready: $(awk -F'\t' '$3!="True" && $3!="no-Ready-condition"' $OUT/ready.tsv | tr '\t' ' ' | tr '\n' ';')"
 fi
@@ -566,6 +568,7 @@ IDP=
 
 step "T: the realm's sign-in pages carry our theme; the upstream realm's do not"
 [ "$(api GET "" | jq -r .loginTheme)" = krateo ] && pass "T1: Keycloak holds loginTheme krateo for realm $REALM (declared by realm.loginTheme)" || fail "T1: realm loginTheme is $(api GET "" | jq -r .loginTheme)"
+[ "$(api GET "" | jq -r .accountTheme)" = krateo ] && pass "T4: Keycloak holds accountTheme krateo for realm $REALM (declared by realm.accountTheme; keycloak-config-kog $KOGV)" || fail "T4: realm accountTheme is $(api GET "" | jq -r .accountTheme)"
 cat $WK/themes.txt | sort -u | sed 's/^/browser saw login theme: /'
 grep -qx "$REALM=krateo" <(sort -u $WK/themes.txt | grep "^$REALM=") && pass "T2: every sign-in page of realm $REALM loaded only the krateo theme's resources (real browser)" || fail "T2: themes seen for realm $REALM: $(sort -u $WK/themes.txt | grep "^$REALM=" | tr '\n' ' ')"
 sort -u $WK/themes.txt | grep -q "^$UP=" && ! sort -u $WK/themes.txt | grep "^$UP=" | grep -q krateo && pass "T3: control: the upstream realm's sign-in page (no loginTheme) loaded the stock theme, not krateo ($(sort -u $WK/themes.txt | grep "^$UP=" | tr '\n' ' '))" || fail "T3: control: themes seen for realm $UP: $(sort -u $WK/themes.txt | grep "^$UP=" | tr '\n' ' ')"
@@ -640,6 +643,17 @@ kc -n $NS get oidcconfig -l app.kubernetes.io/instance=$REL -o json | jq -e '(.i
   and ([.items[] | (.spec.allowedGroups // []) | (length > 0) and all(startswith("/"))] | all)' >/dev/null \
   && pass "A8: both OIDCConfigs ($OIDCNAME, example-cli) hold allowedGroups that are non-empty and every entry starts with /" \
   || fail "A8: an OIDCConfig of release $REL holds a bare or empty allowedGroups"
+
+step "T5: the refusal where the installed KeycloakRealm CRD lacks accountTheme (the CRD of $KOGV with the field taken out, the shape of a KOG before 0.28.0), then the field back"
+CRDN=keycloakrealms.keycloak.ogen.krateo.io
+PROP=$(kc get crd $CRDN -o json | jq -c '[.spec.versions[] | select(.name == "v1") | .schema.openAPIV3Schema.properties.spec.properties.accountTheme][0]')
+[ "$PROP" != null ] && pass "T5: the installed CRD declares spec.accountTheme ($PROP)" || fail "T5: the installed CRD of $KOGV does not declare spec.accountTheme"
+kc get crd $CRDN -o json | jq 'del(.spec.versions[].schema.openAPIV3Schema.properties.spec.properties.accountTheme)' | kc replace -f - >/dev/null && pass "T5: the field is taken out of the CRD" || fail "T5: could not edit the CRD"
+RF=$(hm upgrade $REL $CHARTTGZ -n $NS -f $WK/fp-values.yaml --dry-run=server 2>&1); RFC=$?
+{ [ $RFC != 0 ] && echo "$RF" | grep -q "does not declare spec.accountTheme" && echo "$RF" | grep -q "keycloak-config-kog to >= 0.28.0"; } && pass "T5: the upgrade is refused naming realm.accountTheme and keycloak-config-kog >= 0.28.0" || { fail "T5: no refusal (rc=$RFC): $(echo "$RF" | head -3 | cut -c1-300)"; }
+kc get crd $CRDN -o json | jq --argjson p "$PROP" '(.spec.versions[] | select(.name == "v1") | .schema.openAPIV3Schema.properties.spec.properties.accountTheme) = $p' | kc replace -f - >/dev/null && pass "T5: the field is back in the CRD" || fail "T5: could not restore the CRD"
+RG=$(hm upgrade $REL $CHARTTGZ -n $NS -f $WK/fp-values.yaml --dry-run=server 2>&1); RGC=$?
+[ $RGC = 0 ] && pass "T5: with the field declared the same upgrade is accepted (control)" || fail "T5: control: the upgrade is refused with the field declared: $(echo "$RG" | head -3 | cut -c1-300)"
 
 echo; echo "SUMMARY fails=$FAILS keycloak=$KCVER kog=$KOGV keycloak-chart=$KCCHARTV authn=$AUTHNV snowplow=$SNOWV oasgen=$OASGENV identity-lifecycle=$ILV"
 exit $FAILS

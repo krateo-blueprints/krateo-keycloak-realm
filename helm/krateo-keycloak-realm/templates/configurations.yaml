@@ -53,6 +53,13 @@ Configuration by its kog.configurationRef. Rendered with identityLifecycle, so t
 {{- end }}
 {{- $kinds = concat $kinds (list "KeycloakAuthenticationFlowConfiguration" "KeycloakAuthenticationExecutionConfiguration" "KeycloakRequiredActionConfiguration" "KeycloakClientFlowBindingConfiguration") }}
 {{- end }}
+{{- if and $v.stepUpLadder.enabled $v.stepUpLadder.realmFlow }}
+{{- $rfbApi := printf "%s/v1alpha1/KeycloakRealmFlowBindingConfiguration" $v.resourceGroup }}
+{{- if not ($.Capabilities.APIVersions.Has $rfbApi) }}
+{{- fail (printf "stepUpLadder.realmFlow needs the kind %s, which this cluster does not serve: install a keycloak-config-kog that has KeycloakRealmFlowBinding first. For an offline render (helm template) pass --api-versions %s" $rfbApi $rfbApi) }}
+{{- end }}
+{{- $kinds = append $kinds "KeycloakRealmFlowBindingConfiguration" }}
+{{- end }}
 {{- /* resetCredentials: KeycloakAuthenticationExecutionConfiguration, when either setting is not null and the ladder (which renders it too) is off. */ -}}
 {{- if and (or (not (kindIs "invalid" $v.resetCredentials.disableOtpReset)) (not (kindIs "invalid" $v.resetCredentials.forceLogin))) (not $v.stepUpLadder.enabled) }}
 {{- $kaeApi := printf "%s/v1alpha1/KeycloakAuthenticationExecutionConfiguration" $v.resourceGroup }}
@@ -84,7 +91,7 @@ Configuration by its kog.configurationRef. Rendered with identityLifecycle, so t
 {{- if $anyChildren }}
 {{- $kinds = append $kinds "KeycloakSubGroupConfiguration" }}
 {{- end }}
-{{- range $kinds }}
+{{- range $kinds | uniq }}
 ---
 # How the KOG's {{ trimSuffix "Configuration" . }} controller authenticates: the bearer token that
 # keycloak-config-kog keeps fresh in a Secret.
