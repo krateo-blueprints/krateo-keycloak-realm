@@ -42,7 +42,7 @@ def admin_token():
 
 
 def api(m, p, body=None, ok=(200, 201, 204)):
-    r = urllib.request.Request(LOCAL + "/admin/realms" + p, method=m, data=None if body is None else json.dumps(body).encode(), headers={"Authorization": "Bearer " + admin_token(), "Content-Type": "application/json"})
+    r = urllib.request.Request(LOCAL + "/admin/realms/" + REALM + p, method=m, data=None if body is None else json.dumps(body).encode(), headers={"Authorization": "Bearer " + admin_token(), "Content-Type": "application/json"})
     try:
         x = urllib.request.urlopen(r); c, b = x.status, x.read()
     except urllib.error.HTTPError as e:
@@ -193,7 +193,7 @@ def go(br, client, extra, user, secret=None, **kw):
     return tr, tok
 
 
-def uid(u): return api("GET", "/%s/users?username=%s&exact=true" % (REALM, u))[0]["id"] if False else api("GET", "/users?username=%s&exact=true" % u)[0]["id"]
+def uid(u): return api("GET", "/users?username=%s&exact=true" % u)[0]["id"]
 def creds(u): return [(c["type"], c["id"]) for c in api("GET", "/users/%s/credentials" % uid(u)) if c["type"] != "password"]
 def n_of(u, t): return len([1 for x, _ in creds(u) if x == t])
 
