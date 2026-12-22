@@ -310,7 +310,7 @@ def step_dropped():
 
 # ---- the chain: a new administrator, declared in users[], from the first password to a group through the values -------------------
 CHAIN = E.get("CHAIN_USER", "dl-new")
-LIVE = E.get("CHAIN") == "live"   # the live platform's settings: the realm flow with levels, password rules, brute force, step-up
+HARD = E.get("CHAIN") == "hardened"   # a hardened realm: the realm flow with levels, password rules, brute force, step-up
 ACCOUNT = "account-console"
 def account_redirect():
     return "%s/realms/%s/account/" % (PUBLIC, REALM)
@@ -447,7 +447,7 @@ def chain1():
     cl = admin_call("GET", "/clients?clientId=" + CLIENT)[1][0]
     sc = [x for x in admin_call("GET", "/client-scopes")[1] if x["name"] == "offline_access"][0]
     admin_call("PUT", "/clients/%s/optional-client-scopes/%s" % (cl["id"], sc["id"]))
-    if LIVE:
+    if HARD:
         # the realm flow with levels: the portal's plain sign-in is level 1 (password only); the first code app comes with the first critical action
         # (acr_values=gold), which offers the set-up to a person who has none
         j, pages = chain_signin(st, extra={"acr_values": "gold"})
@@ -517,11 +517,11 @@ def chain3():
             "name, address and emailVerified are as declared, and the declared object is Ready and unchanged (generation %s)" % ku["generation"])
     otp = [c["id"] for c in ucreds(u) if c["type"] == "otp"]
     verdict("c3c", otp == [st["otp_id"]], "the SAME code app (id kept)")
-    if LIVE:
+    if HARD:
         j, pages = chain_signin(st, client=ACCOUNT, redirect=account_redirect())
     else:
         j, pages = chain_signin(st)
-    verdict("c3d", "login" in pages and "otp" in pages and j.get("refresh_token"), "the same password works and a code from the same app is accepted (%spages %s)" % ("through the account console, " if LIVE else "", pages))
+    verdict("c3d", "login" in pages and "otp" in pages and j.get("refresh_token"), "the same password works and a code from the same app is accepted (%spages %s)" % ("through the account console, " if HARD else "", pages))
     s1, _ = refresh(st["rt_online"])
     s2, _ = refresh(st["rt_offline"])
     verdict("c4", s1 != 200 and s2 != 200, "the old online and offline refresh tokens are refused (HTTP %s and %s)" % (s1, s2))
@@ -552,14 +552,14 @@ def chain5b():
     verdict("c5c", g == ["admins"] and len(usessions(u)) == 1, "the next sign-in's token holds exactly the added group (%s) and the only session is the new one (%d)" % (g, len(usessions(u))))
     otp = [c["id"] for c in ucreds(u) if c["type"] == "otp"]
     verdict("c5d", otp == [st["otp_id"]], "password and code app untouched by the group")
-    if LIVE:
+    if HARD:
         j2, p2 = chain_signin(st, extra={"acr_values": "gold"})
         verdict("c5e", "otp" in p2 and claims(j2["id_token"]).get("acr") == "gold",
                 "a critical action (acr_values=gold) asks for the code and gives acr gold (pages %s, acr %s)" % (p2, claims(j2["id_token"]).get("acr")))
 
 
-def liveset():
-    """The settings of the live platform, read back: a difference is a FAIL (and the run stops)."""
+def hardset():
+    """The settings of the hardened realm, read back: a difference is a FAIL (and the run stops)."""
     r = admin_call("GET", "")[1]
     exp_pol = {"length(12)", "notUsername", "notEmail", "passwordHistory(5)", "forceExpiredPasswordChange(90)"}
     pol = set((r.get("passwordPolicy") or "").split(" and "))
@@ -584,18 +584,18 @@ def liveset():
     for o in kjson("get", "oidcconfigs.oidc.authn.krateo.io")["items"]:
         su = (o.get("spec") or {}).get("stepUp") or {}
         got[o["metadata"]["name"]] = {k: su.get(k) for k in ("acrValues", "maxAge", "ttl")}
-    verdict("L7", got.get("keycloak") == {"acrValues": ["gold"], "maxAge": "5m", "ttl": "15m"} and (got.get("live-cli") or {}).get("maxAge") == "4m" and (got.get("live-cli") or {}).get("acrValues") == ["gold"],
+    verdict("L7", got.get("keycloak") == {"acrValues": ["gold"], "maxAge": "5m", "ttl": "15m"} and (got.get("hard-cli") or {}).get("maxAge") == "4m" and (got.get("hard-cli") or {}).get("acrValues") == ["gold"],
             "step-up of the OIDCConfigs: %s" % json.dumps(got, sort_keys=True))
-    pc = admin_call("GET", "/clients?clientId=live-cli")[1]
+    pc = admin_call("GET", "/clients?clientId=hard-cli")[1]
     pf = flows.get(((pc[0].get("authenticationFlowBindingOverrides") or {}).get("browser"))) if pc else None
-    verdict("L8", pf == "krateo-portal-stepup-levels", "the public client live-cli is bound to the portal's flow: %s" % pf)
+    verdict("L8", pf == "krateo-portal-stepup-levels", "the public client hard-cli is bound to the portal's flow: %s" % pf)
 
 
 def main():
     global PUBLIC
     PUBLIC = discover_public_base()
     {"signin": step_signin, "deactivated": step_deactivated, "dropped": step_dropped, "chain1": chain1, "chain2": chain2, "chain3": chain3,
-     "chain5a": chain5a, "chain5b": chain5b, "liveset": liveset}[sys.argv[1]]()
+     "chain5a": chain5a, "chain5b": chain5b, "hardset": hardset}[sys.argv[1]]()
     print("RESULT %s (%s)" % ("FAIL (%s)" % ",".join(failures) if failures else "PASS", sys.argv[1]), flush=True)
     sys.exit(1 if failures else 0)
 
