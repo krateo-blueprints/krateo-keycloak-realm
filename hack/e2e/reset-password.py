@@ -629,7 +629,7 @@ def exchange(secret):
     q = urllib.parse.parse_qs(urllib.parse.urlsplit(CB["last"] or "").query)
     if "code" not in q:
         return None
-    c, t = token_call({"grant_type": "authorization_code", "code": q["code"][0], "redirect_uri": REDIRECT, "client_id": CLIENT, "client_secret": secret, "code_verifier": LASTV[0]})
+    c, t = token_call({"grant_type": "authorization_code", "code": q["code"][0], "redirect_uri": REDIRECT, "client_id": CLIENT, "code_verifier": LASTV[0], **({"client_secret": secret} if secret else {})})
     return t if c == 200 else None
 
 
@@ -649,7 +649,7 @@ def groupcase(realm, user, group):
     users = load_users(realm)
     pw = users[user]["pw"]
     cid = api("GET", "/%s/clients?clientId=%s" % (realm, CLIENT))[0]["id"]
-    secret = api("GET", "/%s/clients/%s/client-secret" % (realm, cid))["value"]
+    secret = (api("GET", "/%s/clients/%s/client-secret" % (realm, cid)) or {}).get("value")  # none for a public client
     api("POST", "/%s/groups" % realm, {"name": group})
     gid = [g["id"] for g in api("GET", "/%s/groups?search=%s&exact=true" % (realm, group)) if g["name"] == group][0]
     u_ = uid(realm, user)
@@ -663,7 +663,7 @@ def groupcase(realm, user, group):
         say(measured="token before the group", **s1)
         check(names(s1["groups"]) == [], "%s: before the group is added the token's groups are empty (%s)" % (user, s1["groups"]))
         api("PUT", "/%s/users/%s/groups/%s" % (realm, u_, gid))
-        c, t2 = token_call({"grant_type": "refresh_token", "refresh_token": t1["refresh_token"], "client_id": CLIENT, "client_secret": secret})
+        c, t2 = token_call({"grant_type": "refresh_token", "refresh_token": t1["refresh_token"], "client_id": CLIENT, **({"client_secret": secret} if secret else {})})
         say(measured="refresh of the session opened before the group", http=c, **(summary(t2) if c == 200 else {}))
         br.goto(auth_url(realm))
         t3 = exchange(secret)
@@ -677,7 +677,7 @@ def groupcase(realm, user, group):
         br.close()
         logout_all(realm, user)
         api("PUT", "/%s/users/%s/groups/%s" % (realm, u_, gid))
-        c, _ = token_call({"grant_type": "refresh_token", "refresh_token": t4["refresh_token"], "client_id": CLIENT, "client_secret": secret})
+        c, _ = token_call({"grant_type": "refresh_token", "refresh_token": t4["refresh_token"], "client_id": CLIENT, **({"client_secret": secret} if secret else {})})
         check(c != 200, "%s: after ending every session the old refresh token is refused (HTTP %s)" % (user, c))
         br, seen, t5 = plain_signin(p, realm, user, pw, "%s-%s-grp3" % (realm, user), secret)
         s5 = summary(t5 or {})
