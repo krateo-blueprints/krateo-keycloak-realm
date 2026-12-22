@@ -353,6 +353,9 @@ srows off
 
 roll "1. switch amr" true false false amr
 [ -z "$(oidc_methods)" ] && pass "switch 1 leaves the OIDCConfig alone" || fail "OIDCConfig methods after switch 1: $(oidc_methods)"
+# authn serves spec.secondFactor from the version after 0.81.0; where its CRD has no such field the render must REFUSE switch 2 (and so switch 3)
+authn_has_sf() { kc get crd oidcconfigs.oidc.authn.krateo.io -o json | jq -e '[.spec.versions[]|select(.served)|(.schema.openAPIV3Schema.properties.spec.properties // {})|has("secondFactor")]|any' >/dev/null; }
+if authn_has_sf; then
 roll "2. switch oidcConfig" true true false oidc
 [ "$(oidc_methods)" = "pwd,otp,pop" ] && pass "OIDCConfig secondFactor methods: $(oidc_methods)" || fail "OIDCConfig methods after switch 2: $(oidc_methods)"
 roll "3. switch enabled (the second factor itself)" true true true on
@@ -363,6 +366,14 @@ roll "4. back out 3" true true false oidc
 [ "$(bindings)" = browser ] && pass "after backing out: $(bindings)" || fail "bindings after backing out 3: $(bindings)"
 roll "5. back out 2" true false false amr
 [ -z "$(oidc_methods)" ] && pass "OIDCConfig has no secondFactor block again" || fail "OIDCConfig methods after backing out 2: $(oidc_methods)"
+else
+step "2. switch oidcConfig is refused: this authn ($AUTHNV) has no spec.secondFactor"
+if rel upgrade true true false; then fail "switch 2 was rendered although the OIDCConfig CRD has no secondFactor field"
+elif grep -q 'has no `secondFactor` field' $WK/rel.log; then pass "switch 2 refused by the render, naming the CRD: $(grep -o 'Install authn-crds[^"]*' $WK/rel.log | head -1)"
+else fail "switch 2 refused with another message: $(tail -3 $WK/rel.log | cut -c1-300)"; fi
+rel upgrade true true true >/dev/null 2>&1 && fail "switch 3 was rendered without switch 2" || pass "switch 3 refused as well"
+[ "$(bindings)" = browser ] && pass "the refused upgrades changed nothing: $(bindings)" || fail "bindings after the refusals: $(bindings)"
+fi
 roll "6. back out 1" false false false off
 
 echo; echo "== done FAILS=$FAILS $(now) =="
