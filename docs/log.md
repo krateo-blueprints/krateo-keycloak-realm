@@ -16,6 +16,7 @@ timestamp: 2026-11-11T00:00:00Z
 the preset then renders nothing. **The default render does not change** (unset stays unset). The schema stays closed, no conditionals; an unknown value is refused
 by the enum. `hack/check-realm-security.py` proves unset, `""`, preset alone, preset plus one explicit key, preset plus `enabled: false` and the refusal; the step T7 of
 `e2e-fresh-full-path` proves the preset alone and the preset with `failureFactor` on top against a real Keycloak. The behaviour of the setting is measured and written in `configuration.md`.
+Release text: a finished "Forgot password?" lifts a pause only when `resetCredentials.forceLogin` is not `true`; with it, the new password is set and refused until the pause is over, so lift it by waiting or with the console switch "Temporarily locked".
 
 **Why a preset and not a changed default.** An upgrade without explicit values would switch the pause on in every existing realm, including accounts that programs sign
 in with, which fail more often than people; a paused account cannot sign in even with the right password and the page does not say so.
