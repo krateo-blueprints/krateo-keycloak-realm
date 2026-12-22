@@ -295,7 +295,7 @@ want_state() { # retry while the realm does not exist yet (exit 3); stop at once
   local want=$1 out rc
   for _ in $(seq 1 90); do
     out=$(py state 2>$WK/state.err); rc=$?; out=$(printf '%s' "$out" | tr '\n' ' ')
-    [ "$out" = "$want " ] && return 0
+    [ "${out% }" = "${want% }" ] && return 0
     [ "$rc" = 4 ] && { echo "state cannot be read: $(tail -3 $WK/state.err | tr '\n' ' ')"; return 1; }
     sleep 5
   done; echo "state is: $(state)"; return 1; }
