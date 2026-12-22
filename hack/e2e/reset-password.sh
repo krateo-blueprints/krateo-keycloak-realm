@@ -316,9 +316,10 @@ parentClient:
     - $CALLBACK
 YAML
 }
-live_ready() { # live_ready RELEASE: every KOG object (not the *Configuration kinds, which carry no condition by design; groups keycloak.ogen and identity .krateo.io) of the release HAS Ready=True; a missing condition counts as not ready
-  hm get manifest $1 -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -e '[.items[] | select((.apiVersion | test("^(keycloak[.]ogen|identity)[.]krateo[.]io/")) and (.kind | endswith("Configuration") | not)) | select(([(.status.conditions // [])[] | select(.type == "Ready")][0].status) != "True")] | length == 0' >/dev/null
+live_ready() { # live_ready RELEASE: every KOG object (not the *Configuration kinds, which carry no condition by design; groups keycloak.ogen and identity .krateo.io) of the release HAS Ready=True; a missing condition counts as not ready; the list must not be empty and must hold the KeycloakRealm (so the check cannot pass on nothing)
+  hm get manifest $1 -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -e '[.items[] | select((.apiVersion | test("^(keycloak[.]ogen|identity)[.]krateo[.]io/")) and (.kind | endswith("Configuration") | not))] | (length > 0) and any(.[]; .kind == "KeycloakRealm") and all(.[]; ([(.status.conditions // [])[] | select(.type == "Ready")][0].status) == "True")' >/dev/null
 }
+seen_count() { hm get manifest $1 -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -r '[.items[] | select((.apiVersion | test("^(keycloak[.]ogen|identity)[.]krateo[.]io/")) and (.kind | endswith("Configuration") | not))] | length'; }
 not_ready_names() { hm get manifest $1 -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq -r '.items[] | select((.apiVersion | test("^(keycloak[.]ogen|identity)[.]krateo[.]io/")) and (.kind | endswith("Configuration") | not)) | select(([(.status.conditions // [])[] | select(.type == "Ready")][0].status) != "True") | .kind + "/" + .metadata.name + " (" + (([(.status.conditions // [])[] | select(.type == "Ready")][0].status) // "no Ready condition") + ")"'; }
 flow_is() { # flow_is REALM SUB-REQUIREMENT EMAIL-CONFIG: Keycloak's flow holds exactly these (EMAIL-CONFIG none = no config attached)
   local f; f=$(flowjson "$1") || return 1
@@ -329,7 +330,7 @@ wait_flow() { # wait_flow LABEL REALM SUB EMAIL
     || { fail "$1: the flow of realm $2 did not reach $3 / force-login $4 (last: sub $(flowjson $2 | sub_req), force-login $(flowjson $2 | email_cfg))"; flowjson "$2" | jq -c '.[]' | tail -12; }
 }
 ready_wait() { # ready_wait LABEL RELEASE
-  until_cmd 300 5 live_ready "$2" && pass "$1: every KOG object of release $2 has Ready=True" \
+  until_cmd 300 5 live_ready "$2" && pass "$1: every KOG object of release $2 has Ready=True ($(seen_count "$2") looked at, the KeycloakRealm among them)" \
     || { fail "$1: not Ready, or without a Ready condition, in release $2: $(not_ready_names "$2" | tr '\n' ' ')"; }
 }
 no_reset_crs() { [ -z "$(CRS_RESET leg)" ]; }
