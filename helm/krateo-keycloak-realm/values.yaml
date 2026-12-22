@@ -146,6 +146,9 @@ realm:
       - EXECUTE_ACTION_TOKEN_ERROR
       - UPDATE_CREDENTIAL
       - UPDATE_CREDENTIAL_ERROR
+      # The person removed a credential of their own (a code app, for example), and its failure. An administrator's removal is an admin event (realm.adminEvents).
+      - REMOVE_CREDENTIAL
+      - REMOVE_CREDENTIAL_ERROR
       - VERIFY_EMAIL
       - VERIFY_EMAIL_ERROR
       - SEND_VERIFY_EMAIL
@@ -470,6 +473,21 @@ stepUpLadder:
   # The browser flow's alias; the subflows are <alias>-forms, -loa1 and -loa2. Not a Keycloak built-in flow's alias.
   # The conditions' loa-max-age are fixed in the template, not values: level 1 36000 s (Keycloak's default), level 2 0.
   flowAlias: krateo-portal-stepup
+
+# Hardening of Keycloak's built-in "Forgot password?" flow ("reset credentials"). Both keys are three-state: null (the default)
+# renders nothing and leaves the flow exactly as Keycloak has it; true applies the setting; false writes Keycloak's original state
+# back (removing a key's value from your values would NOT, because the objects are never deleted from Keycloak). Needs a realm
+# whose "reset credentials" flow is Keycloak's own, and keycloak-config-kog with KeycloakAuthenticationExecution.
+# Why: Keycloak's default flow lets the emailed link also reset or add a code app (the step "Reset OTP") and sign the person in. With these
+# settings the mail sets a new password only, and the person then signs in with the new password and their existing code app. Recommended with stepUpLadder.
+# A person who lost their code app then needs an administrator to remove it.
+resetCredentials:
+  # true: the mail sets a new password only; the sub-flow "Reset - Conditional OTP" (Reset OTP) is DISABLED for everybody.
+  # false: Keycloak's original (CONDITIONAL).
+  disableOtpReset: null
+  # true: after the link the person is not signed in; they sign in with the new password (and their code app where one is asked
+  # for). false: Keycloak's original (the link signs the person in).
+  forceLogin: null
 
 # The client that names the landing page of Keycloak's emailed account-action links (identity-lifecycle's
 # PUT /users/{id}/execute-actions-email with client_id + redirect_uri, after an access request is approved).

@@ -21,6 +21,24 @@ timestamp: 2026-11-11T00:00:00Z
 
 **Not changed, and why.** The expired-password required action cannot be cleared by this chart (the KOG treats `requiredActions` as create-only), and the KOG re-sends the current Secret value on every update of the `KeycloakUser` (`applyOn` has only `always` and `create`): both are documented, and a KOG option that sends a credential only when its Secret changed would remove the second.
 
+## Unreleased — `resetCredentials`: the "Forgot password?" mail sets a new password only
+
+**Why.** Keycloak's standard "Forgot password?" flow (the built-in flow `reset credentials`) lets the emailed link also reset or add a code app (the step `Reset OTP`) and sign the person in. Some installations want the mail to do one thing: set a new password, after which the person signs in with it and with their existing code app. Measured on Keycloak 26.8.3 (`hack/e2e/reset-password.sh`).
+
+**What.** `resetCredentials` has two three-state keys, both `null` by default (nothing rendered, Keycloak's flow untouched):
+- `disableOtpReset`: `true` sets the sub-flow `Reset - Conditional OTP` of `reset credentials` to DISABLED for everybody, so the mail sets a new password only; `false` writes Keycloak's original state (CONDITIONAL) back.
+- `forceLogin`: `true` sets the config `force-login` of the step `Send Reset Email` (`reset-credential-email`): after the link the person is not signed in; they sign in with the new password and, where one is asked for, their existing code app; `false` writes Keycloak's original behaviour back.
+
+Each is one `KeycloakAuthenticationExecution` that ADOPTS the existing built-in step by (realm, flow, provider or alias): no priority is declared, so the controller never deletes and recreates it, and the deletion policy is `orphan` whatever `deletionPolicy` says, so a custom resource never deletes a built-in step. An orphaned object leaves Keycloak's step as it is, so removing a key from your values does NOT undo the setting; set `false`. The schema is closed (booleans or null only); `hack/check-reset-credentials.py` in lint.
+
+**A lost code app.** With `disableOtpReset: true` a person who lost their code app cannot reset it by mail: an administrator removes it. Recommended together with `stepUpLadder`.
+
+**Events.** The default `realm.events.types` now also records `REMOVE_CREDENTIAL` and `REMOVE_CREDENTIAL_ERROR` (a person removes a code app of their own; an administrator's removal is in the admin events). Set `realm.events.types` explicitly to keep a shorter list.
+
+**Upgrading.** With both keys unset the render is byte-identical to 0.23.0 except for the two new default event types. `forceLogin: true` works with keycloak-config-kog 0.27.0; `forceLogin: false` after `true` needs a KOG that compares authenticator config values (krateo-blueprints/keycloak-provider-kog#158) and is refused at render against an older CRD.
+
+**Proof.** `hack/e2e/reset-password.sh` (workflow `e2e-reset-password`), real Chromium and real mails on Keycloak 26.8.3.
+
 ## Unreleased — `groupsClient`: the client of identity-lifecycle's groups service; a correction about mappers and missing groups
 
 **Why.** identity-lifecycle's groups service (the portal's group management) calls Keycloak's admin API with a client of its own, which this chart should declare like identity-lifecycle's.

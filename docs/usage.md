@@ -45,6 +45,7 @@ What Keycloak 26.6.3 records for the joiner flow, measured:
 | the joiner flow creates the user | admin event `CREATE USER` |
 | it sends the set-password email | admin event `ACTION USER users/<id>/execute-actions-email` (a failed send records nothing) |
 | the user opens the link and sets a password | user event `UPDATE_CREDENTIAL` (no `EXECUTE_ACTION_TOKEN`, no `VERIFY_EMAIL`, though the email becomes verified) |
+| a person removes a credential of their own (for example a code app; an administrator's removal is an admin event) | user event `REMOVE_CREDENTIAL` (`REMOVE_CREDENTIAL_ERROR` on failure), with the person and the acting address |
 | the user signs in / mistypes the password | `LOGIN` / `LOGIN_ERROR` (`invalid_user_credentials`) |
 
 `realm.events.types` must be Keycloak EventType names. Keycloak accepts any string there without
