@@ -54,6 +54,9 @@
           "type": "string",
           "maxLength": 128
         },
+        "editUsernameAllowed": {
+          "type": "boolean"
+        },
         "enabled": {
           "type": "boolean"
         },

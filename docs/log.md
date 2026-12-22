@@ -9,6 +9,16 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — `realm.editUsernameAllowed`: usernames are not editable, declared
+
+**What.** `realm.editUsernameAllowed` (default `false`) renders `KeycloakRealm.spec.editUsernameAllowed`, so a user cannot change their own username
+and a change made in the console is noticed and put back at the next poll (usernames must not change hands). **The default render changes by one
+field**: `editUsernameAllowed: false` on the KeycloakRealm; a realm where Keycloak held `true` is set to `false` on the next upgrade. The field exists only in
+keycloak-config-kog >= 0.29.0, and the value is on by default, so the render looks the installed CRD up and, where the field is not declared, leaves it
+out with a comment in the KeycloakRealm: no upgrade is refused before the provider's. An explicit `true` on such a KOG fails the render, naming the
+version, because leaving it out would not do what was asked. `helm template` has no cluster and renders it. `hack/check-realm-themes.py` (lint) proves the
+default, the explicit values, the omission and the refusal with fake CRDs.
+
 ## Unreleased — `realm.accountTheme`
 
 **What.** A string value, `""` by default, rendered into the KeycloakRealm as `spec.accountTheme` only when non-empty (same as `loginTheme` and

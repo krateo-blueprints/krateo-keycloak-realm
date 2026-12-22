@@ -655,5 +655,26 @@ kc get crd $CRDN -o json | jq --argjson p "$PROP" '(.spec.versions[] | select(.n
 RG=$(hm upgrade $REL $CHARTTGZ -n $NS -f $WK/fp-values.yaml --dry-run=server 2>&1); RGC=$?
 [ $RGC = 0 ] && pass "T5: with the field declared the same upgrade is accepted (control)" || fail "T5: control: the upgrade is refused with the field declared: $(echo "$RG" | head -3 | cut -c1-300)"
 
+step "T6: realm.editUsernameAllowed (false by default): rendered where the CRD declares it, left out with a note where it does not, never a refusal for the default"
+HASEU=$(kc get crd $CRDN -o json | jq -r '[.spec.versions[] | select(.name == "v1") | .schema.openAPIV3Schema.properties.spec.properties.editUsernameAllowed][0] != null')
+echo "the installed KeycloakRealm CRD (keycloak-config-kog $KOGV) declares spec.editUsernameAllowed: $HASEU"
+if [ "$HASEU" = true ]; then
+  [ "$(api GET "" | jq -r .editUsernameAllowed)" = false ] && pass "T6: Keycloak holds editUsernameAllowed false for realm $REALM (declared by the chart's default)" || fail "T6: realm editUsernameAllowed is $(api GET "" | jq -r .editUsernameAllowed)"
+else
+  echo "NOTE  this KOG does not declare editUsernameAllowed yet: the chart must leave it out (the field arrives with keycloak-config-kog >= 0.29.0)"
+  [ "$(api GET "" | jq -r .editUsernameAllowed)" = false ] && echo "NOTE  Keycloak's own value is false (a new realm's default), untouched by the chart"
+fi
+grep -v '^  accountTheme:' $WK/fp-values.yaml > $WK/fp-values-noacct.yaml
+kc get crd $CRDN -o json | jq 'del(.spec.versions[].schema.openAPIV3Schema.properties.spec.properties.editUsernameAllowed)' | kc replace -f - >/dev/null && pass "T6: editUsernameAllowed is taken out of the CRD (the shape of a KOG that does not declare it)"
+RD=$(hm upgrade $REL $CHARTTGZ -n $NS -f $WK/fp-values-noacct.yaml --dry-run=server 2>&1); RDC=$?
+{ [ $RDC = 0 ] && echo "$RD" | grep -q "realm.editUsernameAllowed (false) is not rendered" && ! echo "$RD" | grep -q "^  editUsernameAllowed:"; } && pass "T6: with the field undeclared the default upgrade is accepted and the field is left out, with the note in the KeycloakRealm" || fail "T6: default upgrade on a CRD without the field (rc=$RDC): $(echo "$RD" | head -3 | cut -c1-300)"
+RT=$(hm upgrade $REL $CHARTTGZ -n $NS -f $WK/fp-values-noacct.yaml --set realm.editUsernameAllowed=true --dry-run=server 2>&1); RTC=$?
+{ [ $RTC != 0 ] && echo "$RT" | grep -q "keycloak-config-kog to >= 0.29.0"; } && pass "T6: an explicit true on such a KOG is refused, naming keycloak-config-kog >= 0.29.0" || fail "T6: explicit true (rc=$RTC): $(echo "$RT" | head -3 | cut -c1-300)"
+if [ "$HASEU" = true ]; then
+  kc get crd $CRDN -o json | jq --argjson p "$(echo '{"type":"boolean"}')" '(.spec.versions[] | select(.name == "v1") | .schema.openAPIV3Schema.properties.spec.properties.editUsernameAllowed) = $p' | kc replace -f - >/dev/null && pass "T6: the field is back in the CRD"
+  RB=$(hm upgrade $REL $CHARTTGZ -n $NS -f $WK/fp-values-noacct.yaml --dry-run=server 2>&1)
+  echo "$RB" | grep -q "^  editUsernameAllowed: false" && pass "T6: with the field declared the default upgrade renders editUsernameAllowed: false (control)" || fail "T6: control: editUsernameAllowed: false is not in the render"
+fi
+
 echo; echo "SUMMARY fails=$FAILS keycloak=$KCVER kog=$KOGV keycloak-chart=$KCCHARTV authn=$AUTHNV snowplow=$SNOWV oasgen=$OASGENV identity-lifecycle=$ILV"
 exit $FAILS

@@ -1041,6 +1041,22 @@ realm.passwordPolicy, in a fixed order, and fails the render for a combination t
 {{- end -}}
 
 {{- /*
+Whether the installed KeycloakRealm CRD (ctx.crd, the result of `lookup`) declares spec.<ctx.key>: prints "true" when it does, and also when
+there is nothing to check (an empty crd: helm template, or the KOG not installed yet), prints nothing when the CRD is there and lacks the key.
+For a value that is on by default, where a refusal on an old KOG would break every upgrade before the provider's.
+*/ -}}
+{{- define "kr.realmFieldDeclared" -}}
+{{- if not .crd -}}true
+{{- else -}}
+{{- range $ver := (dig "spec" "versions" list .crd) -}}
+{{- if eq $ver.name "v1" -}}
+{{- if hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" dict $ver) $.key -}}true{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /*
 Fails the render when the installed KeycloakRealm CRD (ctx.crd, the result of `lookup`) does not declare a key the chart is about to render:
 the CRD prunes an undeclared field silently, so the policy would never reach Keycloak while the resource stays Ready. An empty crd
 (helm template, or the KOG not installed yet) cannot be checked and passes; the apply then fails on the missing kind.

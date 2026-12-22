@@ -17,7 +17,7 @@ CHART = Path("helm/krateo-keycloak-realm")
 SNAP = sorted(Path("hack/testdata").glob("keycloak-config-kog-*-keycloakrealm-schema.json"))[-1]
 KOG = json.loads(SNAP.read_text())
 # accountTheme arrived after the 0.20.0 snapshot (keycloak-provider-kog#161): it is declared-checked by the lookup refusal below, not by the snapshot.
-OWN = {"configurationRef", "accountTheme"}  # added by the chart's own wiring, not a field of the CRD's body
+OWN = {"configurationRef", "accountTheme", "editUsernameAllowed"}  # added by the chart's own wiring, not a field of the CRD's body
 
 
 def spec(*extra):
@@ -54,6 +54,25 @@ def refusal(props):
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return p.stderr if p.returncode else ""
+
+
+def declared(crd):
+    """kr.realmFieldDeclared for editUsernameAllowed against a fake installed CRD (None = no CRD to check): 'true' or ''."""
+    work = Path(tempfile.mkdtemp(prefix="realmthemes-decl-"))
+    try:
+        dst = work / "c"
+        shutil.copytree(CHART, dst)
+        cy = dst / "Chart.yaml"
+        cy.write_text(cy.read_text().replace("CHART_VERSION", "0.0.0-ci"))
+        c = json.dumps({} if crd is None else {"spec": {"versions": [{"name": "v1", "schema": {"openAPIV3Schema": {"properties": {"spec": {"properties": {k: {} for k in crd}}}}}}]}})
+        (dst / "templates" / "zz-decl-test.yaml").write_text(
+            'declared: "{{ include "kr.realmFieldDeclared" (dict "crd" (fromJson `' + c + '`) "key" "editUsernameAllowed") }}"\n')
+        p = subprocess.run(["helm", "template", "r", str(dst), "-s", "templates/zz-decl-test.yaml", "--set", "parentClient.redirectUris[0]=https://x/auth"], capture_output=True, text=True)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if p.returncode:
+        return "ERR " + p.stderr[:200]
+    return yaml.safe_load(p.stdout)["declared"]
 
 
 def undeclared(snapshot, s):
@@ -98,7 +117,19 @@ if "accountTheme" not in refusal(["realm", "loginTheme"]) or "realm.accountTheme
     errors.append("a KeycloakRealm CRD without spec.accountTheme was not refused, naming realm.accountTheme")
 if refusal(["realm", "loginTheme", "accountTheme"]):
     errors.append(f"a KeycloakRealm CRD that declares spec.accountTheme was refused: {refusal(['realm', 'accountTheme'])[:200]}")
+# editUsernameAllowed: false by default and rendered (the default render gains this one field), an explicit true rendered as true, nothing else moves
+if off.get("editUsernameAllowed") is not False:
+    errors.append(f"default values rendered spec.editUsernameAllowed={off.get('editUsernameAllowed')!r}; want false")
+if spec("--set", "realm.editUsernameAllowed=true").get("editUsernameAllowed") is not True:
+    errors.append("realm.editUsernameAllowed=true was not rendered as true")
+if spec("--set", "realm.editUsernameAllowed=false").get("editUsernameAllowed") is not False:
+    errors.append("realm.editUsernameAllowed=false was not rendered as false")
+# the CRD check: declared -> rendered, not declared -> left out, no CRD to look at (helm template) -> rendered; and the control that it can say no
+for label, crd, want in (("no CRD to check", None, "true"), ("CRD declares it", ["realm", "editUsernameAllowed"], "true"), ("CRD lacks it", ["realm", "accountTheme"], "")):
+    got = declared(crd)
+    if got != want:
+        errors.append(f"kr.realmFieldDeclared, {label}: got {got!r}, want {want!r}")
 # the default wording of the other callers is unchanged
 if errors:
     print("\n".join("::error::" + e for e in errors)); sys.exit(1)
-print(f"OK: loginTheme/emailTheme/accountTheme render only when set, accountTheme is refused where the CRD lacks it, and {SNAP.name} declares both as strings ({len(on)} spec keys all declared)")
+print(f"OK: loginTheme/emailTheme/accountTheme render only when set, accountTheme is refused where the CRD lacks it, editUsernameAllowed renders false by default and is left out where the CRD lacks it, and {SNAP.name} declares both as strings ({len(on)} spec keys all declared)")
