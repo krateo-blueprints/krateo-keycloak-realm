@@ -159,6 +159,7 @@ satisfied by the password. Args: v, path, acrValues. */ -}}
 {{- define "kr.check" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
 {{- include "kr.checkIdentityProviders" . -}}
+{{- include "kr.checkRealmFlow" . -}}
 {{- include "kr.checkGroupChildren" . -}}
 {{- /* users[].groups renders one identity-lifecycle GroupMembership per (user, group). Every precondition fails the render,
 naming the key: a skipped membership would leave a persona without the group and nothing would say so. Only when at least
@@ -1237,4 +1238,149 @@ spec:
   clientId: {{ $il.clientId | quote }}
   clientScope: {{ $scope | quote }}
 {{- end }}
+{{- end -}}
+
+{{- /* ---- stepUpLadder.realmFlow: the realm's sign-in flow records levels (see docs/realm-flow.md). One set of helpers builds every flow, so the realm's and the portal's cannot drift. ---- */ -}}
+
+{{- /* The effective alias of the portal's step-up flow: the flow of stepUpLadder.flowAlias, or, with realmFlow, its levels version <flowAlias>-levels (a NEW flow: the existing one is left as it is and unbound, because
+a step cannot be turned into a sub-flow in place). Every client binding of the ladder reads it from here. */ -}}
+{{- define "kr.ladderAlias" -}}
+{{- $v := include "kr.values" . | fromYaml -}}
+{{- if $v.stepUpLadder.realmFlow -}}{{ printf "%s-levels" $v.stepUpLadder.flowAlias }}{{- else -}}{{ $v.stepUpLadder.flowAlias }}{{- end -}}
+{{- end -}}
+
+{{- /* Level 2: "code or key", with the set-up of a code app when the person has neither. A CONDITIONAL "have" sub-flow (a factor is configured: code OR key) and a CONDITIONAL "setup" sub-flow that runs only when "have" did not.
+Args: flow (parent flow alias), t (name prefix). Returns a JSON list of steps. */ -}}
+{{- define "kr.lvHaveSetup" -}}
+{{- $f := .flow -}}{{- $t := .t -}}{{- $have := printf "%s-have" $f -}}{{- $setup := printf "%s-setup" $f -}}
+{{- $s := list -}}
+{{- $s = append $s (dict "n" (printf "%s-have" $t) "flow" $f "sub" $have "req" "CONDITIONAL" "prio" 20) -}}
+{{- $s = append $s (dict "n" (printf "%s-have-conf" $t) "flow" $have "provider" "conditional-user-configured" "req" "REQUIRED" "prio" 10) -}}
+{{- $s = append $s (dict "n" (printf "%s-have-otp" $t) "flow" $have "provider" "auth-otp-form" "req" "ALTERNATIVE" "prio" 20) -}}
+{{- $s = append $s (dict "n" (printf "%s-have-key" $t) "flow" $have "provider" "webauthn-authenticator" "req" "ALTERNATIVE" "prio" 30) -}}
+{{- $s = append $s (dict "n" (printf "%s-setup" $t) "flow" $f "sub" $setup "req" "CONDITIONAL" "prio" 30) -}}
+{{- $s = append $s (dict "n" (printf "%s-setup-not" $t) "flow" $setup "provider" "conditional-sub-flow-executed" "req" "REQUIRED" "prio" 10 "config" (dict "flow_to_check" $have "check_result" "not-executed")) -}}
+{{- $s = append $s (dict "n" (printf "%s-setup-otp" $t) "flow" $setup "provider" "auth-otp-form" "req" "REQUIRED" "prio" 20) -}}
+{{- $s | toJson -}}
+{{- end -}}
+
+{{- /* A browser flow with levels: cookie and identity provider redirector as Keycloak's own browser flow; forms: level 1 = password and, when ordinary, Keycloak's standard "Browser - Conditional 2FA" (its condition and its code form; the standard one's other steps are DISABLED in Keycloak); level 2 LAST = code or key. Keycloak reads the level of each credential from its LAST occurrence in the flow, so a flow without a key step has no level for a key, and registering or removing one would ask for nothing.
+Args: flow (alias), t (name prefix), ordinary (bool). Returns a JSON list of steps (every one with a requirement other than DISABLED counts for waitFor). */ -}}
+{{- define "kr.lvLadder" -}}
+{{- $F := .flow -}}{{- $t := .t -}}
+{{- $s := list -}}
+{{- $s = append $s (dict "n" (printf "%s-cookie" $t) "flow" $F "provider" "auth-cookie" "req" "ALTERNATIVE" "prio" 10) -}}
+{{- $s = append $s (dict "n" (printf "%s-idp" $t) "flow" $F "provider" "identity-provider-redirector" "req" "ALTERNATIVE" "prio" 25) -}}
+{{- $s = append $s (dict "n" (printf "%s-forms" $t) "flow" $F "sub" (printf "%s-forms" $F) "req" "ALTERNATIVE" "prio" 30) -}}
+{{- $s = append $s (dict "n" (printf "%s-loa1" $t) "flow" (printf "%s-forms" $F) "sub" (printf "%s-loa1" $F) "req" "CONDITIONAL" "prio" 10) -}}
+{{- $s = append $s (dict "n" (printf "%s-loa1-cond" $t) "flow" (printf "%s-loa1" $F) "provider" "conditional-level-of-authentication" "req" "REQUIRED" "prio" 10 "config" (dict "loa-condition-level" "1" "loa-max-age" "36000")) -}}
+{{- $s = append $s (dict "n" (printf "%s-pwd" $t) "flow" (printf "%s-loa1" $F) "provider" "auth-username-password-form" "req" "REQUIRED" "prio" 20) -}}
+{{- if .ordinary -}}
+{{- $c := printf "%s-loa1-2fa" $F -}}
+{{- $s = append $s (dict "n" (printf "%s-2fa" $t) "flow" (printf "%s-loa1" $F) "sub" $c "req" "CONDITIONAL" "prio" 30) -}}
+{{- $s = append $s (dict "n" (printf "%s-2fa-conf" $t) "flow" $c "provider" "conditional-user-configured" "req" "REQUIRED" "prio" 10) -}}
+{{- $s = append $s (dict "n" (printf "%s-2fa-otp" $t) "flow" $c "provider" "auth-otp-form" "req" "ALTERNATIVE" "prio" 20) -}}
+{{- end -}}
+{{- $s = append $s (dict "n" (printf "%s-loa2" $t) "flow" (printf "%s-forms" $F) "sub" (printf "%s-loa2" $F) "req" "CONDITIONAL" "prio" 20) -}}
+{{- $s = append $s (dict "n" (printf "%s-loa2-cond" $t) "flow" (printf "%s-loa2" $F) "provider" "conditional-level-of-authentication" "req" "REQUIRED" "prio" 10 "config" (dict "loa-condition-level" "2" "loa-max-age" "0")) -}}
+{{- $s = concat $s (include "kr.lvHaveSetup" (dict "flow" (printf "%s-loa2" $F) "t" (printf "%s-l2" $t)) | fromJsonArray) -}}
+{{- $s | toJson -}}
+{{- end -}}
+
+{{- /* waitFor of a binding, computed from the steps that are rendered (never typed): the number of steps of the flow tree and the number of them that carry a config. Args: steps (list). Returns JSON {executions, configured}. */ -}}
+{{- define "kr.lvWaitFor" -}}
+{{- $n := 0 -}}{{- $m := 0 -}}
+{{- range .steps -}}{{- if ne .req "DISABLED" -}}{{- $n = add $n 1 -}}{{- if .config -}}{{- $m = add $m 1 -}}{{- end -}}{{- end -}}{{- end -}}
+{{- dict "executions" $n "configured" $m | toJson -}}
+{{- end -}}
+
+{{- /* One step as a KeycloakAuthenticationExecution. Args: root, v, p (object name prefix), step. */ -}}
+{{- define "kr.lvExec" -}}
+{{- $st := .step -}}
+{{ "\n" }}---
+apiVersion: {{ .v.resourceGroup }}/v1
+kind: KeycloakAuthenticationExecution
+metadata:
+  name: {{ printf "%s-%s" .p $st.n | trunc 63 | trimSuffix "-" }}
+  namespace: {{ .root.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" .root | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" .root | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" .root | nindent 2 }}
+  realm: {{ .v.realm.name | quote }}
+  flowAlias: {{ $st.flow | quote }}
+  {{- if $st.sub }}
+  subFlow: true
+  alias: {{ $st.sub | quote }}
+  description: {{ printf "levels: %s" $st.n | quote }}
+  {{- else }}
+  provider: {{ $st.provider }}
+  {{- end }}
+  requirement: {{ $st.req }}
+  priority: {{ $st.prio }}
+  {{- if $st.config }}
+  configAlias: {{ printf "%s-%s" .p $st.n | quote }}
+  config:
+    {{- toYaml $st.config | nindent 4 }}
+  {{- end }}
+{{- end -}}
+
+{{- /* One authentication flow object. Args: root, v, p, name, alias, description. */ -}}
+{{- define "kr.lvFlow" -}}
+{{ "\n" }}---
+apiVersion: {{ .v.resourceGroup }}/v1
+kind: KeycloakAuthenticationFlow
+metadata:
+  name: {{ printf "%s-%s" .p .name | trunc 63 | trimSuffix "-" }}
+  namespace: {{ .root.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" .root | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" .root | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" .root | nindent 2 }}
+  realm: {{ .v.realm.name | quote }}
+  alias: {{ .alias | quote }}
+  description: {{ .description | quote }}
+  providerId: basic-flow
+  topLevel: true
+  builtIn: false
+{{- end -}}
+
+{{- define "kr.checkRealmFlow" -}}
+{{- $v := include "kr.values" . | fromYaml -}}
+{{- $s := $v.stepUpLadder -}}
+{{- if and $s.realmFlowSecurityKeys (not $s.realmFlow) -}}{{- fail "stepUpLadder.realmFlowSecurityKeys needs stepUpLadder.realmFlow: a key is protected only where the flows have levels" -}}{{- end -}}
+{{- if $s.realmFlow -}}
+{{- if not $s.enabled -}}{{- fail "stepUpLadder.realmFlow needs stepUpLadder.enabled: the realm's flow and the portal's flow are built from the same ladder" -}}{{- end -}}
+{{- if eq $s.realmFlowAlias $s.flowAlias -}}{{- fail "stepUpLadder.realmFlowAlias must differ from stepUpLadder.flowAlias" -}}{{- end -}}
+{{- /* waitFor (a binding waits for the whole flow) exists only in a keycloak-config-kog that has it, on BOTH binding kinds; the API server would drop it silently otherwise (same lookup pattern as the OIDCConfig fields). */ -}}
+{{- range $kind := list "keycloakrealmflowbindings" "keycloakclientflowbindings" -}}
+{{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "%s.%s" $kind $v.resourceGroup) -}}
+{{- if $crd -}}
+{{- range $ver := $crd.spec.versions -}}
+{{- if $ver.served -}}
+{{- if not (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" (dict) $ver) "waitFor") -}}
+{{- fail (printf "stepUpLadder.realmFlow: the cluster's %s CRD has no `waitFor` field, so a binding could point at a half-built flow. Install a keycloak-config-kog that serves it first" $kind) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $s.realmFlowSecurityKeys -}}
+{{- /* Clients bound to the old step-up flow by another chart (a binding object that this release does not own) keep that flow, which does not accept a key. */ -}}
+{{- $own := dict -}}
+{{- $objs := lookup (printf "%s/v1" $v.resourceGroup) "KeycloakClientFlowBinding" "" "" -}}
+{{- if $objs -}}{{- range $o := $objs.items -}}
+{{- if and (eq (dig "spec" "flowAlias" "" $o) $s.flowAlias) (ne (dig "metadata" "labels" "app.kubernetes.io/instance" "" $o) $.Release.Name) -}}
+{{- $_ := set $own (printf "%s/%s (client %s)" $o.metadata.namespace $o.metadata.name (dig "spec" "clientId" "" $o)) true -}}
+{{- end -}}
+{{- end -}}{{- end -}}
+{{- if $own -}}
+{{- fail (printf "stepUpLadder.realmFlowSecurityKeys: these KeycloakClientFlowBinding objects still bind a client to the old step-up flow %q and it does not accept a key: %s. Bind them to %q first" $s.flowAlias (keys $own | sortAlpha | join ", ") (include "kr.ladderAlias" .)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
