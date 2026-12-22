@@ -9,15 +9,14 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
-## Unreleased — `realm.editUsernameAllowed`: usernames are not editable, declared
+## Unreleased — `realm.editUsernameAllowed`: whether users may change their own username
 
-**What.** `realm.editUsernameAllowed` (default `false`) renders `KeycloakRealm.spec.editUsernameAllowed`, so a user cannot change their own username
-and a change made in the console is noticed and put back at the next poll (usernames must not change hands). **The default render changes by one
-field**: `editUsernameAllowed: false` on the KeycloakRealm; a realm where Keycloak held `true` is set to `false` on the next upgrade. The field exists only in
-keycloak-config-kog >= 0.30.0, and the value is on by default, so the render looks the installed CRD up and, where the field is not declared, leaves it
-out with a comment in the KeycloakRealm: no upgrade is refused before the provider's. An explicit `true` on such a KOG fails the render, naming the
-version, because leaving it out would not do what was asked. `helm template` has no cluster and renders it. `hack/check-realm-themes.py` (lint) proves the
-default, the explicit values, the omission and the refusal with fake CRDs.
+**What.** `realm.editUsernameAllowed` (default unset) renders `KeycloakRealm.spec.editUsernameAllowed`, Keycloak's "Edit username" setting: unset renders
+nothing, `false` and `true` are declarations that are put back at the next poll if changed in the console. **The default render does not change.** The
+field exists only in keycloak-config-kog >= 0.30.0, so where the value is set the render looks the installed CRD up and fails, naming the version,
+if the field is not declared (an older CRD would prune it silently); `helm template` has no cluster and renders it. `hack/check-realm-themes.py` (lint) proves
+unset, false and true and the refusal against fake CRDs; the step T6 of `e2e-fresh-full-path` proves them against a real Keycloak (unset leaves a value set
+in the console alone across an update, false and true arrive) and the refusal against the live CRD without the field.
 
 ## Unreleased — `realm.accountTheme`
 

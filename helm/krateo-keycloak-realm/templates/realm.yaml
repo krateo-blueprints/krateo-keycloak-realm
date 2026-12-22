@@ -28,14 +28,10 @@ spec:
   {{- include "kr.requireRealmFields" (dict "crd" (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakrealms.%s" (include "kr.values" $ | fromYaml).resourceGroup)) "keys" (list "accountTheme") "group" (include "kr.values" $ | fromYaml).resourceGroup "what" "realm.accountTheme" "fix" "upgrade keycloak-config-kog to >= 0.28.0, whose KeycloakRealm declares accountTheme, or unset realm.accountTheme") }}
   accountTheme: {{ . | quote }}
   {{- end }}
-  {{- /* realm.editUsernameAllowed: on by default (false), so it is rendered only where the installed KeycloakRealm CRD declares the field (keycloak-config-kog >= 0.30.0; an older CRD would prune it silently). An older KOG is not refused for the default, so no upgrade breaks before the provider's; an explicit true there is refused, since leaving it out would not do what was asked. helm template has no cluster and renders it. */}}
-  {{- $eu := dig "editUsernameAllowed" false $r }}
-  {{- if include "kr.realmFieldDeclared" (dict "crd" (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakrealms.%s" (include "kr.values" $ | fromYaml).resourceGroup)) "key" "editUsernameAllowed") }}
-  editUsernameAllowed: {{ $eu }}
-  {{- else if $eu }}
-  {{- fail "realm.editUsernameAllowed is true, but the KeycloakRealm CRD installed in this cluster does not declare spec.editUsernameAllowed, so it would be pruned silently. Fix: upgrade keycloak-config-kog to >= 0.30.0, or leave realm.editUsernameAllowed at false" }}
-  {{- else }}
-  # realm.editUsernameAllowed (false) is not rendered: the installed KeycloakRealm CRD does not declare spec.editUsernameAllowed (keycloak-config-kog >= 0.30.0 does); Keycloak keeps its own value
+  {{- /* realm.editUsernameAllowed: unset (null, the default) renders nothing, so Keycloak keeps its value and an installation on a provider without the field notices nothing. false is a declaration (users may not change their own username), true another; both need keycloak-config-kog >= 0.30.0, whose KeycloakRealm declares the field (an older CRD would prune it silently): the render fails where the installed CRD lacks it. */}}
+  {{- if not (kindIs "invalid" $r.editUsernameAllowed) }}
+  {{- include "kr.requireRealmFields" (dict "crd" (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakrealms.%s" (include "kr.values" $ | fromYaml).resourceGroup)) "keys" (list "editUsernameAllowed") "group" (include "kr.values" $ | fromYaml).resourceGroup "what" "realm.editUsernameAllowed" "fix" "upgrade keycloak-config-kog to >= 0.30.0, whose KeycloakRealm declares editUsernameAllowed, or leave realm.editUsernameAllowed unset") }}
+  editUsernameAllowed: {{ $r.editUsernameAllowed }}
   {{- end }}
   {{- /* Password policy and brute force: rendered only when set (nothing by default), so an unset value leaves what the realm holds. */}}
   {{- with (include "kr.realmSecurity" . | fromYaml) }}

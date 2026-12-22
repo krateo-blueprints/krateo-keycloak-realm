@@ -52,10 +52,10 @@ realm:
   # keycloak-config-kog >= 0.28.0, whose KeycloakRealm declares accountTheme; the
   # render fails, naming it, where the installed CRD does not.
   accountTheme: ""
-  # Whether a user may change their own username. false (default) is rendered, so a change made in the console is noticed and put back
-  # at the next poll. Rendered only where the installed KeycloakRealm CRD declares the field (keycloak-config-kog >= 0.30.0): on an older
-  # KOG it is left out with a note in the render, and an explicit true there fails the render, naming the version.
-  editUsernameAllowed: false
+  # Whether users of the realm may change their own username. null (default) renders nothing, so Keycloak keeps its own value; false and true
+  # are declarations and are put back at the next poll if changed in the console. Needs keycloak-config-kog >= 0.30.0 (the render fails
+  # where the installed KeycloakRealm CRD does not declare the field).
+  editUsernameAllowed: null
   enabled: true
   # Accounts are created only through an administrator-approved joiner flow, never by self-registration.
   registrationAllowed: false

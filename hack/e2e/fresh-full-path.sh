@@ -2,7 +2,7 @@
 # Kind end-to-end of a FRESH install in full-path mode: an empty cluster, THIS chart (the working tree) installed once with
 # groupsFullPath: true and groupsFullPathTransition: false (no later helm upgrade), then REAL browser sign-ins whose tokens are read.
 #
-#   KOG_VERSION=0.28.0 KC_CHART_VERSION=0.14.0 OASGEN_VERSION=1.17.0 hack/e2e/fresh-full-path.sh
+#   KOG_VERSION=0.30.0 KC_CHART_VERSION=0.14.0 OASGEN_VERSION=1.17.0 hack/e2e/fresh-full-path.sh
 #
 # Setup: groups admins, devs, tenants -> [test, other]; oidcConfig.allowedGroups /admins, /devs, /tenants/test; local users made by the
 # chart's users[] (admin in admins, dev in devs), one more local user in /tenants and /tenants/test (see "memberships" below); one upstream realm
@@ -28,7 +28,7 @@
 #   administrator and no Admin API call (the only Admin API use for this user is a read of its credentials list, R0); then A2 is that user's sign-in.
 # Every credential is generated inside this script and never printed; JWT payloads are decoded here and only groups and subjects are printed.
 set -uo pipefail
-OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.74.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.14.0} KOGV=${KOG_VERSION:-0.28.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
+OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.74.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.14.0} KOGV=${KOG_VERSION:-0.30.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CHART=$ROOT/helm/krateo-keycloak-realm
@@ -655,26 +655,41 @@ kc get crd $CRDN -o json | jq --argjson p "$PROP" '(.spec.versions[] | select(.n
 RG=$(hm upgrade $REL $CHARTTGZ -n $NS -f $WK/fp-values.yaml --dry-run=server 2>&1); RGC=$?
 [ $RGC = 0 ] && pass "T5: with the field declared the same upgrade is accepted (control)" || fail "T5: control: the upgrade is refused with the field declared: $(echo "$RG" | head -3 | cut -c1-300)"
 
-step "T6: realm.editUsernameAllowed (false by default): rendered where the CRD declares it, left out with a note where it does not, never a refusal for the default"
-HASEU=$(kc get crd $CRDN -o json | jq -r '[.spec.versions[] | select(.name == "v1") | .schema.openAPIV3Schema.properties.spec.properties.editUsernameAllowed][0] != null')
-echo "the installed KeycloakRealm CRD (keycloak-config-kog $KOGV) declares spec.editUsernameAllowed: $HASEU"
-if [ "$HASEU" = true ]; then
-  [ "$(api GET "" | jq -r .editUsernameAllowed)" = false ] && pass "T6: Keycloak holds editUsernameAllowed false for realm $REALM (declared by the chart's default)" || fail "T6: realm editUsernameAllowed is $(api GET "" | jq -r .editUsernameAllowed)"
-else
-  echo "NOTE  this KOG does not declare editUsernameAllowed yet: the chart must leave it out (the field arrives with keycloak-config-kog >= 0.30.0)"
-  [ "$(api GET "" | jq -r .editUsernameAllowed)" = false ] && echo "NOTE  Keycloak's own value is false (a new realm's default), untouched by the chart"
-fi
-grep -v '^  accountTheme:' $WK/fp-values.yaml > $WK/fp-values-noacct.yaml
-kc get crd $CRDN -o json | jq 'del(.spec.versions[].schema.openAPIV3Schema.properties.spec.properties.editUsernameAllowed)' | kc replace -f - >/dev/null && pass "T6: editUsernameAllowed is taken out of the CRD (the shape of a KOG that does not declare it)"
-RD=$(hm upgrade $REL $CHARTTGZ -n $NS -f $WK/fp-values-noacct.yaml --dry-run=server 2>&1); RDC=$?
-{ [ $RDC = 0 ] && echo "$RD" | grep -q "realm.editUsernameAllowed (false) is not rendered" && ! echo "$RD" | grep -q "^  editUsernameAllowed:"; } && pass "T6: with the field undeclared the default upgrade is accepted and the field is left out, with the note in the KeycloakRealm" || fail "T6: default upgrade on a CRD without the field (rc=$RDC): $(echo "$RD" | head -3 | cut -c1-300)"
-RT=$(hm upgrade $REL $CHARTTGZ -n $NS -f $WK/fp-values-noacct.yaml --set realm.editUsernameAllowed=true --dry-run=server 2>&1); RTC=$?
-{ [ $RTC != 0 ] && echo "$RT" | grep -q "keycloak-config-kog to >= 0.30.0"; } && pass "T6: an explicit true on such a KOG is refused, naming keycloak-config-kog >= 0.30.0" || fail "T6: explicit true (rc=$RTC): $(echo "$RT" | head -3 | cut -c1-300)"
-if [ "$HASEU" = true ]; then
-  kc get crd $CRDN -o json | jq --argjson p "$(echo '{"type":"boolean"}')" '(.spec.versions[] | select(.name == "v1") | .schema.openAPIV3Schema.properties.spec.properties.editUsernameAllowed) = $p' | kc replace -f - >/dev/null && pass "T6: the field is back in the CRD"
-  RB=$(hm upgrade $REL $CHARTTGZ -n $NS -f $WK/fp-values-noacct.yaml --dry-run=server 2>&1)
-  echo "$RB" | grep -q "^  editUsernameAllowed: false" && pass "T6: with the field declared the default upgrade renders editUsernameAllowed: false (control)" || fail "T6: control: editUsernameAllowed: false is not in the render"
-fi
+step "T6: realm.editUsernameAllowed against a real Keycloak (keycloak-config-kog $KOGV): unset leaves the value alone, false and true arrive"
+EUV() { api GET "" | jq -r .editUsernameAllowed; }
+eu_is() { [ "$(EUV)" = "$1" ]; }
+dn_is() { [ "$(api GET "" | jq -r .displayName)" = "$1" ]; }
+[ "$(kc get crd $CRDN -o json | jq -r '[.spec.versions[] | select(.name == "v1") | .schema.openAPIV3Schema.properties.spec.properties.editUsernameAllowed][0] != null')" = true ] \
+  && pass "T6: the installed CRD declares spec.editUsernameAllowed" || fail "T6: the installed CRD of $KOGV does not declare spec.editUsernameAllowed (needs keycloak-config-kog >= 0.30.0)"
+[ "$(kc -n $NS get keycloakrealm.keycloak.ogen.krateo.io -l app.kubernetes.io/instance=$REL -o json | jq -r '[.items[].spec | has("editUsernameAllowed")] | any')" = false ] \
+  && pass "T6: unset: the KeycloakRealm of the install carries no editUsernameAllowed" || fail "T6: unset: the KeycloakRealm carries editUsernameAllowed"
+echo "Keycloak holds editUsernameAllowed=$(EUV) after the install (the value was unset)"
+# unset: a value set by hand in the console stays, across an update that does reach Keycloak (a displayName edit is the control)
+BODY=$(api GET "" | jq -c '.editUsernameAllowed = true'); api PUT "" -d "$BODY" -o /dev/null
+eu_is true && pass "T6: unset: true set by hand in Keycloak" || fail "T6: unset: the hand change did not take"
+hm upgrade $REL $CHARTTGZ -n $NS -f $WK/fp-values.yaml --set realm.displayName="Full path edited" > $WK/t6a.log 2>&1 && pass "T6: unset: upgrade with an edited displayName" || { fail "T6: upgrade"; tail -5 $WK/t6a.log; }
+until_cmd 72 5 dn_is "Full path edited" \
+  && pass "T6: unset: control: the displayName edit reached Keycloak (an update was sent)" || fail "T6: unset: control: the displayName edit never reached Keycloak"
+eu_is true && pass "T6: unset: editUsernameAllowed is still true after that update" || fail "T6: unset: the update changed editUsernameAllowed to $(EUV)"
+# false is a declaration: it arrives
+hm upgrade $REL $CHARTTGZ -n $NS -f $WK/fp-values.yaml --set realm.displayName="Full path edited" --set realm.editUsernameAllowed=false > $WK/t6b.log 2>&1 && pass "T6: upgrade with realm.editUsernameAllowed=false" || { fail "T6: upgrade false"; tail -5 $WK/t6b.log; }
+until_cmd 72 5 eu_is false && pass "T6: false arrived: Keycloak holds editUsernameAllowed false" || fail "T6: false did not arrive (Keycloak holds $(EUV))"
+# put back by hand to true: the declaration is repaired at the next poll
+BODY=$(api GET "" | jq -c '.editUsernameAllowed = true'); api PUT "" -d "$BODY" -o /dev/null
+until_cmd 72 5 eu_is false && pass "T6: false: true set by hand was put back to false" || fail "T6: false: the hand change stayed (Keycloak holds $(EUV))"
+# true arrives
+hm upgrade $REL $CHARTTGZ -n $NS -f $WK/fp-values.yaml --set realm.displayName="Full path edited" --set realm.editUsernameAllowed=true > $WK/t6c.log 2>&1 && pass "T6: upgrade with realm.editUsernameAllowed=true" || { fail "T6: upgrade true"; tail -5 $WK/t6c.log; }
+until_cmd 72 5 eu_is true && pass "T6: true arrived: Keycloak holds editUsernameAllowed true" || fail "T6: true did not arrive (Keycloak holds $(EUV))"
+# the refusal where the installed CRD lacks the field (the live CRD with the field taken out, the shape of a KOG before 0.30.0): unset is accepted and carries nothing, false and true are refused
+EUPROP=$(kc get crd $CRDN -o json | jq -c '[.spec.versions[] | select(.name == "v1") | .schema.openAPIV3Schema.properties.spec.properties.editUsernameAllowed][0]')
+kc get crd $CRDN -o json | jq 'del(.spec.versions[].schema.openAPIV3Schema.properties.spec.properties.editUsernameAllowed)' | kc replace -f - >/dev/null && pass "T6: editUsernameAllowed is taken out of the CRD"
+RU=$(hm upgrade $REL $CHARTTGZ -n $NS -f $WK/fp-values.yaml --dry-run=server 2>&1); RUC=$?
+{ [ $RUC = 0 ] && ! echo "$RU" | grep -q "editUsernameAllowed"; } && pass "T6: unset on a CRD without the field: accepted, and nothing about the field is rendered" || fail "T6: unset on a CRD without the field (rc=$RUC): $(echo "$RU" | head -3 | cut -c1-300)"
+for v in false true; do
+  RX=$(hm upgrade $REL $CHARTTGZ -n $NS -f $WK/fp-values.yaml --set realm.editUsernameAllowed=$v --dry-run=server 2>&1); RXC=$?
+  { [ $RXC != 0 ] && echo "$RX" | grep -q "does not declare spec.editUsernameAllowed" && echo "$RX" | grep -q "keycloak-config-kog to >= 0.30.0"; } && pass "T6: $v on a CRD without the field is refused, naming keycloak-config-kog >= 0.30.0" || fail "T6: $v on a CRD without the field (rc=$RXC): $(echo "$RX" | head -3 | cut -c1-300)"
+done
+kc get crd $CRDN -o json | jq --argjson p "$EUPROP" '(.spec.versions[] | select(.name == "v1") | .schema.openAPIV3Schema.properties.spec.properties.editUsernameAllowed) = $p' | kc replace -f - >/dev/null && pass "T6: the field is back in the CRD"
 
 echo; echo "SUMMARY fails=$FAILS keycloak=$KCVER kog=$KOGV keycloak-chart=$KCCHARTV authn=$AUTHNV snowplow=$SNOWV oasgen=$OASGENV identity-lifecycle=$ILV"
 exit $FAILS

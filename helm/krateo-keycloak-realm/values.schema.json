@@ -55,7 +55,11 @@
           "maxLength": 128
         },
         "editUsernameAllowed": {
-          "type": "boolean"
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether users of the realm may change their own username. null (default) renders nothing; false and true are declarations. Needs keycloak-config-kog >= 0.30.0."
         },
         "enabled": {
           "type": "boolean"
