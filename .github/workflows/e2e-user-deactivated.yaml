@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   e2e:
-    name: keycloak ${{ matrix.kc }}
+    name: keycloak ${{ matrix.kc }}, identity-lifecycle ${{ matrix.il || '0.16.0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -32,6 +32,12 @@ jobs:
             kc_chart: "0.10.0"
           - kc: "26.6.3"
             kc_chart: "0.4.2"
+          # the whole order for a new administrator as one chain (declared person, first password, code app, a hand-made UserLifecycle
+          # Deactivated then Active, a group through the values): needs identity-lifecycle that enables the account it disabled (0.18.0 and later)
+          - kc: "26.8.3"
+            kc_chart: "0.10.0"
+            il: "0.19.0"
+            chain: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -49,6 +55,8 @@ jobs:
           KC_CHART_VERSION: ${{ matrix.kc_chart }}
           EXPECT_KC: ${{ matrix.kc }}
           KOG_VERSION: ${{ inputs.kog_version || '0.26.0' }}
+          IDENTITY_LIFECYCLE_VERSION: ${{ matrix.il || '0.16.0' }}
+          CHAIN: ${{ matrix.chain || '0' }}
           OASGEN_VERSION: "1.15.0"
         run: hack/e2e/user-deactivated.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
 
@@ -65,6 +73,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: e2e-user-deactivated-kc-${{ matrix.kc }}
+          name: e2e-user-deactivated-kc-${{ matrix.kc }}-il-${{ matrix.il || '0.16.0' }}
           path: ${{ runner.temp }}/out
           if-no-files-found: warn

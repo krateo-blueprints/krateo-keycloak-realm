@@ -297,6 +297,7 @@ step "port-forwards"
 pf() { while true; do kc port-forward "$@" >/dev/null 2>&1; sleep 1; done; }
 pf -n keycloak-system svc/keycloak-service 18080:8080 &
 waitfor 30 curl -sf http://127.0.0.1:18080/realms/$REALM/.well-known/openid-configuration && pass "Keycloak reachable through the port-forward" || { fail "Keycloak not reachable"; exit 1; }
+KC_URL_IN=$KC_URL
 export KUBECONFIG=$KCFG NS REALM KC_URL=http://127.0.0.1:18080 PORTAL_CLIENT=krateo-portal PORTAL_REDIRECT LEAVER CONTROL RT_FILE=$WK/rt.json RESYNC_WINDOW=${RESYNC_WINDOW:-420}
 acc() { timeout 1500 python3 -I -u $HERE/user-deactivated.py "$1" 2>&1 | tee -a $OUT/accept.log; [ "${PIPESTATUS[0]}" = 0 ] && pass "acceptance $1" || fail "acceptance $1"; }
 
@@ -321,5 +322,49 @@ step "the leaver's entry is dropped from users[]"
 hm upgrade krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/values-dropped.yaml > $WK/r4.log 2>&1 \
   && pass "helm upgrade: entry dropped" || { fail "helm upgrade dropped"; tail -20 $WK/r4.log; exit 1; }
 acc dropped
+if [ "${CHAIN:-}" = 1 ]; then
+step "the chain: a new administrator declared in users[] (name, address verified, no group): first password, code app, sessions, a hand-made UserLifecycle Deactivated then Active, then a group through the values"
+export CHAIN_USER=dl-new CHAIN_STATE=$WK/chain.json
+python3 - $WK/values-dropped.yaml $WK/values-chain.yaml $WK/values-chain-group.yaml <<'PY'
+import sys, yaml
+v = yaml.safe_load(open(sys.argv[1]))
+v["users"].append({"username": "dl-new", "firstName": "New", "lastName": "Admin", "email": "dl-new@example.test", "emailVerified": True, "groups": []})
+yaml.safe_dump(v, open(sys.argv[2], "w"), default_flow_style=False)
+v["users"][-1]["groups"] = ["admins"]
+yaml.safe_dump(v, open(sys.argv[3], "w"), default_flow_style=False)
+PY
+hm upgrade krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/values-chain.yaml > $WK/r5.log 2>&1 \
+  && pass "helm upgrade: the new administrator declared" || { fail "helm upgrade chain"; tail -20 $WK/r5.log; exit 1; }
+acc chain1
+step "chain: a UserLifecycle made by hand (not users[].deactivated), state Deactivated"
+cat <<YAML | kc apply -f - >/dev/null && pass "UserLifecycle dl-new-chain applied (Deactivated)" || fail "UserLifecycle apply"
+apiVersion: identity.krateo.io/v1alpha1
+kind: UserLifecycle
+metadata:
+  name: dl-new-chain
+spec:
+  username: dl-new
+  state: Deactivated
+  identityProvider:
+    type: keycloak
+    baseURL: $KC_URL_IN
+    realm: $REALM
+    clientID: identity-lifecycle
+    clientSecretRef:
+      name: identity-lifecycle-idp
+      key: clientSecret
+      namespace: $NS
+YAML
+RESYNC_WINDOW=300 acc chain2
+step "chain: state Active"
+kc patch userlifecycles.identity.krateo.io dl-new-chain --type merge -p '{"spec":{"state":"Active"}}' >/dev/null && pass "UserLifecycle dl-new-chain Active" || fail "UserLifecycle patch"
+acc chain3
+step "chain: every session ended, then the group through the values"
+acc chain5a
+hm upgrade krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/values-chain-group.yaml > $WK/r6.log 2>&1 \
+  && pass "helm upgrade: users[].groups for the new administrator" || { fail "helm upgrade chain group"; tail -20 $WK/r6.log; exit 1; }
+acc chain5b
+fi
+
 echo; echo "SUMMARY FAILS=$FAILS keycloak=${EXPECT_KC:-?} kog=$KOGV authn=$AUTHNV il=$ILV"
 exit $FAILS
