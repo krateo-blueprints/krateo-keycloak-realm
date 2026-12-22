@@ -604,7 +604,7 @@ notEmail and history hold for a random password (a collision has a probability o
 {{- fail (printf "%s: realm.passwordPolicy asks for at least %d characters (minLength %d; the character classes need %d plus one free character, with at least one lower-case letter, one upper-case letter, one digit and one symbol in every generated password) but allows at most %d: no password can satisfy it. Fix: lower realm.passwordPolicy.minLength or the class counts, or raise the maxLength(N) entry of realm.passwordPolicy.extra" $at $floor $minLen $need $maxLen) -}}
 {{- end -}}
 {{- $length := int ($gp.length | default 0) -}}
-{{- if eq $length 0 -}}{{- $length = min (max 24 $floor) $maxLen -}}{{- end -}}
+{{- if eq $length 0 -}}{{- $length = min (max 32 $floor) $maxLen -}}{{- end -}}
 {{- if lt $length $minLen -}}
 {{- fail (printf "%s.length (%d) is below realm.passwordPolicy.minLength (%d): Keycloak would refuse the password. Raise length or leave it unset (0 derives it from the policy)" $at $length $minLen) -}}
 {{- end -}}
@@ -615,14 +615,14 @@ notEmail and history hold for a random password (a collision has a probability o
 {{- fail (printf "%s.length (%d) is above the longest password this realm accepts (%d: Keycloak's default of 64, or the maxLength(N) entry of realm.passwordPolicy.extra). Lower length or leave it unset" $at $length $maxLen) -}}
 {{- end -}}
 {{- /* rotateEvery: ESO regenerates the password at that interval (refreshPolicy Periodic) and the KOG pushes the changed Secret to Keycloak at its next
-poll (3 minutes), so a password that expires is replaced before it does. At most half of expireDays: one missed rotation must not expire it. */ -}}
+poll (3 minutes), so a password that expires is replaced before it does. At most two thirds of expireDays: the last third is the time to notice a failed rotation. */ -}}
 {{- $rot := 0 -}}
 {{- if $gp.rotateEvery -}}
 {{- $rot = int (include "kr.durationSeconds" $gp.rotateEvery) -}}
 {{- if lt $rot 60 -}}{{- fail (printf "%s.rotateEvery (%s) is below one minute" $at $gp.rotateEvery) -}}{{- end -}}
 {{- $exp := mul (int ($pp.expireDays | default 0)) 86400 -}}
-{{- if and (gt $exp 0) (gt (mul $rot 2) $exp) -}}
-{{- fail (printf "%s.rotateEvery (%s) is more than half of realm.passwordPolicy.expireDays (%d days): one missed rotation would let the password expire. Use at most %s" $at $gp.rotateEvery (int $pp.expireDays) (printf "%dh" (div (int $exp) 7200))) -}}
+{{- if and (gt $exp 0) (gt (mul $rot 3) (mul $exp 2)) -}}
+{{- fail (printf "%s.rotateEvery (%s) is more than two thirds of realm.passwordPolicy.expireDays (%d days): too little time left to notice a failed rotation. Use at most %s" $at $gp.rotateEvery (int $pp.expireDays) (printf "%dh" (div (mul (int $exp) 2) 10800))) -}}
 {{- end -}}
 {{- end -}}
 {{- $gen := int ($gp.generation | default 1) -}}
@@ -682,7 +682,7 @@ spec:
   noUpper: {{ $pc.noUpper }}
   allowRepeat: true
   {{- if gt (int $pc.symbols) 0 }}
-  symbolCharacters: "!#%*+-.=@_"
+  symbolCharacters: "-_."
   {{- end }}
 {{- end }}
 ---

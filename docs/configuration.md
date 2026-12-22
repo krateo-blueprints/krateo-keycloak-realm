@@ -106,9 +106,9 @@ without the key (`hack/check-generated-password.py` compares against origin/main
 | key | default | meaning |
 |---|---|---|
 | `enabled` | `false` | renders the generators, one `ExternalSecret`, and `spec.credentials[]` on the `KeycloakUser` (`type: password`, `valueSecretRef`, `temporary: false`, `applyOn: always`): no required action at the first sign-in. Refused with `deactivated: true` and with `enabled: false` (an account that signs in nowhere), and when the External Secrets kinds (`external-secrets.io/v1` ExternalSecret and its `Password` generator) are not served |
-| `length` | `0` | `0` derives it: at least 24, at least `realm.passwordPolicy.minLength`, and more than the characters the policy's classes need. Refused below `minLength`, not above the characters the classes need, and above the realm's maximum (64, Keycloak's default, or the `maxLength(N)` entry of `realm.passwordPolicy.extra`) |
+| `length` | `0` | `0` derives it: at least 32, at least `realm.passwordPolicy.minLength`, and more than the characters the policy's classes need. Refused below `minLength`, not above the characters the classes need, and above the realm's maximum (64, Keycloak's default, or the `maxLength(N)` entry of `realm.passwordPolicy.extra`) |
 | `generation` | `1` | raise it (never lower it) to set a **new** password, see "Rotation and expiry" |
-| `rotateEvery` | `""` | e.g. `720h`: the password is regenerated at that interval without anyone running anything. Refused above half of `realm.passwordPolicy.expireDays` |
+| `rotateEvery` | `""` | e.g. `720h`: the password is regenerated at that interval without anyone running anything. Refused above two thirds of `realm.passwordPolicy.expireDays` |
 | `secretName` | `<KeycloakUser object name>-password` | the Secret the consumer reads. Unique per user |
 
 **What the consumer reads.** A Secret named `secretName` in the release namespace, with the keys `username` (the account) and `password`, the label
@@ -117,17 +117,21 @@ password into the same Secret. The `KeycloakUser` carries only the reference (`v
 rendered object, in a status, in an event or in a log (the end-to-end test searches for it, with a positive control).
 
 **The password satisfies `realm.passwordPolicy`.** Length and classes are derived from `minLength`, `upperCase`, `lowerCase`, `digits` and `specialChars`
-(every generated password carries at least one lower-case letter, one upper-case letter, one digit and one symbol of `!#%*+-.=@_`, and at least the
+(every generated password carries at least one lower-case letter, one upper-case letter, one digit and one symbol of `-_.` (letters, digits and these three: nothing a shell, a URL or YAML treats specially), and at least the
 policy's counts), and the render fails, naming `users[<name>].generatedPassword...`, for what cannot be satisfied. External Secrets' Password generator
 places exactly the digits and symbols asked for but draws the other characters from a random mix of lower and upper case, so those two classes would be
 only *likely*; the chart therefore uses one generator per class (body, lower-case, upper-case, digits, symbols) joined by the `ExternalSecret`'s template, so
 every count is guaranteed, not probable. `notUsername`, `notEmail` and `history` hold for a random password. **`extra` is not checked** (a `regexPattern`,
 a blacklist, any entry other than `maxLength(N)`): a password that breaks one is refused by Keycloak and the `KeycloakUser` does not become Ready.
 
+**Strength.** The default length is 32 (at least `minLength`, and more than the characters the classes need): about 160 bits of entropy from the system's random source, with the
+policy's classes taking fixed positions at the end of the password (the order of the classes costs a few bits, not strength). Shorter lengths are accepted down to the policy's own
+minimum (a `maxLength(N)` below 24 cannot reach 128 bits).
+
 **The account must be complete.** The realm's user profile makes `firstName`, `lastName` and `email` required: an account declared without them signs in with
 the right password and then stops at an update-profile page, which a program cannot answer (recorded by the end-to-end test). Declare all three, with
 `emailVerified: true` while `realm.verifyEmail` is on. The e-mail flow ("Forgot password?") is not refused for an account that has an address (the render cannot know whether a person also uses it): it and the generated password write the
-account's one password, so the last of the two wins, and the next rotation replaces what a person set. Give an account a program uses no mailbox people can reach.
+account's one password, so the last of the two wins, and the next rotation replaces what a person set. Give an account a program uses no mailbox people can reach. If the account does have a mailbox and "Forgot password?" is used, the Secret is out of date until the next rotation.
 
 ### Rotation and expiry
 
@@ -137,7 +141,7 @@ user. A program cannot answer, so **the render does not promise a password that 
 
 - **`rotateEvery`**: External Secrets regenerates the Secret in place at that interval (`refreshPolicy: Periodic`); the KOG notices that a referenced
   Secret changed ("A referenced Secret changed; queueing an update to push it" in the user controller's log) and sends the new password at its next poll
-  (3 minutes). Nobody has to remember anything. Set it to at most half of `expireDays`.
+  (3 minutes). Nobody has to remember anything. Set it to at most two thirds of `expireDays` (the last third is the time to notice a failed rotation).
 - **`generation`**: raising it renders new generators (their names carry the generation), so External Secrets writes a new password into the **same** Secret,
   and the `KeycloakUser`'s `userLabel` ("generated, generation N") changes, which makes the KOG send the update at once. `applyOn: always` is required: with
   `create` the update drops the credential and a rotation could never reach Keycloak. The old password stops working when Keycloak accepts the new one.

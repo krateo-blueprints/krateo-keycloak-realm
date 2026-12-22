@@ -196,19 +196,19 @@ try:
         if es.get("refreshPolicy") != "Periodic" or es.get("refreshInterval") != "720h":
             errors.append(f"rotateEvery: refreshPolicy/refreshInterval are {es.get('refreshPolicy')}/{es.get('refreshInterval')}")
         print("rotateEvery: a periodic ExternalSecret at the stated interval")
-    if helm(cur, vals(user(rotateEvery="1080h"), policy=POLICY)).returncode:
-        errors.append("rotateEvery: exactly half of expireDays (1080h of 90 days) is refused; it is the allowed maximum")
-    refused("rotateEvery above half of expireDays", vals(user(rotateEvery="1081h"), policy=POLICY), "rotateEvery (1081h) is more than half of realm.passwordPolicy.expireDays (90 days)", "Use at most 1080h")
+    if helm(cur, vals(user(rotateEvery="1440h"), policy=POLICY)).returncode:
+        errors.append("rotateEvery: exactly two thirds of expireDays (1440h of 90 days) is refused; it is the allowed maximum")
+    refused("rotateEvery above two thirds of expireDays", vals(user(rotateEvery="1441h"), policy=POLICY), "rotateEvery (1441h) is more than two thirds of realm.passwordPolicy.expireDays (90 days)", "Use at most 1440h")
     refused("rotateEvery below a minute", vals(user(rotateEvery="30s")), "rotateEvery (30s) is below one minute")
     refused("rotateEvery not a duration", vals(user(rotateEvery="monthly")), "rotateEvery")
 
     # ---------------- every class, by construction ----------------
     MATRIX = (
-        ("no policy", None, {}, 24),
-        ("12/1/1/1/1", POLICY, {}, 24),
-        ("minLength 30", {"minLength": 30}, {}, 30),
-        ("classes 3/5/4/2", {"upperCase": 3, "lowerCase": 5, "digits": 4, "specialChars": 2, "minLength": 8}, {}, 24),
-        ("classes needing more than 24", {"upperCase": 10, "lowerCase": 10, "digits": 8, "specialChars": 6}, {}, 35),
+        ("no policy", None, {}, 32),
+        ("12/1/1/1/1", POLICY, {}, 32),
+        ("minLength 30", {"minLength": 30}, {}, 32),
+        ("classes 3/5/4/2", {"upperCase": 3, "lowerCase": 5, "digits": 4, "specialChars": 2, "minLength": 8}, {}, 32),
+        ("classes needing more than 32", {"upperCase": 10, "lowerCase": 10, "digits": 8, "specialChars": 6}, {}, 35),
         ("minLength 64", {"minLength": 64}, {}, 64),
         ("maxLength(20) in extra", {"minLength": 12, "extra": ["maxLength(20)"]}, {}, 20),
         ("explicit length 40", POLICY, {"length": 40}, 40),

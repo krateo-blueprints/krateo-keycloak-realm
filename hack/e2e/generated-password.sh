@@ -480,6 +480,10 @@ kc -n $NS delete keycloakuser.keycloak.ogen.krateo.io -l app.kubernetes.io/part-
 # ============================== R: rotation by generation ==============================
 step "R: raise generation to 2 (one helm upgrade, same values otherwise)"
 vset $WK/v1.yaml $WK/v2.yaml $USER1 generation 2
+# a session of the account, opened with generation 1's password (the probe client), to see what a rotation does to it
+curl -sS -X POST "$LOCAL/realms/$REALM/protocol/openid-connect/token" -d grant_type=password -d client_id=$PROBE --data-urlencode "username=$USER1" --data-urlencode "password@$WK/pw1" > $WK/sess.json
+jq -r .access_token $WK/sess.json > $WK/sess.at; jq -r .refresh_token $WK/sess.json > $WK/sess.rt; rm -f $WK/sess.json
+[ -s $WK/sess.rt ] && [ "$(cat $WK/sess.rt)" != null ] && echo "a session (access token and refresh token) of $USER1 opened before the rotation" || fail "R: no session before the rotation"
 SECRV1=$(kc -n $NS get secret $SEC1 -o jsonpath='{.metadata.resourceVersion}')
 hm upgrade $REL $RELV -n $NS -f $WK/v2.yaml > $WK/r2.log 2>&1 && pass "helm upgrade: generation 2" || { fail "helm upgrade gen 2"; tail -20 $WK/r2.log; exit 1; }
 T0=$(date +%s); TS=; TK=; OLDOK=
@@ -493,6 +497,9 @@ done
 [ -n "$TS" ] && pass "R1: the Secret $SEC1 (same name) holds a new password $TS s after the upgrade" || { fail "R1: the Secret did not change"; kc -n $NS describe externalsecret $OBJ1-pw | tail -20; exit 1; }
 [ -n "$TK" ] && pass "R2: Keycloak accepted the new password $TK s after the upgrade (the Secret changed at $TS s; $OLDOK)" || { fail "R2: Keycloak never accepted the new password: $DG_CODE $DG_WHY; user: $(ku_ready $OBJ1)"; exit 1; }
 echo "WINDOW: the Secret changed $TS s and Keycloak accepted its password $TK s after the upgrade: a consumer that read the Secret in between held a password that was not valid yet, for $((TK-TS)) s"
+UI=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(cat $WK/sess.at)" "$LOCAL/realms/$REALM/protocol/openid-connect/userinfo")
+RF=$(curl -s -o $WK/sess2.json -w '%{http_code}' -X POST "$LOCAL/realms/$REALM/protocol/openid-connect/token" -d grant_type=refresh_token -d client_id=$PROBE --data-urlencode "refresh_token@$WK/sess.rt"); rm -f $WK/sess2.json
+echo "FACT SESSION: after the rotation, the access token opened before it gives userinfo HTTP $UI (its lifespan is short: 200 only within it) and the refresh token of the session opened before it gives HTTP $RF (200 = the session survives a password change by the KOG)"
 dg $USER1 $WK/pw1; [ "$DG_CODE" != 200 ] && pass "R3: the old password is refused ($DG_CODE: $DG_WHY)" || fail "R3: the old password still signs in"
 browser $USER1 $WK/pw2; [ "$BROWSER" = callback ] && [ -z "$BROWSER_PAGES" ] && pass "R4: real browser sign-in with the new password; no other page" || fail "R4: browser $BROWSER ($BROWSER_PAGES)"
 echo "generation 2: $(pwcheck $WK/pw2)"
@@ -559,14 +566,20 @@ dg_ok $USER1 $WK/pw4 && pass "E10: with the required action removed, generation 
 browser $USER1 $WK/pw4; [ "$BROWSER" = callback ] && [ -z "$BROWSER_PAGES" ] && pass "E11: real browser sign-in again; no other page" || fail "E11: browser $BROWSER ($BROWSER_PAGES)"
 
 # ============================== A: rotation by itself ==============================
-step "A: gp-auto (rotateEvery 4m): ESO regenerates it, the KOG pushes it, nobody runs anything"
-for i in $(seq 1 130); do secret_pw gp-gp-auto-password $WK/pwA2 && ! cmp -s $WK/pwA1 $WK/pwA2 && break; sleep 5; done
-if secret_pw gp-gp-auto-password $WK/pwA2 && ! cmp -s $WK/pwA1 $WK/pwA2; then
-  pass "A2: the Secret of gp-auto changed by itself (it was created $(( $(date +%s) - T_AUTO )) s ago; rotateEvery is 4m, nobody ran anything)"
-  TA=$(date +%s); for i in $(seq 1 80); do dg gp-auto $WK/pwA2; [ "$DG_CODE" = 200 ] && break; sleep 5; done
-  [ "$DG_CODE" = 200 ] && pass "A3: the new password signs in $(( $(date +%s) - TA )) s later (the KOG pushed the changed Secret at its next poll)" || fail "A3: $DG_CODE $DG_WHY; user: $(ku_ready gp-gp-auto)"
-  dg gp-auto $WK/pwA1; [ "$DG_CODE" != 200 ] && pass "A4: the previous password is refused" || fail "A4: the previous password still signs in"
-else fail "A2: the Secret did not change in 650 s"; kc -n $NS get externalsecret gp-gp-auto-pw -o yaml | grep -A12 "^status:" | head -20; fi
+step "A: gp-auto (rotateEvery 4m): ESO regenerates it, the KOG pushes it, nobody runs anything; the window is measured"
+secret_pw gp-gp-auto-password $WK/pwA2; TS=; TK=
+for i in $(seq 1 140); do
+  secret_pw gp-gp-auto-password $WK/pwA3 && ! cmp -s $WK/pwA2 $WK/pwA3 && { TS=$(date +%s); break; }
+  sleep 5
+done
+if [ -n "$TS" ]; then
+  pass "A2: the Secret of gp-auto changed by itself (rotateEvery is 4m, nobody ran anything)"
+  dg gp-auto $WK/pwA2; OLDSTILL=$DG_CODE
+  for i in $(seq 1 100); do dg gp-auto $WK/pwA3; [ "$DG_CODE" = 200 ] && { TK=$(date +%s); break; }; sleep 3; done
+  [ -n "$TK" ] && pass "A3: the new password signs in $((TK-TS)) s after the Secret changed (the KOG pushed it at its next poll)" || fail "A3: $DG_CODE $DG_WHY; user: $(ku_ready gp-gp-auto)"
+  echo "WINDOW (rotateEvery): the Secret changed and Keycloak held the new password $((TK-TS)) s later; in between the Secret's password gave 400 and the previous one gave $OLDSTILL"
+  dg gp-auto $WK/pwA2; [ "$DG_CODE" != 200 ] && pass "A4: the previous password is refused after the push" || fail "A4: the previous password still signs in"
+else fail "A2: the Secret did not change in 700 s"; kc -n $NS get externalsecret gp-gp-auto-pw -o yaml | grep -A12 "^status:" | head -20; fi
 
 # ============================== X: an existing account with a password ==============================
 step "X: users[] declares an account that ALREADY exists in Keycloak with a password of its own"
@@ -650,7 +663,7 @@ dg_ok $USER1 $WK/pw5 && pass "O7: a higher generation applies the Secret's passw
 # ============================== P: no password anywhere it must not be ==============================
 step "P: no password in values, rendered objects, status, events or logs (with a positive control)"
 : > $WK/needles
-for f in $WK/pw1 $WK/pw2 $WK/pw3 $WK/pw4 $WK/pw4r $WK/pw5 $WK/pwA1 $WK/pwA2 $WK/pwB1 $WK/legacy.g1 $WK/legacy.g2 $WK/legacy.p1 $WK/x-secret.p1 $WK/x-secret.p2 $WK/x-name.p1 $WK/x-name.p2 $WK/x-label.p1 $WK/x-label.p2 $WK/x-same.p1; do [ -s $f ] && { cat $f; echo; } >> $WK/needles; done
+for f in $WK/pw1 $WK/pw2 $WK/pw3 $WK/pw4 $WK/pw4r $WK/pw5 $WK/pwA1 $WK/pwA2 $WK/pwA3 $WK/pwB1 $WK/legacy.g1 $WK/legacy.g2 $WK/legacy.p1 $WK/x-secret.p1 $WK/x-secret.p2 $WK/x-name.p1 $WK/x-name.p2 $WK/x-label.p1 $WK/x-label.p2 $WK/x-same.p1; do [ -s $f ] && { cat $f; echo; } >> $WK/needles; done
 sort -u $WK/needles -o $WK/needles; echo "$(wc -l < $WK/needles | tr -d ' ') distinct passwords generated or read in this run are searched for"
 mkdir -p $WK/corpus; rm -f $WK/corpus/*
 hm get all $REL -n $NS > $WK/corpus/helm-all.txt 2>&1
