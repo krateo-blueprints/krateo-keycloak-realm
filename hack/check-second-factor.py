@@ -192,7 +192,7 @@ def main():
     refused("attribute already on the group", merge(ON, {"groups": [{"name": "alpha", "attributes": {"second-factor": ["x"]}}]}), "groups[alpha].attributes")
     refused("no ladder", merge(ON, {"stepUpLadder": {"enabled": False}}), "stepUpLadder.enabled")
     refused("no user profile", merge(ON, {"userProfile": {"enabled": False}}), "userProfile.enabled")
-    refused("no loa map", merge(ON, {"realm": {"attributes": {}}}), "acr.loa.map")
+    refused("no loa map", {**ON, "realm": {"sessions": {"ssoSessionMaxLifespan": 36000}}}, "acr.loa.map")
     refused("saml upstream", merge(ON, {"secondFactor": {"upstreams": [{"alias": "saml", "acceptedValues": ["x"]}]}}), "saml", "OIDC")
     refused("unknown upstream", merge(ON, {"secondFactor": {"upstreams": [{"alias": "zzz", "acceptedValues": ["x"]}]}}), "zzz")
     refused("no kind", ON, "KeycloakRealmFlowBinding", apis=[a for a in APIS if "RealmFlowBinding" not in a])

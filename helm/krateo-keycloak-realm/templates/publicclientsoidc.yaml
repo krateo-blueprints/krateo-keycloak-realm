@@ -33,6 +33,9 @@ spec:
   allowedGroups:
     {{- toYaml . | nindent 4 }}
   {{- end }}
+  {{- if $v.secondFactor.enabled }}
+  {{- include "kr.sfOidcConfig" . | nindent 2 }}
+  {{- end }}
   {{- with $p.stepUp }}
   stepUp:
     acrValues:
@@ -46,9 +49,6 @@ spec:
   {{- end }}
   listed: {{ $listed }}
   {{- if $listed }}
-  {{- if $v.secondFactor.enabled }}
-  {{- include "kr.sfOidcConfig" . | nindent 2 }}
-  {{- end }}
   {{- $g := $p.graphics | default dict }}
   graphics:
     displayName: {{ $g.displayName | default $c.name | default $c.clientId | quote }}
