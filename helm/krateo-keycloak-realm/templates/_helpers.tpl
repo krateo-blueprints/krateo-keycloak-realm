@@ -224,6 +224,33 @@ touched (the KOG treats it as create-only; the UserLifecycle is the only thing t
 {{- fail (printf "users[].deactivated needs the kind %s, which this cluster does not serve: install identity-lifecycle (its CRDs chart) first. For an offline render (helm template) pass --api-versions %s" $ulApi $ulApi) -}}
 {{- end -}}
 {{- end -}}
+{{- /* users[].generatedPassword: a password made inside the cluster for an account a PROGRAM signs in with. Every refusal names the key.
+The plan helper checks the password against realm.passwordPolicy (length and character classes). */ -}}
+{{- $genSecrets := dict -}}
+{{- range $v.users -}}
+{{- if and .generatedPassword .generatedPassword.enabled -}}
+{{- $at := printf "users[%s].generatedPassword" .username -}}
+{{- if .deactivated -}}
+{{- fail (printf "%s.enabled with users[%s].deactivated: a deactivated account is switched off and signs in nowhere, so a password for it is never used. Remove one of the two" $at .username) -}}
+{{- end -}}
+{{- if and (hasKey . "enabled") (not .enabled) -}}
+{{- fail (printf "%s.enabled with users[%s].enabled: false: the account is created disabled and signs in nowhere, so a password for it is never used. Remove one of the two" $at .username) -}}
+{{- end -}}
+{{- $obj := .name | default (include "kr.userObjName" (dict "realm" $v.realm.name "username" .username)) -}}
+{{- $plan := include "kr.generatedPasswordPlan" (dict "v" $v "user" . "obj" $obj) | fromYaml -}}
+{{- if hasKey $genSecrets $plan.secret -}}
+{{- fail (printf "%s.secretName %q is also the Secret of users[%s]: two accounts would write one Secret. Give each its own" $at $plan.secret (get $genSecrets $plan.secret)) -}}
+{{- end -}}
+{{- $_ := set $genSecrets $plan.secret .username -}}
+{{- end -}}
+{{- end -}}
+{{- if $genSecrets -}}
+{{- range $api := list "external-secrets.io/v1/ExternalSecret" "generators.external-secrets.io/v1alpha1/Password" -}}
+{{- if not ($.Capabilities.APIVersions.Has $api) -}}
+{{- fail (printf "users[].generatedPassword (set on %s) needs the kind %s, which this cluster does not serve: install the External Secrets Operator (a release serving external-secrets.io/v1 and its Password generator) first. For an offline render (helm template) pass --api-versions %s" (values $genSecrets | sortAlpha | join ", ") $api $api) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if $withGroups -}}
 {{- $names := list -}}{{- range $withGroups -}}{{- $names = append $names .username -}}{{- end -}}
 {{- if not $v.identityLifecycle.enabled -}}
@@ -540,6 +567,153 @@ spec:
           apiVersion: generators.external-secrets.io/v1alpha1
           kind: Password
           name: {{ .obj }}-secret
+{{- end -}}
+
+{{- /* users[].generatedPassword: what the password must look like, derived from realm.passwordPolicy, as the YAML of a dict
+(length, lower, upper, digits, symbols, body, maxLength, expireDays, generation, secret). Fails the render, naming the key,
+for what cannot be satisfied. Input: dict v (the effective values), user (the users[] entry), obj (the KeycloakUser object name).
+What it reads: minLength, upperCase, lowerCase, digits, specialChars, and `maxLength(N)` from realm.passwordPolicy.extra. notUsername,
+notEmail and history hold for a random password (a collision has a probability of about 2^-140). What it cannot read: any other entry of
+`extra` (regexPattern, passwordBlacklist, ...): the render does not check them (docs/configuration.md says so). */ -}}
+{{- define "kr.generatedPasswordPlan" -}}
+{{- $v := .v -}}
+{{- $u := .user -}}
+{{- $gp := $u.generatedPassword -}}
+{{- $at := printf "users[%s].generatedPassword" $u.username -}}
+{{- $pp := $v.realm.passwordPolicy | default dict -}}
+{{- $minLen := int ($pp.minLength | default 0) -}}
+{{- $lower := max 1 (int ($pp.lowerCase | default 0)) -}}
+{{- $upper := max 1 (int ($pp.upperCase | default 0)) -}}
+{{- $digits := max 1 (int ($pp.digits | default 0)) -}}
+{{- $symbols := int ($pp.specialChars | default 0) -}}
+{{- /* Keycloak refuses a password longer than 64 characters unless realm.passwordPolicy sets maxLength(N) (its own default). */ -}}
+{{- $maxLen := 64 -}}
+{{- range ($pp.extra | default list) -}}
+{{- $m := regexFindAll "^\\s*maxLength\\(\\s*([0-9]+)\\s*\\)\\s*$" (toString .) 1 -}}
+{{- if $m -}}{{- $maxLen = int (regexReplaceAll "[^0-9]" (index $m 0) "") -}}{{- end -}}
+{{- end -}}
+{{- $need := add $lower $upper $digits $symbols -}}
+{{- $floor := max $minLen $need -}}
+{{- if gt $floor $maxLen -}}
+{{- fail (printf "%s: realm.passwordPolicy asks for at least %d characters (minLength %d; the character classes need %d, with at least one lower-case letter, one upper-case letter and one digit in every generated password) but allows at most %d: no password can satisfy it. Fix: lower realm.passwordPolicy.minLength or the class counts, or raise the maxLength(N) entry of realm.passwordPolicy.extra" $at $floor $minLen $need $maxLen) -}}
+{{- end -}}
+{{- $length := int ($gp.length | default 0) -}}
+{{- if eq $length 0 -}}{{- $length = min (max 24 $floor) $maxLen -}}{{- end -}}
+{{- if lt $length $minLen -}}
+{{- fail (printf "%s.length (%d) is below realm.passwordPolicy.minLength (%d): Keycloak would refuse the password. Raise length or leave it unset (0 derives it from the policy)" $at $length $minLen) -}}
+{{- end -}}
+{{- if lt $length $need -}}
+{{- fail (printf "%s.length (%d) is below %d, the characters the policy's classes need (lowerCase %d, upperCase %d, digits %d, specialChars %d; every generated password carries at least one lower-case letter, one upper-case letter and one digit). Raise length or leave it unset" $at $length $need $lower $upper $digits $symbols) -}}
+{{- end -}}
+{{- if gt $length $maxLen -}}
+{{- fail (printf "%s.length (%d) is above the longest password this realm accepts (%d: Keycloak's default of 64, or the maxLength(N) entry of realm.passwordPolicy.extra). Lower length or leave it unset" $at $length $maxLen) -}}
+{{- end -}}
+{{- $gen := int ($gp.generation | default 1) -}}
+{{- if lt $gen 1 -}}{{- fail (printf "%s.generation must be 1 or more (it is raised to rotate the password, never lowered)" $at) -}}{{- end -}}
+length: {{ $length }}
+lower: {{ $lower }}
+upper: {{ $upper }}
+digits: {{ $digits }}
+symbols: {{ $symbols }}
+body: {{ sub $length $need }}
+maxLength: {{ $maxLen }}
+expireDays: {{ int ($pp.expireDays | default 0) }}
+generation: {{ $gen }}
+secret: {{ $gp.secretName | default (printf "%s-password" .obj) | quote }}
+{{- end -}}
+
+{{- /* A user's generated password, made INSIDE the cluster by External Secrets Operator and held by nobody: one Password generator per
+piece, and ONE ExternalSecret whose template joins them into the Secret (keys username and password). Why pieces: ESO's Password
+generator (go-password, ESO 2.15.0 generators/v1/password) places EXACTLY `digits` digits and `symbols` symbols but draws every other
+character from the lower and upper letters at random, so upper and lower case are only likely, never guaranteed. Each class a policy can
+require therefore has a generator of exactly its count, and the upper-case piece is lower-case text through the template's upper(): the
+password holds at least the required count of each class by construction, not by chance.
+The generators are named by `generation`: raising it points the ExternalSecret at NEW generators and (refreshPolicy OnChange) ESO writes
+the new password into the SAME Secret. Nothing here is kept: the Secret goes with its ExternalSecret when the option is switched off or the
+release removed. Everything in the ExternalSecret's spec, labels and annotations is a function of the user, the Secret name and `generation` ONLY (no chart
+version, no policy value): with OnChange ESO regenerates whenever the ExternalSecret changes, and a new password that Keycloak was not
+given locks the account. The policy's values (expireDays, lengths) therefore live on the KeycloakUser's annotations and in the generators,
+which ESO does not watch: a policy change takes effect at the next generation.
+Args: user, obj, plan (kr.generatedPasswordPlan, as a dict), root (the top context). */ -}}
+{{- define "kr.generatedUserPassword" -}}
+{{- $p := .plan -}}
+{{- $g := printf "%s-pw-g%d" .obj (int $p.generation) -}}
+{{- $pieces := list -}}
+{{- if gt (int $p.body) 0 -}}{{- $pieces = append $pieces (dict "k" "body" "length" $p.body "digits" (div (int $p.body) 4) "symbols" 0 "noUpper" false) -}}{{- end -}}
+{{- $pieces = append $pieces (dict "k" "lower" "length" $p.lower "digits" 0 "symbols" 0 "noUpper" true) -}}
+{{- $pieces = append $pieces (dict "k" "upper" "length" $p.upper "digits" 0 "symbols" 0 "noUpper" true) -}}
+{{- $pieces = append $pieces (dict "k" "digit" "length" $p.digits "digits" $p.digits "symbols" 0 "noUpper" true) -}}
+{{- if gt (int $p.symbols) 0 -}}{{- $pieces = append $pieces (dict "k" "symbol" "length" $p.symbols "digits" 0 "symbols" $p.symbols "noUpper" true) -}}{{- end -}}
+{{- $expr := "" -}}
+{{- range $pc := $pieces -}}{{- $expr = printf "%s{{ .%s%s }}" $expr $pc.k (ternary " | upper" "" (eq $pc.k "upper")) -}}{{- end -}}
+{{- range $pc := $pieces }}
+---
+# One piece of {{ $.user.username }}'s generated password (generation {{ $p.generation }}). It goes with the ExternalSecret below.
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: Password
+metadata:
+  name: {{ $g }}-{{ $pc.k }}
+  namespace: {{ $.root.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $.root | nindent 4 }}
+spec:
+  length: {{ $pc.length }}
+  digits: {{ $pc.digits }}
+  symbols: {{ $pc.symbols }}
+  noUpper: {{ $pc.noUpper }}
+  allowRepeat: true
+  {{- if gt (int $pc.symbols) 0 }}
+  symbolCharacters: "!#%*+-.=@_"
+  {{- end }}
+{{- end }}
+---
+# The password of the account {{ .user.username }}, generated inside the cluster and written into the Secret {{ $p.secret }} (keys username and
+# password). Nobody sets or sees it. The KeycloakUser's credentials apply it to Keycloak when generation changes (and on create).
+{{- if gt (int $p.expireDays) 0 }}
+# IT EXPIRES: realm.passwordPolicy.expireDays is {{ $p.expireDays }}, so Keycloak demands a new password {{ $p.expireDays }} days after the last one was set,
+# and a program that cannot answer is locked out. Raise users[].generatedPassword.generation within {{ $p.expireDays }} days of the last change
+# (this chart cannot do it by itself).
+{{- else }}
+# It does not expire (realm.passwordPolicy.expireDays is unset).
+{{- end }}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ .obj }}-pw
+  namespace: {{ .root.Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: krateo-keycloak-realm
+    app.kubernetes.io/instance: {{ .root.Release.Name | quote }}
+    app.kubernetes.io/managed-by: {{ .root.Release.Service | quote }}
+spec:
+  refreshPolicy: OnChange
+  target:
+    name: {{ $p.secret }}
+    creationPolicy: Owner
+    template:
+      metadata:
+        labels:
+          krateo.io/generated-password: "true"
+          app.kubernetes.io/name: krateo-keycloak-realm
+          app.kubernetes.io/instance: {{ .root.Release.Name | quote }}
+        annotations:
+          krateo.io/generated-password-username: {{ .user.username | quote }}
+          krateo.io/generated-password-generation: {{ $p.generation | quote }}
+      data:
+        username: {{ .user.username | quote }}
+        password: {{ $expr | quote }}
+  dataFrom:
+    {{- range $pc := $pieces }}
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: Password
+          name: {{ $g }}-{{ $pc.k }}
+      rewrite:
+        - regexp:
+            source: "^password$"
+            target: {{ $pc.k | quote }}
+    {{- end }}
 {{- end -}}
 
 {{- /* The `mcp` client scope's id: deterministic (a UUIDv5-shaped digest of the realm name), so its mappers
