@@ -2,14 +2,14 @@
 # Kind end-to-end of secondFactor, rolled in its three switches one after the other (amr, oidcConfig, enabled) and backed out in the opposite order,
 # on top of stepUpLadder.realmFlow, with real browser sign-ins.
 #
-#   KOG_REF=feat/realm-flow-binding hack/e2e/second-factor.sh      (from the repo root; needs kind, kubectl, helm, jq, openssl, python3, git, docker)
+#   hack/e2e/second-factor.sh      (from the repo root; needs kind, kubectl, helm, jq, openssl, python3, git, docker)
 #
-# Env: KOG_REF (git ref of the public keycloak-provider-kog repository, packaged here; empty = the published KOG_VERSION), OUT. Credentials are generated
+# Env: KOG_VERSION (the published keycloak-config-kog; KOG_REF, a git ref of the public keycloak-provider-kog repository, packages that instead), OUT. Credentials are generated
 # inside this run and never printed. Exit status: the number of FAIL lines.
 # Order: install this tree with realmFlow (all switches off) -> rows -> switch 1 (amr) -> rows -> switch 2 (oidcConfig) -> rows, the OIDCConfig block ->
 # switch 3 (enabled) -> rows, one browser binding -> back out 3, 2, 1 with the rows of each state.
 set -uo pipefail
-OASGENV=${OASGEN_VERSION:-1.18.0} AUTHNV=${AUTHN_VERSION:-0.81.0} SNOWV=${SNOWPLOW_VERSION:-1.12.96} KCCHARTV=${KC_CHART_VERSION:-0.12.0} KOGV=${KOG_VERSION:-0.27.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
+OASGENV=${OASGEN_VERSION:-1.18.0} AUTHNV=${AUTHN_VERSION:-0.83.0} SNOWV=${SNOWPLOW_VERSION:-1.12.96} KCCHARTV=${KC_CHART_VERSION:-0.12.0} KOGV=${KOG_VERSION:-0.29.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CHART=$ROOT/helm/krateo-keycloak-realm

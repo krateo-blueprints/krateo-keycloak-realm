@@ -2,8 +2,7 @@ name: e2e-second-factor
 
 # Kind end-to-end of secondFactor (hack/e2e/second-factor.sh), on top of stepUpLadder.realmFlow, with real browser sign-ins: the three switches rolled one
 # after the other (amr, oidcConfig, enabled) with the rows of each state, exactly one realm browser binding, the direct grant flow, and the switches backed
-# out in the opposite order. keycloak-config-kog is packaged from a git ref of the public repository (KOG_REF) until the release that serves waitFor on the
-# binding kinds is published. No secrets: Keycloak runs in the cluster and every credential is generated inside it.
+# out in the opposite order. keycloak-config-kog and authn are the published charts (the KOG serves waitFor on the binding kinds). No secrets: Keycloak runs in the cluster and every credential is generated inside it.
 on:
   pull_request:
     paths:
@@ -13,12 +12,12 @@ on:
       - ".github/workflows/e2e-second-factor.yaml"
   workflow_dispatch:
     inputs:
-      kog_ref:
-        description: "git ref of krateo-blueprints/keycloak-provider-kog to package (waitFor on both flow binding kinds)"
-        default: "feat/realm-flow-binding"
+      kog_version:
+        description: "keycloak-config-kog chart version (serves waitFor on both flow binding kinds)"
+        default: "0.29.0"
       authn_version:
         description: "authn and authn-crds chart version that serves spec.secondFactor on the OIDCConfig"
-        default: "0.82.0"
+        default: "0.83.0"
 
 permissions:
   contents: read
@@ -44,9 +43,9 @@ jobs:
         timeout-minutes: 60
         env:
           OUT: ${{ runner.temp }}/out
-          KOG_REF: ${{ inputs.kog_ref || 'feat/realm-flow-binding' }}
+          KOG_VERSION: ${{ inputs.kog_version || '0.29.0' }}
           OASGEN_VERSION: "1.18.0"
-          AUTHN_VERSION: ${{ inputs.authn_version || '0.82.0' }}
+          AUTHN_VERSION: ${{ inputs.authn_version || '0.83.0' }}
           SNOWPLOW_VERSION: "1.12.96"
         run: hack/e2e/second-factor.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
 
