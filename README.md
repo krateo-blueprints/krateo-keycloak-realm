@@ -136,8 +136,9 @@ identityProviders:
 
 Providers and mappers grant access, so they always render `krateo.io/deletion-policy: delete`, whatever `deletionPolicy` says:
 removing one from values (or uninstalling) removes it from Keycloak and ends the trust or the grant (deleting a provider removes
-users' federated links, not the users). A mapper's full-path `group` (`/tenants/sub`) must already exist in Keycloak (declare it
-under `groups[].children`, or create it there); otherwise sign-ins through that mapper fail.
+users' federated links, not the users). A mapper's full-path `group` (`/tenants/sub`) should exist in Keycloak (declare it
+under `groups[].children`, or create it there). If it does not, the sign-in still works: Keycloak logs a warning, skips the mapper, and the
+person does not get that group (measured on 26.6.3 and 26.8.3).
 
 A mapper into a subgroup (`/tenants/test`) puts the user in that group only, but consumers match group strings exactly, so a grant bound
 to `/tenants` misses them. `includeAncestors: true` on the mapper (default `false`) adds ONE generated mapper per provider and ancestor

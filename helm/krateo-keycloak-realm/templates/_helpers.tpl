@@ -310,7 +310,7 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- fail (printf "clients[%s].redirectUris is required: the relying party's exact redirect URI (e.g. Keystone's OIDCRedirectURI)" .clientId) -}}
 {{- end -}}
 {{- end -}}
-{{- range $name, $c := dict "identityLifecycle" $v.identityLifecycle "ideClient" $v.ideClient "hermesClient" $v.hermesClient "emailActionsClient" $v.emailActionsClient -}}
+{{- range $name, $c := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient "ideClient" $v.ideClient "hermesClient" $v.hermesClient "emailActionsClient" $v.emailActionsClient -}}
 {{- if and $c.enabled (or (ne $name "emailActionsClient") (include "kr.emailActionsRedirects" $v | fromJsonArray)) -}}
 {{- if not $c.clientId -}}
 {{- fail (printf "%s.clientId is required when %s.enabled" $name $name) -}}
@@ -338,29 +338,31 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- end -}}
 {{- $_ := set $objs $o true -}}
 {{- end -}}
-{{- if $v.identityLifecycle.enabled -}}
-{{- if or (not $v.identityLifecycle.secret.name) (not $v.identityLifecycle.secret.key) -}}
-{{- fail "identityLifecycle.secret.name and .key are required when identityLifecycle.enabled (the Secret identity-lifecycle mounts)" -}}
+{{- range $name, $c := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient -}}
+{{- if $c.enabled -}}
+{{- if or (not $c.secret.name) (not $c.secret.key) -}}
+{{- fail (printf "%s.secret.name and .key are required when %s.enabled (the Secret its owner mounts)" $name $name) -}}
 {{- end -}}
-{{- if or (not $v.identityLifecycle.roleClientId) (not $v.identityLifecycle.roles) -}}
-{{- fail "identityLifecycle.roleClientId and .roles are required when identityLifecycle.enabled" -}}
+{{- if or (not $c.roleClientId) (not $c.roles) -}}
+{{- fail (printf "%s.roleClientId and .roles are required when %s.enabled" $name $name) -}}
 {{- end -}}
 {{- $seen := dict -}}
-{{- range $v.identityLifecycle.roles -}}
+{{- range $c.roles -}}
 {{- if hasKey $seen (toString .) -}}
-{{- fail (printf "identityLifecycle.roles: %q is listed twice (compared as a set; remove the duplicate)" (toString .)) -}}
+{{- fail (printf "%s.roles: %q is listed twice (compared as a set; remove the duplicate)" $name (toString .)) -}}
 {{- end -}}
 {{- $_ := set $seen (toString .) true -}}
 {{- end -}}
 {{- $seenScopes := dict -}}
-{{- range $v.identityLifecycle.extraDefaultClientScopes -}}
+{{- range $c.extraDefaultClientScopes -}}
 {{- if not (toString .) -}}
-{{- fail "identityLifecycle.extraDefaultClientScopes: an entry is empty" -}}
+{{- fail (printf "%s.extraDefaultClientScopes: an entry is empty" $name) -}}
 {{- end -}}
 {{- if hasKey $seenScopes (toString .) -}}
-{{- fail (printf "identityLifecycle.extraDefaultClientScopes: %q is listed twice" (toString .)) -}}
+{{- fail (printf "%s.extraDefaultClientScopes: %q is listed twice" $name (toString .)) -}}
 {{- end -}}
 {{- $_ := set $seenScopes (toString .) true -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- /* 0.7.0 moved ideClient.audience to mcp.audience (one value for every MCP client) and dropped ideClient.groupsClaim
@@ -1129,5 +1131,92 @@ spec:
 {{- if .children }}
 {{- include "kr.subGroups" (dict "root" $root "values" $v "path" (printf "%s/%s" $path .name) "children" .children) }}
 {{- end }}
+{{- end }}
+{{- end -}}
+
+{{- /* A confidential, service-account-only client of the realm with its generated Secret, its exact realm-management roles and its extra default
+client scopes: the one shape identity-lifecycle's controller client and the groups service's client share. Args: root (the chart context),
+v (the effective values), il (the client's values block: clientId, name?, secret {name, key, length?}, roleClientId, roles,
+extraDefaultClientScopes), who (the owner's name, for the comments), consumer (what authenticates with it, for the comments),
+viewEvents (add view-events to the roles: identity-lifecycle's report of never-enabled registrations). */ -}}
+{{- define "kr.serviceAccountClient" -}}
+{{- $root := .root }}
+{{- $v := .v }}
+{{- $il := .il }}
+{{- $obj := printf "%s-%s" (include "kr.objName" $v.realm.name) (include "kr.objName" $il.clientId) | trunc 63 | trimSuffix "-" }}
+{{- $secret := $il.secret | default dict }}
+{{ include "kr.generatedClientSecret" (dict "obj" $obj "name" $secret.name "key" $secret.key "length" $secret.length "root" $root) }}
+---
+# {{ .who }}'s own client: confidential, service account only (no browser flow, no password
+# grant). {{ .consumer }} authenticates with client_credentials using the Secret above, which it mounts.
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakClient
+metadata:
+  name: {{ $obj }}
+  namespace: {{ $root.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $root | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" $root | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" $root | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  clientId: {{ $il.clientId | quote }}
+  name: {{ $il.name | default $il.clientId | quote }}
+  enabled: true
+  protocol: openid-connect
+  publicClient: false
+  standardFlowEnabled: false
+  implicitFlowEnabled: false
+  directAccessGrantsEnabled: false
+  serviceAccountsEnabled: true
+  clientSecretRef:
+    name: {{ $secret.name }}
+    key: {{ $secret.key }}
+---
+# Exactly these roles of {{ $il.roleClientId }} on the client's service account: a role added by hand is
+# removed, and deleting this CR removes them all (keycloak-config-kog >= 0.8.0).
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakServiceAccountRoleMapping
+metadata:
+  name: {{ $obj }}-roles
+  namespace: {{ $root.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $root | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" $root | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" $root | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  clientId: {{ $il.clientId | quote }}
+  roleClientId: {{ $il.roleClientId | quote }}
+  {{- $roles := $il.roles }}
+  {{- /* identity-lifecycle's report of never-enabled registrations reads events ONLY: view-clients would expose every
+  client secret of the realm (measured on 26.6.3). */}}
+  {{- if and .viewEvents (not (has "view-events" $roles)) }}
+  {{- $roles = append $roles "view-events" }}
+  {{- end }}
+  roles:
+    {{- toYaml $roles | nindent 4 }}
+{{- /* extraDefaultClientScopes: one KeycloakClientDefaultClientScope per entry, assigned to the client as a DEFAULT scope so
+every token it obtains carries it. Keycloak ignores defaultClientScopes on a client update, so the client's own spec cannot
+carry it (and the CR works on a client that already exists). The scope must exist in the realm: a missing one keeps its CR not
+Ready, and nothing else. */ -}}
+{{- range $scope := $il.extraDefaultClientScopes }}
+---
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakClientDefaultClientScope
+metadata:
+  name: {{ printf "%s-%s" $obj (include "kr.objName" $scope) | trunc 63 | trimSuffix "-" }}
+  namespace: {{ $root.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $root | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" $root | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" $root | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  clientId: {{ $il.clientId | quote }}
+  clientScope: {{ $scope | quote }}
 {{- end }}
 {{- end -}}

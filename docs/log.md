@@ -9,6 +9,18 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — `groupsClient`: the client of identity-lifecycle's groups service; a correction about mappers and missing groups
+
+**Why.** identity-lifecycle's groups service (the portal's group management) calls Keycloak's admin API with a client of its own, which this chart should declare like identity-lifecycle's.
+
+**What.** `groupsClient` (`enabled` false by default, `clientId` `identity-lifecycle-groups`, `secret` `identity-lifecycle-groups-idp` / `clientSecret`, `roleClientId` `realm-management`, `roles` `manage-users` and `view-identity-providers`, `extraDefaultClientScopes` `[kc-admin-api]`): the same template as `identityLifecycle`'s client (now one helper, `kr.serviceAccountClient`), so a confidential, service-account-only client, a generated Secret, exactly those roles and the default scope. The Configurations it needs are rendered once even when both clients are on. `view-users` and `query-groups` are not needed: `manage-users` covers the reads.
+
+**Upgrading.** Nothing renders differently with it off: the default render, and the render with `identityLifecycle` on in every combination checked (agent requests, no scope, users with groups, ide and hermes clients), is byte-identical to 0.22.0. The only changed text is the refusal messages of `identityLifecycle.secret`/`roles`/`extraDefaultClientScopes` ("the Secret its owner mounts").
+
+**Correction.** The README, `values.yaml` and `docs/configuration.md` said a mapper whose group does not exist makes sign-ins through it fail. Measured on Keycloak 26.6.3 and 26.8.3: the sign-in works, Keycloak logs one warning ("Unable to find group by path ... referenced by mapper") and skips the mapper, and the person does not get that group; creating the group heals it at the next sign-in. The entries below that say otherwise were true to what we believed then and are left as written.
+
+**Checks.** `hack/check-groups-client.py` (defaults, shape, both clients together, refusals, closed schema with bounds) in lint; an arm of `hack/e2e/admin-api-scope.sh` that uses the client's own token.
+
 ## Unreleased — `realm.smtp.credentialsSecret.externalSecret`: an optional ExternalSecret for the SMTP Secret
 
 **Why.** `realm.smtp.credentialsSecret` names a Secret somebody had to create by hand before the first install.

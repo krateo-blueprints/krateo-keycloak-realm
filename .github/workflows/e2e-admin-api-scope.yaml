@@ -4,7 +4,7 @@ name: e2e-admin-api-scope
 # enforces the Admin REST API scope check, CVE-2026-19688) and 26.6.3 (0.4.2, which has no such scope), the delegation stack, the
 # published keycloak-config-kog chart that serves KeycloakClientDefaultClientScope, and THIS chart from the working tree, twice: with the
 # default key and with [] (the control). On 26.8.3 the identity-lifecycle client's token carries kc-admin-api and GET /admin/realms/<r>/users
-# is 200, and with the key off 401. On 26.6.3 both reconcile, and the CR for the missing scope is not Ready. See hack/e2e/admin-api-scope.sh.
+# is 200, and with the key off 401. A third release declares groupsClient: the groups-service client's own token creates, describes, changes and deletes a group, adds and removes a person and reads the providers and their mappers, and what is outside its roles is 403. On 26.6.3 both reconcile, and the CR for the missing scope is not Ready. See hack/e2e/admin-api-scope.sh.
 # No secrets: Keycloak runs in the cluster and every credential is generated inside it.
 on:
   pull_request:
@@ -15,8 +15,8 @@ on:
   workflow_dispatch:
     inputs:
       kog_version:
-        description: "keycloak-config-kog chart (a release serving KeycloakClientDefaultClientScope)"
-        default: "0.26.0"
+        description: "keycloak-config-kog chart (a release serving KeycloakClientDefaultClientScope and the identity provider kinds, >= 0.27.0)"
+        default: "0.27.0"
 
 permissions:
   contents: read
@@ -45,7 +45,7 @@ jobs:
         env:
           OUT: ${{ runner.temp }}/out
           KC_CHART_VERSION: ${{ matrix.kc_chart }}
-          KOG_VERSION: ${{ inputs.kog_version || '0.26.0' }}
+          KOG_VERSION: ${{ inputs.kog_version || '0.27.0' }}
           OASGEN_VERSION: "1.15.0"
         run: hack/e2e/admin-api-scope.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
 
