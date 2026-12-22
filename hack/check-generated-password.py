@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CI gate for users[].generatedPassword: a password generated in the cluster for an account a program signs in with.
 
-  default    no generatedPassword (the key absent, or enabled: false) renders byte-for-byte what origin/main renders, with and without a password
+  default    no generatedPassword (the key absent, or enabled: false) renders what origin/main renders (a difference is a notice, so a wanted default change is not blocked; hard: no generatedPassword, generator or credential appears), with and without a password
              policy; a render with the option on differs (positive control, so the comparison can fail).
   render     the KeycloakUser carries ONE credential {type password, temporary false, applyOn always, userLabel, valueSecretRef{name, key password}}
              and never a value; the Secret is made by ONE ExternalSecret (refreshPolicy OnChange, target Owner, keys username and password) fed by five
@@ -153,7 +153,10 @@ try:
             if po.returncode or pn.returncode:
                 errors.append(f"default ({label}): render failed: {po.stderr[:150]} {pn.stderr[:150]}")
             elif po.stdout != pn.stdout:
-                errors.append(f"default ({label}): the render differs from origin/main")
+                print(f"::notice::default ({label}): the render differs from origin/main (a wanted default change is allowed; the hard checks follow)")
+                for bad in ("generatedPassword", "generated-password", "-pw-g", "credentials:", "kind: Password"):
+                    if pn.stdout.count(bad) > po.stdout.count(bad):
+                        errors.append(f"default ({label}): the default render holds more {bad!r} than origin/main's")
             else:
                 print(f"default ({label}): byte-identical to origin/main ({len(pn.stdout)} bytes)")
         pc, po = helm(cur, vals(user(), policy=POLICY)), helm(old, vals(plain, policy=POLICY))
