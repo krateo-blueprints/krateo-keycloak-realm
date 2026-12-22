@@ -4,15 +4,15 @@ name: e2e-fresh-full-path
 # authn, snowplow, oasgen-provider, identity-lifecycle) and THIS chart from the working tree installed ONCE with groupsFullPath true and
 # groupsFullPathTransition false. Real browser sign-ins (a local admin, a local user in tenants and tenants/test, a brokered user from a second realm)
 # are read: each id_token groups claim must equal its full-path list exactly; authn admits the allowed users and refuses one in no allowed group
-# (HTTP 403, GroupNotAllowed); a control proves the comparison can fail. See hack/e2e/fresh-full-path.sh.
+# (HTTP 403, GroupNotAllowed); a control proves the comparison can fail. The realm sets loginTheme krateo, and the sign-ins and the first password are done in a
+# real headless browser (Playwright): the pages must load the krateo theme (the upstream realm, with none, is the control). See hack/e2e/fresh-full-path.sh.
 # No secrets: Keycloak runs in the cluster and every credential is generated inside it (the mail sink too).
 on:
   pull_request:
     paths:
       - "helm/krateo-keycloak-realm/**"
       - "hack/e2e/fresh-full-path.sh"
-      - "hack/e2e/form.py"
-      - "hack/e2e/first-admin-reset.py"
+      - "hack/e2e/browser-signin.py"
       - "hack/e2e/fixtures/mailpit.yaml"
       - "hack/e2e/fixtures/postgres.yaml"
       - ".github/workflows/e2e-fresh-full-path.yaml"

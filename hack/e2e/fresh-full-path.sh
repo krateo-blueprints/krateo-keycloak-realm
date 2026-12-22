@@ -21,6 +21,8 @@
 # refuses it in allowedGroups). A6 therefore expects the full paths PLUS exactly that marker, as whole sorted lists (any other extra entry fails); A5 requires
 # every entry of a KEYCLOAK token to start with "/" without exception, and of authn's lists every entry but that marker; the A5 control shows no Keycloak
 # token holds a krateo: entry, so the marker cannot come from the identity provider.
+# loginTheme krateo is set on the realm (T1..T3): the sign-ins and the first password are done by a real headless browser (hack/e2e/browser-signin.py), and the pages must
+# load the krateo theme (the upstream realm, with no loginTheme, is the control).
 # The first administrator (R0..R3, then A2): declared only in users[] (no password anywhere in values), with the realm's smtp pointing at a mailpit sink.
 #   R1 a sign-in attempt before anything fails; R2 Forgot password? delivers exactly one mail; R3 the emailed link lets the user set a password with no
 #   administrator and no Admin API call (the only Admin API use for this user is a read of its credentials list, R0); then A2 is that user's sign-in.
@@ -176,6 +178,64 @@ pf -n keycloak-system svc/keycloak-service 18080:8080 & PF_PIDS+=($!)
 pf -n $NS svc/authn 18082:8082 & PF_PIDS+=($!)
 waitfor 24 curl -fsS "$LOCAL/realms/master/.well-known/openid-configuration" && pass "port-forward serves Keycloak" || { fail "port-forward Keycloak"; exit 1; }
 waitfor 24 curl -fsS "$AUTHN_LOCAL/strategies" && pass "port-forward serves authn" || { fail "port-forward authn"; exit 1; }
+# The public host is served by a real TLS proxy in the cluster in front of Keycloak (what an ingress is), port-forwarded to TLS_PORT here; the browser
+# reaches it by name (--host-resolver-rules in browser-signin.py) and accepts the test certificate, so redirects to the public host are the browser's own.
+KC_HOST=${KC_PUBLIC_URL#https://}; TLS_PORT=18443
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$KC_HOST" -addext "subjectAltName=DNS:$KC_HOST" -keyout $WK/tls.key -out $WK/tls.crt 2>/dev/null
+kc -n keycloak-system create secret tls public-proxy-tls --cert=$WK/tls.crt --key=$WK/tls.key >/dev/null
+kc -n keycloak-system apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: public-proxy-conf}
+data:
+  nginx.conf: |
+    events {}
+    http {
+      server {
+        listen 443 ssl;
+        server_name $KC_HOST;
+        ssl_certificate /tls/tls.crt;
+        ssl_certificate_key /tls/tls.key;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host \$host;
+        proxy_set_header X-Forwarded-Port 443;
+        proxy_set_header X-Forwarded-For \$remote_addr;
+        proxy_buffer_size 16k;
+        proxy_buffers 8 16k;
+        location / { proxy_pass http://keycloak-service.keycloak-system.svc.cluster.local:8080; }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: public-proxy}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: public-proxy}}
+  template:
+    metadata: {labels: {app: public-proxy}}
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          args: [nginx, -c, /conf/nginx.conf, -g, "daemon off;"]
+          ports: [{containerPort: 443}]
+          volumeMounts: [{name: conf, mountPath: /conf}, {name: tls, mountPath: /tls}]
+      volumes:
+        - {name: conf, configMap: {name: public-proxy-conf}}
+        - {name: tls, secret: {secretName: public-proxy-tls}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: public-proxy}
+spec:
+  selector: {app: public-proxy}
+  ports: [{name: https, port: 443}]
+YAML
+kc -n keycloak-system rollout status deploy/public-proxy --timeout=300s >/dev/null && pass "TLS proxy for $KC_HOST in front of Keycloak" || { fail "TLS proxy"; kc -n keycloak-system logs deploy/public-proxy | tail -5; exit 1; }
+pf -n keycloak-system svc/public-proxy $TLS_PORT:443 & PF_PIDS+=($!)
+waitfor 24 curl -fsSk --connect-to "$KC_HOST:443:127.0.0.1:$TLS_PORT" "$KC_PUBLIC_URL/realms/master/.well-known/openid-configuration" && pass "the public host answers through the TLS proxy" || { fail "TLS proxy not answering"; exit 1; }
 # The admin token is minted per call from the blueprint's bootstrap service account (60 s lifespan); never printed.
 admin_token() {
   local id sec
@@ -232,6 +292,7 @@ step "ONE helm install of THIS chart: groupsFullPath true, groupsFullPathTransit
 cat > $WK/fp-values.yaml <<YAML
 realm:
   name: $REALM
+  loginTheme: krateo
   resetPasswordAllowed: true
   smtp:
     enabled: true
@@ -425,43 +486,35 @@ until_cmd 60 5 mem_is fp-admin '["/admins"]' && until_cmd 60 5 mem_is fp-dev '["
   && pass "Keycloak memberships: fp-admin /admins; fp-dev /devs; fp-tenant /tenants and /tenants/test" \
   || fail "memberships: admin $(dn_groups fp-admin) dev $(dn_groups fp-dev) tenant $(dn_groups fp-tenant)"
 
-step "sign-ins: a browser's exchange, played with curl and one cookie jar"
-VERIFIER=$(openssl rand -hex 32); CHALLENGE=$(printf %s "$VERIFIER" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
-pub2local() { local u=${1//$KC_PUBLIC_URL/$LOCAL}; echo "${u//$UPSTREAM_URL/$LOCAL}"; }
-trace_url() { echo "$1" | sed -E 's#\?.*##'; }
+step "a real browser (headless Chromium through Playwright): installed, started"
+# The browser resolves the public host to the TLS proxy and the upstream realm's host to the Keycloak port-forward (hack/e2e/browser-signin.py);
+# nothing is intercepted, so the pages, the redirects and the cookies are the browser's own.
+python3 -m venv "$WK/venv" && "$WK/venv/bin/pip" install -q playwright > "$WK/pip.log" 2>&1 || { tail "$WK/pip.log"; fail "pip install playwright"; exit 1; }
+SUDO=""; [ "$(id -u)" != 0 ] && SUDO=sudo
+$SUDO "$WK/venv/bin/playwright" install-deps chromium > "$WK/pw-deps.log" 2>&1 || { tail -5 "$WK/pw-deps.log"; fail "playwright install-deps"; exit 1; }
+"$WK/venv/bin/playwright" install chromium chromium-headless-shell > "$WK/pw-install.log" 2>&1 || { tail -5 "$WK/pw-install.log"; fail "playwright install chromium"; exit 1; }
+"$WK/venv/bin/python" -I - > "$WK/pw-probe.log" 2>&1 <<'PY' && pass "headless Chromium installed and it starts" || { fail "the headless browser cannot start: $(tail -3 "$WK/pw-probe.log" | tr '\n' ' ')"; exit 1; }
+from playwright.sync_api import sync_playwright
+with sync_playwright() as p:
+    b = p.chromium.launch(); pg = b.new_page(); pg.goto("data:text/html,<title>ok</title>"); assert pg.title() == "ok"; b.close()
+PY
+mkdir -p "$OUT/shots"; : > $WK/themes.txt
+VERIFIER=$(openssl rand -hex 32)
 IDP=
-drive() { # drive USER -> RESULT=callback | loginerror | stuck ; CODE (never printed)
-  local user=$1 url method=GET logins=0 i code loc kind action jar hdr page body out hint=
-  jar=$WK/jar-$user-$RANDOM; hdr=$WK/hdr; page=$WK/page.html; body=$WK/body
-  : > $jar; RESULT=stuck; LAST_PAGE_ERR=; CODE=
-  [ -n "$IDP" ] && hint="&kc_idp_hint=$IDP"
-  url="$LOCAL/realms/$REALM/protocol/openid-connect/auth?client_id=$CLIENT&response_type=code&scope=openid&redirect_uri=$CALLBACK$hint&code_challenge=$CHALLENGE&code_challenge_method=S256"
-  for i in $(seq 1 25); do
-    if [ "$method" = POST ]; then
-      code=$(curl -sS -b $jar -c $jar -o $page -D $hdr -w '%{http_code}' -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data-binary @$body "$url")
-    else
-      code=$(curl -sS -b $jar -c $jar -o $page -D $hdr -w '%{http_code}' "$url")
-    fi
-    echo "  [$user] hop $i $method $(trace_url "$url") -> $code"
-    case $code in
-      30?)
-        loc=$(grep -i '^location:' $hdr | head -1 | tr -d '\r' | sed -E 's/^[Ll]ocation: *//')
-        case "$loc" in "$CALLBACK"*) RESULT=callback; CODE=$(echo "$loc" | sed -nE 's/.*[?&]code=([^&]*).*/\1/p'); return;; esac
-        case "$loc" in http*) ;; /*) loc="$LOCAL$loc";; esac
-        url=$(pub2local "$loc"); method=GET;;
-      200)
-        out=$(BROKER_USER=$user BROKER_PASS=$(cat "$WK/pw-$user") python3 -I "$HERE/form.py" $page $body)
-        kind=$(echo "$out" | jq -r .kind); action=$(echo "$out" | jq -r .action)
-        echo "  [$user] page kind=$kind"
-        case $kind in
-          login) logins=$((logins+1)); if [ $logins -ge 2 ]; then RESULT=loginerror; LAST_PAGE_ERR=$(echo "$out" | jq -r .error); return; fi;;
-          autosubmit) ;;
-          *) RESULT=stuck; LAST_PAGE_ERR=$(echo "$out" | jq -r .error); cp $page "$OUT/stuck-$user.html"; return;;
-        esac
-        url=$(pub2local "$action"); method=POST;;
-      *) RESULT=stuck; LAST_PAGE_ERR="HTTP $code"; cp $page "$OUT/stuck-$user.html"; return;;
-    esac
-  done
+bsi() { # bsi MODE ARGS...: the browser script, secrets only through files; prints its KEY=value lines
+  VERIFIER=$VERIFIER TLS_PORT=$TLS_PORT UPSTREAM_PORT=18080 PUBLIC=$KC_PUBLIC_URL UPSTREAM=$UPSTREAM_URL REALM=$REALM CLIENT=$CLIENT REDIRECT=$CALLBACK MAIL=http://127.0.0.1:18025 \
+    CODE_FILE=$WK/code THEMES_FILE=$WK/themes.txt SHOTS=$OUT/shots "$WK/venv/bin/python" -I -u "$HERE/browser-signin.py" "$@"
+}
+drive() { # drive USER -> RESULT=callback | loginerror | stuck ; CODE (never printed): a real browser sign-in to the portal client
+  local user=$1
+  rm -f $WK/code; RESULT=stuck; LAST_PAGE_ERR=; CODE=
+  bsi signin $user $WK/pw-$user $IDP > $WK/bsi.out 2>&1
+  sed "s/^/  [$user] /" $WK/bsi.out | grep -v '^  \[[^]]*\] \(result\|error\|code\)=' 
+  RESULT=$(sed -n 's/^result=//p' $WK/bsi.out); LAST_PAGE_ERR=$(sed -n 's/^error=//p' $WK/bsi.out)
+  [ -z "$RESULT" ] && { RESULT=stuck; LAST_PAGE_ERR="the browser script failed: $(tail -3 $WK/bsi.out | tr '\n' ' ' | cut -c1-200)"; }
+  [ "$RESULT" = callback ] && [ -s $WK/code ] && CODE=$(cat $WK/code)
+  [ "$RESULT" = callback ] && [ -z "$CODE" ] && { RESULT=stuck; LAST_PAGE_ERR="no code at the callback"; }
+  rm -f $WK/code
 }
 # the payload of a JWT on stdin-less argument, as JSON (decoded here, never printed whole)
 claims() { local p; p=$(printf %s "$1" | cut -d. -f2 | tr '_-' '/+'); while [ $(( ${#p} % 4 )) -ne 0 ]; do p="$p="; done; printf %s "$p" | base64 -d 2>/dev/null; }
@@ -496,12 +549,11 @@ gen > $WK/pw-fp-admin   # a guess at a password: there is none to know
 drive fp-admin
 [ "$RESULT" = loginerror ] && pass "R1: before anything else, a sign-in attempt for fp-admin fails (login page answers invalid credentials: $LAST_PAGE_ERR)" || fail "R1: a sign-in attempt for fp-admin ended RESULT=$RESULT, want loginerror"
 rm -f $WK/pw-fp-admin
-LOCAL=$LOCAL PUBLIC=$KC_PUBLIC_URL REALM=$REALM CLIENT=$CLIENT REDIRECT=$CALLBACK MAIL=http://127.0.0.1:18025 RESET_USER=fp-admin RESET_EMAIL=fp-admin@example.com PWFILE=$WK/pw-fp-admin \
-  python3 -I -u "$HERE/first-admin-reset.py" > $WK/reset.out 2>&1; cat $WK/reset.out
-grep -qx 'link_on_login_page=yes' $WK/reset.out && pass "R2: the realm's sign-in page offers Forgot password?" || fail "R2: no Forgot password? link on the sign-in page"
+bsi reset fp-admin fp-admin@example.com $WK/pw-fp-admin > $WK/reset.out 2>&1; cat $WK/reset.out
+grep -qx 'forgot_link_on_signin_page=yes' $WK/reset.out && pass "R2: the realm's real sign-in page offers Forgot password?" || fail "R2: no Forgot password? link on the sign-in page"
 grep -qx 'mails=1' $WK/reset.out && pass "R2: Forgot password? for fp-admin delivered exactly one mail to the sink (fp-admin@example.com)" || fail "R2: mails to the sink: $(grep '^mails=' $WK/reset.out)"
 grep -qx 'link_found=yes' $WK/reset.out && grep -qx 'link_host=keycloak.example.com' $WK/reset.out && pass "R3: the mail holds a reset link on host keycloak.example.com (the realm's public host; link and token not printed)" || fail "R3: no reset link in the mail on keycloak.example.com"
-grep -qx 'password_form=yes' $WK/reset.out && [ -s $WK/pw-fp-admin ] && pass "R3: following the emailed link led to a new-password form, submitted by the user (no administrator, no Admin API call)" || fail "R3: the emailed link did not lead to a password form"
+grep -qx 'password_form=yes' $WK/reset.out && [ -s $WK/pw-fp-admin ] && pass "R3: following the emailed link in a browser with no session led to a new-password form, submitted by the user (no administrator, no Admin API call)" || fail "R3: the emailed link did not lead to a password form"
 IDP=
 token_check A2 fp-admin '["/admins"]' "local admin (first administrator, password set through Forgot password?), real browser sign-in"; ADMIN_GOT=$TOKEN_GOT
 token_check A2 fp-dev '["/devs"]' "local dev"
@@ -511,6 +563,12 @@ token_check A4 up-test '["/tenants","/tenants/test"]' "brokered user from upstre
 [ -n "$TOKEN_GOT" ] && echo "$TOKEN_GOT" | jq -e 'map(select(. == "/tenants/other")) | length == 0' >/dev/null && pass "A4: the brokered up-test token carries nothing from /tenants/other" || fail "A4: the brokered up-test token carries /tenants/other: $TOKEN_GOT"
 token_check A4 up-other '["/tenants","/tenants/other"]' "brokered control from upstream team-b (mapped to /tenants/other)"
 IDP=
+
+step "T: the realm's sign-in pages carry our theme; the upstream realm's do not"
+[ "$(api GET "" | jq -r .loginTheme)" = krateo ] && pass "T1: Keycloak holds loginTheme krateo for realm $REALM (declared by realm.loginTheme)" || fail "T1: realm loginTheme is $(api GET "" | jq -r .loginTheme)"
+cat $WK/themes.txt | sort -u | sed 's/^/browser saw login theme: /'
+grep -qx "$REALM=krateo" <(sort -u $WK/themes.txt | grep "^$REALM=") && pass "T2: every sign-in page of realm $REALM loaded only the krateo theme's resources (real browser)" || fail "T2: themes seen for realm $REALM: $(sort -u $WK/themes.txt | grep "^$REALM=" | tr '\n' ' ')"
+sort -u $WK/themes.txt | grep -q "^$UP=" && ! sort -u $WK/themes.txt | grep "^$UP=" | grep -q krateo && pass "T3: control: the upstream realm's sign-in page (no loginTheme) loaded the stock theme, not krateo ($(sort -u $WK/themes.txt | grep "^$UP=" | tr '\n' ' '))" || fail "T3: control: themes seen for realm $UP: $(sort -u $WK/themes.txt | grep "^$UP=" | tr '\n' ' ')"
 
 step "A7: the comparison can fail"
 BARE='["admins"]'
