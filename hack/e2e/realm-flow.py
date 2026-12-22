@@ -390,6 +390,9 @@ def cmd_sf(phase):
                 ok = bool(tok) and (("pwd" in a and ("otp" in a) == need_code) if amr_on else "otp" not in a)
                 want_code = (client == APPC) or (phase == "on" and member)
                 verdict(ok and need_code == want_code, "%s with a code app through %s (%s): amr %s, code %s" % (who, client, phase, a, "asked" if need_code else "not asked"), str(tr))
+                if tok:
+                    gc = jwt(tok["id_token"]).get("groups") or []
+                    verdict(gc == (["admins"] if member else []), "%s through %s (%s): the groups claim is %s, the same in every state" % (who, client, phase, gc))
                 # without a factor
                 u = person(False, member); br = Browser(p); tr, tok = go(br, client, {}, u); br.close()
                 a = amr_of(tok); setup = "SET-UP-APP" in tr
@@ -409,37 +412,6 @@ def cmd_sf(phase):
         u = person(False, True); c1 = direct(u); u = person(False, False); c2 = direct(u)
         verdict((c1 != 200) == (phase == "on") and c2 == 200, "direct grant (%s): member %s, other person %s" % (phase, c1, c2))
     return FAILS
-
-
-def cmd_diag():
-    """What a token can carry: the default client scopes of the clients and the names of their protocol mappers, and the claim NAMES of one id token (no values)."""
-    for cid in (APPC, PORTAL, "account-console"):
-        c = api("GET", "/clients?clientId=" + cid)[0]
-        names = [x["name"] for x in api("GET", "/clients/%s/default-client-scopes" % c["id"])]
-        say("client %s: default scopes %s; own mappers %s" % (cid, names, [m["name"] for m in c.get("protocolMappers") or []]))
-    for sc in api("GET", "/client-scopes"):
-        ms = [m["name"] + ":" + m["protocolMapper"] for m in sc.get("protocolMappers") or []]
-        if any("amr" in m.lower() or "acr" in m.lower() for m in ms): say("scope %s: %s" % (sc["name"], ms))
-    listen(); st0 = st()
-    with sync_playwright() as p:
-        u = fresh(True); br = Browser(p); tr, tok = go(br, APPC, {}, u); br.close()
-        say("id_token claim names: %s" % sorted(jwt(tok["id_token"]).keys()) if tok else "no token: %s" % tr)
-
-
-def cmd_amrtry():
-    """Measurement only: when no client scope holds an amr mapper, add one to the scope `basic` (a fixture of this run) and read amr from a fresh sign-in."""
-    scopes = api("GET", "/client-scopes")
-    has = [sc["name"] for sc in scopes if any(m["protocolMapper"] == "oidc-amr-mapper" for m in sc.get("protocolMappers") or [])]
-    say("scopes with an amr mapper: %s" % has)
-    if not has:
-        basic = [sc for sc in scopes if sc["name"] == "basic"]
-        if not basic: say("no scope basic"); return
-        api("POST", "/client-scopes/%s/protocol-mappers/models" % basic[0]["id"], {"name": "amr", "protocol": "openid-connect", "protocolMapper": "oidc-amr-mapper", "config": {"id.token.claim": "true", "access.token.claim": "true", "introspection.token.claim": "true"}})
-        say("added an amr mapper to the scope basic (measurement)")
-    listen()
-    with sync_playwright() as p:
-        u = fresh(True); br = Browser(p); tr, tok = go(br, APPC, {}, u); br.close()
-        say("amr with the mapper: %s | %s" % (jwt(tok["id_token"]).get("amr") if tok else None, tr))
 
 
 def cmd_keycheck(client):
@@ -495,8 +467,6 @@ def main():
     elif c == "state": cmd_state()
     elif c == "dump": cmd_dump(sys.argv[2])
     elif c == "rows": sys.exit(rows(sys.argv[2]))
-    elif c == "diag": cmd_diag()
-    elif c == "amrtry": cmd_amrtry()
     elif c == "sf": sys.exit(cmd_sf(sys.argv[2]))
     elif c == "keycheck": sys.exit(cmd_keycheck(sys.argv[2]))
     elif c == "loop": cmd_loop(sys.argv[2], sys.argv[3])

@@ -179,6 +179,30 @@ def objs(ds):
     return sorted((d["kind"], d["metadata"]["name"]) for d in ds)
 
 
+def amr_mappers(ds, on, label):
+    """One oidc-amr-mapper per client the chart owns and renders an OIDCConfig for (none when the switch is off), next to the groups
+    mapper, in the ID token and the access token; the groups mapper is the same either way."""
+    want = {d["spec"]["clientID"] for d in ds if d["kind"] == "OIDCConfig"}
+    for c in [d for d in ds if d["kind"] == "KeycloakClient"]:
+        cid = c["spec"]["clientId"]
+        ms = c["spec"].get("protocolMappers") or []
+        n = [m for m in ms if m.get("protocolMapper") == "oidc-amr-mapper"]
+        exp = 1 if on and cid in want else 0
+        if len(n) != exp:
+            errors.append(f"{label}: client {cid} has {len(n)} amr mappers, expected {exp}")
+        for m in n:
+            cfg = m.get("config") or {}
+            if cfg.get("id.token.claim") != "true" or cfg.get("access.token.claim") != "true":
+                errors.append(f"{label}: client {cid}: the amr mapper is not in the ID token and the access token")
+        if cid in want and not any(m.get("protocolMapper") == "oidc-group-membership-mapper" for m in ms):
+            errors.append(f"{label}: client {cid} lost its groups mapper")
+
+
+def groups_mappers(ds):
+    return sorted(yaml.safe_dump(m, sort_keys=True) for d in ds if d["kind"] == "KeycloakClient"
+                  for m in (d["spec"].get("protocolMappers") or []) if m.get("protocolMapper") == "oidc-group-membership-mapper")
+
+
 def main():
     LAD = {"realm": ON["realm"], "stepUpLadder": ON["stepUpLadder"]}
     # layers: all off, then switch 1, then 1 and 2: the same objects each time, only configs and the OIDCConfig block differ
@@ -190,6 +214,10 @@ def main():
     if any(d["kind"] == "KeycloakRealmFlowBinding" and d["spec"]["type"] == "directGrant" for d in l0):
         errors.append("the direct grant binding is rendered with every secondFactor switch off")
     l1 = docs(merge(LAD, {"secondFactor": {"amr": {"enabled": True}}}))
+    amr_mappers(l0, False, "switch off")
+    amr_mappers(l1, True, "switch 1")
+    if groups_mappers(l0) != groups_mappers(l1):
+        errors.append("the groups mapper differs between switch 1 off and on")
     if objs(l1) != objs(l0):
         errors.append("switch 1 (amr) changes the set of objects")
     refs = [(s.get("config") or {}).get("default.reference.value") for ss in kids(l1).values() for s in ss if "default.reference.value" in (s.get("config") or {})]
@@ -214,12 +242,14 @@ def main():
     byk = check(ds)
     if len(byk["OIDCConfig"]) < 1:
         errors.append("no OIDCConfig rendered")
+    amr_mappers(ds, True, "all switches on")
     # with a public client's own OIDCConfig the block is there too
     pc = docs(merge(ON, {"publicClients": [{"clientId": "cli", "redirectUris": ["http://127.0.0.1/cb"], "oidcConfig": {"enabled": True, "name": "cli", "redirectURI": "http://127.0.0.1/cb"}}]}))
     if len([d for d in pc if d["kind"] == "OIDCConfig"]) != 2:
         errors.append("expected the portal's and the public client's OIDCConfig")
     else:
         check(pc)
+        amr_mappers(pc, True, "public client")
     # reference max age follows the longest session
     ds2 = docs(merge(ON, {"realm": {"sessions": {"ssoSessionMaxLifespan": 7200}}}))
     ages = {(s.get("config") or {}).get("default.reference.maxAge") for ss in kids(ds2).values() for s in ss} - {None}
@@ -248,7 +278,7 @@ def main():
     refused("no mapper kind", ON, "KeycloakIdentityProviderMapperConfiguration", apis=[a for a in APIS if "IdentityProviderMapper" not in a])
     refused("no kind", ON, "KeycloakRealmFlowBinding", apis=[a for a in APIS if "RealmFlowBinding" not in a])
     # self-test: each mutant must be caught
-    def mutant(label, rel, old, new, values=ON):
+    def mutant(label, rel, old, new, values=ON, on=True):
         m = Path(tempfile.mkdtemp(prefix="sfm-")) / "c"
         shutil.copytree(CHART, m)
         f = m / rel
@@ -259,7 +289,9 @@ def main():
         if pm.returncode != 0:
             sys.exit(f"::error::self-test render failed: {pm.stderr[:300]}")
         before = len(errors)
-        check([d for d in yaml.safe_load_all(pm.stdout) if d])
+        pd = [d for d in yaml.safe_load_all(pm.stdout) if d]
+        check(pd)
+        amr_mappers(pd, on, label)
         caught = len(errors) > before
         del errors[before:]
         if not caught:
@@ -267,6 +299,8 @@ def main():
     mutant("a REQUIRED block", "templates/_helpers.tpl", '"sub" $b "req" "CONDITIONAL"', '"sub" $b "req" "REQUIRED"')
     mutant("a wrong waitFor on the direct grant binding", "templates/secondfactor.yaml", '(dict "steps" $dg)', '(dict "steps" (list))')
     mutant("a second browser binding", "templates/secondfactor.yaml", "  type: directGrant\n", "  type: browser\n")
+    mutant("no amr mapper", "templates/_helpers.tpl", '{{- include "kr.amrMapper" . | nindent 2 }}', "")
+    mutant("an amr mapper with the switch off", "templates/client.yaml", '(and $v.secondFactor.amr.enabled $v.oidcConfig.enabled)', "true", values=merge(ON, {"secondFactor": {"amr": {"enabled": False}, "oidcConfig": {"enabled": False}, "enabled": False}}), on=False)
     if errors:
         for e in errors:
             print(f"::error::{e}")

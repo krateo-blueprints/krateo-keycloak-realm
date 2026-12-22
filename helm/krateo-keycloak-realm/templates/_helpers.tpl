@@ -918,13 +918,27 @@ Args: v (the effective values), claim (the claim name). */ -}}
     userinfo.token.claim: "true"
 {{- end -}}
 
+{{- /* The amr mapper of a client (switch secondFactor.amr.enabled): writes the reference values of the steps a person passed into the
+`amr` claim of the ID token and the access token (and the token introspection). Rendered on the clients the chart owns and renders an
+OIDCConfig for, next to the groups mapper; not on a built-in client scope. */ -}}
+{{- define "kr.amrMapper" -}}
+- name: amr
+  protocol: openid-connect
+  protocolMapper: oidc-amr-mapper
+  consentRequired: false
+  config:
+    id.token.claim: "true"
+    access.token.claim: "true"
+    introspection.token.claim: "true"
+{{- end -}}
+
 {{- /* The spec of a public sign-in client, from `realm:` on, at column 0: a public client (no secret), authorization code with
 PKCE S256 only (no implicit, direct access grant or service account; device, CIBA and token exchange stay at Keycloak's defaults,
 off), the `groups` mapper, and no client scopes or mappers of its own beyond that, so it gets the realm's default scopes (acr,
 profile, email, ...) exactly as the portal client does. The portal client (client.yaml) and publicClients[] both render through
 this helper, which is what keeps the two from drifting.
 Args: v, clientId, name, redirectUris, webOrigins (optional), noWebOrigins (optional; when the key is present and webOrigins is empty, `webOrigins: []` is rendered, because Keycloak otherwise derives the origins from redirectUris when it creates a client), rootUrl (optional), postLogout (optional; the attribute is rendered
-when the key is present), claim (the groups claim name). */ -}}
+when the key is present), claim (the groups claim name), amr (bool: also the amr mapper). */ -}}
 {{- define "kr.signInClientSpec" -}}
 realm: {{ .v.realm.name | quote }}
 clientId: {{ .clientId | quote }}
@@ -954,6 +968,9 @@ attributes:
   {{- end }}
 protocolMappers:
   {{- include "kr.groupsMapper" (dict "v" .v "claim" .claim) | nindent 2 }}
+  {{- if .amr }}
+  {{- include "kr.amrMapper" . | nindent 2 }}
+  {{- end }}
 {{- end -}}
 
 {{- /* The KeycloakClient object name of a client of this chart. */ -}}
