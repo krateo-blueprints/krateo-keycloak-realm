@@ -1224,17 +1224,14 @@ spec:
 
 {{- /* ---- secondFactor (see docs/second-factor.md). Every flow is built from the same few helpers, so every way in has the same block. ---- */ -}}
 
-{{- /* The reference max age of every step that proves a factor, in seconds: secondFactor.referenceMaxAge, else the longest session the realm can hold
+{{- /* The reference max age of every step that proves a factor, in seconds: the longest session the realm can hold
 (Keycloak's 10 h default when the realm caps nothing; the larger of the ordinary and the Remember-me cap). A shorter age would drop the factor
 from amr while the session lives. */ -}}
 {{- define "kr.sfMaxAge" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
-{{- if $v.secondFactor.referenceMaxAge -}}{{- $v.secondFactor.referenceMaxAge -}}
-{{- else -}}
 {{- $m := $v.realm.sessions.ssoSessionMaxLifespan | default 36000 | int -}}
 {{- if $v.realm.rememberMe -}}{{- $r := $v.realm.rememberMeSessions.maxLifespan | int -}}{{- if gt $r $m -}}{{- $m = $r -}}{{- end -}}{{- end -}}
 {{- $m -}}
-{{- end -}}
 {{- end -}}
 
 {{- /* One reference config: the value and its max age, as a JSON object. */ -}}

@@ -1768,13 +1768,6 @@
           "default": "krateo-second-factor-direct",
           "description": "Alias of the direct grant flow."
         },
-        "referenceMaxAge": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 31536000,
-          "default": 0,
-          "description": "Reference max age in seconds of every step that proves a factor; 0 = the longest session the realm can hold."
-        },
         "upstreams": {
           "type": "array",
           "title": "Upstream providers whose own second factor counts",

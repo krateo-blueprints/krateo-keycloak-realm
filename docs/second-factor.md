@@ -16,7 +16,6 @@ tags: [second-factor, mfa, authentication, keycloak]
 | `secondFactor.groups` | names of groups declared in `groups[]`; the chart sets the group attribute on exactly these |
 | `secondFactor.attribute.name` / `.value` | the group attribute the condition reads (default `second-factor: required`) |
 | `secondFactor.flowAlias`, `directGrantFlowAlias` | aliases of the realm browser flow and the direct grant flow |
-| `secondFactor.referenceMaxAge` | max age of every reference value; 0 = the longest session the realm can hold |
 | `secondFactor.upstreams[]` | OIDC identity providers whose own second factor counts: `alias`, `claim` (`amr` or `acr`), `acceptedValues` (plain values) |
 
 It needs `stepUpLadder.enabled`, `userProfile.enabled` and `realm.attributes["acr.loa.map"]` with a level 1 and a level 2 acr. The "Forgot password?" flow is a separate setting; the second factor requires it to be on and does not render it.
@@ -33,7 +32,7 @@ It needs `stepUpLadder.enabled`, `userProfile.enabled` and `realm.attributes["ac
 
 ## Reference max age
 
-Every step that proves a factor carries `default.reference.value` and `default.reference.maxAge`. The age is the realm's longest session (the larger of `ssoSessionMaxLifespan`, 10 h when unset, and the remember-me maximum). A shorter age empties `amr` while the session lives. It is a different setting from the level 2 condition's `loa-max-age`, which stays 0.
+Every step that proves a factor carries `default.reference.value` and `default.reference.maxAge`. The age is not a value: it is derived, the realm's longest session (the larger of `ssoSessionMaxLifespan`, 10 h when unset, and the remember-me maximum). A shorter age empties `amr` while the session lives. It is a different setting from the level 2 condition's `loa-max-age`, which stays 0.
 
 ## Measured on Keycloak 26.8.3 (summary)
 
