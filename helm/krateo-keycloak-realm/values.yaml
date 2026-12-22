@@ -277,7 +277,9 @@ users: []
 #    firstName: Ada
 #    lastName: Persona
 #    email: ada@example.com
-#    emailVerified: true          # optional
+#    emailVerified: true          # optional. Set it to true only when an administrator knows that the address belongs to this person:
+#                                 # Keycloak then trusts it without asking. Without it, "Forgot password?" first asks the person to confirm the
+#                                 # address and sends a second mail. A person declared without an email address cannot use "Forgot password?" at all.
 #    enabled: true                # optional, default true
 #    deactivated: false           # optional, default false. true = the leaver: NO GroupMembership is rendered (groups, if listed, are
 #                                 # ignored) and one identity-lifecycle UserLifecycle (state Deactivated; baseURL, realm, client and Secret
