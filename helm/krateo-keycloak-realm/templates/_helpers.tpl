@@ -859,6 +859,24 @@ the CRD prunes an undeclared field silently, so the policy would never reach Key
 {{- end -}}
 {{- end -}}
 
+{{- /*
+Fails the render when the installed KeycloakAuthenticationExecution CRD (ctx.crd, the result of `lookup`) does not declare the status field
+configValues. A keycloak-config-kog without it compares only that an authenticator config is attached, never its values, so a changed value
+(resetCredentials.forceLogin true -> false, the only case that needs it) would never reach Keycloak while the resource stays Ready. An empty crd (helm template, or the KOG not
+installed yet) cannot be checked and passes; the apply then fails on the missing kind.
+*/ -}}
+{{- define "kr.requireExecutionConfigValues" -}}
+{{- if .crd -}}
+{{- range $ver := (dig "spec" "versions" list .crd) -}}
+{{- if eq $ver.name "v1" -}}
+{{- if not (hasKey (dig "schema" "openAPIV3Schema" "properties" "status" "properties" dict $ver) "configValues") -}}
+{{- fail "resetCredentials.forceLogin: false needs a keycloak-config-kog whose KeycloakAuthenticationExecution compares authenticator config values (status.configValues; krateo-blueprints/keycloak-provider-kog#158): the installed CRD does not declare it, so changing force-login back after it was set to true would never be written to Keycloak. Upgrade keycloak-config-kog, or use true or leave resetCredentials.forceLogin unset" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{- /* The groups authn admits at sign-in, as a JSON list: `explicit` (oidcConfig.allowedGroups, or a public client's own list) or,
 when that is empty, every name in groups[]. authn matches them against the groups claim verbatim: under groupsFullPath a name
 becomes "/name" (an entry that already starts with "/" is a full path and stays as is), and under groupsFullPathTransition

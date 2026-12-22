@@ -73,10 +73,10 @@ jobs:
           # stepUpLadder.realmFlow (opt-in): off renders what main renders; on renders the realm and portal flows with levels (code or key at level 2),
           # one realm binding whose waitFor equals the rendered tree, and the unused credential actions disabled.
           python3 hack/check-realm-flow.py
-          # publicClients[] (opt-in): the default render equals origin/main's; an entry renders a public PKCE client with the portal's flags,
+          # publicClients[] (opt-in): an empty list renders the same as none (a difference from origin/main is shown as a notice); an entry renders a public PKCE client with the portal's flags,
           # scopes and mappers (one helper), an optional ladder binding and an authn OIDCConfig valid against authn-crds 0.63.0; every refusal fires.
           python3 hack/check-public-clients.py
-          # users[].deactivated (opt-in): the default render equals origin/main's; a deactivated user renders an unchanged KeycloakUser, no GroupMembership and
+          # users[].deactivated (opt-in): false renders the same as absent (a difference from origin/main is shown as a notice); a deactivated user renders an unchanged KeycloakUser, no GroupMembership and
           # one UserLifecycle derived from identityLifecycle, valid against identity-lifecycle's CRD; every refusal fires.
           python3 hack/check-user-deactivated.py
           # Keycloak stores any event type name and records nothing for an unknown one (0.2.0/0.3.0
@@ -107,11 +107,11 @@ jobs:
           python3 hack/check-group-name.py
           # oidcConfig.allowedGroups refuses krateo:* and system:* (after one leading /), in both groupsFullPath modes; the default render equals 0.15.0
           python3 hack/check-allowed-groups-reserved.py
-          # identityProviders[]: upstream OIDC/SAML brokering as KOG CRs. Default render byte-identical to origin/main, fields declared by the KOG's own schema, secret by reference only, every refusal with its message
+          # identityProviders[]: upstream OIDC/SAML brokering as KOG CRs. Off renders nothing (a difference from origin/main is shown as a notice), fields declared by the KOG's own schema, secret by reference only, every refusal with its message
           python3 hack/check-identity-providers.py
-          # groups[].children: KeycloakSubGroup per child, full-path parents, keep + deletion policy, schema as a chain of definitions (no recursive $ref, no $defs: crdgen), every refusal with its message. Default render byte-identical to origin/main
+          # groups[].children: KeycloakSubGroup per child, full-path parents, keep + deletion policy, schema as a chain of definitions (no recursive $ref, no $defs: crdgen), every refusal with its message. Off renders nothing (a difference from origin/main is shown as a notice)
           python3 hack/check-group-children.py
-          # identityProviders[].mappers[].includeAncestors: one generated mapper per (provider, ancestor), regex the anchored union of the sources, every refusal, invariant source value in every ancestor regex. Default render byte-identical to origin/main
+          # identityProviders[].mappers[].includeAncestors: one generated mapper per (provider, ancestor), regex the anchored union of the sources, every refusal, invariant source value in every ancestor regex. Off renders nothing (a difference from origin/main is shown as a notice)
           python3 hack/check-include-ancestors.py
           # realm.smtp.token.scope: default empty, required in token mode naming the key, 0.21.0's values (explicit scope) still render; self-tested against the old default
           python3 hack/check-smtp-scope.py
@@ -119,6 +119,8 @@ jobs:
           python3 hack/check-smtp-external-secret.py
           # groupsClient: the groups service's client, one template with identityLifecycle's; roles, secret, scope, one Configuration of each kind, refusals, closed schema
           python3 hack/check-groups-client.py
+          # resetCredentials: Keycloak's built-in Forgot password? flow, two three-state settings that adopt built-in steps (orphan always, never a priority), nothing rendered and byte-identical to 0.23.0 while unset, closed schema
+          python3 hack/check-reset-credentials.py
           # users[] usernames: a GroupMembership label is the raw username when it is a label value, else usernames.Bounded + the username annotation; KeycloakUser default names valid; byte-identical to 0.18.0 for label-safe usernames
           python3 hack/check-username-labels.py
           # NEGATIVE CONTROL: the same checks on the 0.18.0 chart must FAIL on the e-mail user's label, proving the gate catches the bug

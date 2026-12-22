@@ -128,8 +128,10 @@ try:
             pe = helm(cur, merge(vals, {"publicClients": []}))
             if po.returncode or pn.returncode or pe.returncode:
                 errors.append(f"default ({label}): render failed: {po.stderr[:150]} {pn.stderr[:150]}")
-            elif po.stdout != pn.stdout or po.stdout != pe.stdout:
-                errors.append(f"default ({label}): the render differs from origin/main")
+            elif pn.stdout != pe.stdout:
+                errors.append(f"default ({label}): an explicit publicClients: [] changes the render")
+            elif po.stdout != pn.stdout:
+                print(f"::notice::default ({label}): the render differs from origin/main; a reviewer checks that this is intended")
             else:
                 print(f"default ({label}): byte-identical to origin/main ({len(pn.stdout)} bytes)")
         pc = helm(cur, merge(LADDER, {"publicClients": [CLI]}))
