@@ -85,7 +85,7 @@ def kids(ds):
         if d["kind"] == "KeycloakAuthenticationExecution":
             s = d["spec"]
             out.setdefault((s["realm"], s["flowAlias"]), []).append(s)
-    return {k: sorted(v, key=lambda x: x["priority"]) for k, v in out.items()}
+    return {k: sorted(v, key=lambda x: x.get("priority", 0)) for k, v in out.items()}
 
 
 def tree(ds, top):
