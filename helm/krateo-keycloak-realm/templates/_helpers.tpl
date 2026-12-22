@@ -1370,7 +1370,7 @@ spec:
 {{- end -}}
 {{- end -}}
 {{- if $s.realmFlowSecurityKeys -}}
-{{- /* Clients bound to the old step-up flow by another chart (a binding object that this release does not own) keep that flow, where a key has no level. */ -}}
+{{- /* Clients bound to the old step-up flow by another chart (a binding object that this release does not own) keep that flow, which does not accept a key. */ -}}
 {{- $own := dict -}}
 {{- $objs := lookup (printf "%s/v1" $v.resourceGroup) "KeycloakClientFlowBinding" "" "" -}}
 {{- if $objs -}}{{- range $o := $objs.items -}}
@@ -1379,7 +1379,7 @@ spec:
 {{- end -}}
 {{- end -}}{{- end -}}
 {{- if $own -}}
-{{- fail (printf "stepUpLadder.realmFlowSecurityKeys: these KeycloakClientFlowBinding objects still bind a client to the old step-up flow %q, where a key has no level: %s. Bind them to %q first" $s.flowAlias (keys $own | sortAlpha | join ", ") (include "kr.ladderAlias" .)) -}}
+{{- fail (printf "stepUpLadder.realmFlowSecurityKeys: these KeycloakClientFlowBinding objects still bind a client to the old step-up flow %q and it does not accept a key: %s. Bind them to %q first" $s.flowAlias (keys $own | sortAlpha | join ", ") (include "kr.ladderAlias" .)) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

@@ -20,7 +20,7 @@ Rule for the chart: every factor type that a flow accepts at level 2 has a level
 
 ## Security keys
 
-`stepUpLadder.realmFlowSecurityKeys` (needs `realmFlow`, off by default) enables `webauthn-register`; both flows accept a code or a key at level 2 either way. **Before switching security keys on, every client that uses the old step-up flow has to be bound to the new one**: other charts bind clients to the old flow by name, and there a key has no level. Count them in Keycloak (read-only, prints numbers and client ids only, expected 0):
+`stepUpLadder.realmFlowSecurityKeys` (needs `realmFlow`, off by default) enables `webauthn-register`; both flows accept a code or a key at level 2 either way. **Before switching security keys on, every client that uses the old step-up flow has to be bound to the new one**: other charts may bind clients to it by name, and the rule above has to hold for every client. Count them in Keycloak (read-only, prints numbers and client ids only, expected 0):
 
     KEYCLOAK_TOKEN=... python3 hack/check-old-flow-clients.py --url <keycloak url> --realm <realm> --alias <stepUpLadder.flowAlias>
 
@@ -39,4 +39,4 @@ Set `stepUpLadder.realmFlow: true`. Needs a keycloak-config-kog that serves `Key
 
 ## End-to-end
 
-`hack/e2e/realm-flow.sh` (workflow `e2e-realm-flow`) runs it on kind with real browser sign-ins, starting from the published 0.22.0 and from main: the factor changes asked for the existing factor through the account console, a plain client and the portal; REST removals refused; plain sign-ins unchanged; the switch and the switch back while sign-ins run (failures outside the switch window are counted separately); sessions open before the switch; a second client bound to the old flow by its own binding object; security keys off, refused while that binding exists, and on after it is rebound. `keycloak-config-kog` is packaged from a git ref (`KOG_REF`) until the release that carries `waitFor` on both binding kinds is published.
+`hack/e2e/realm-flow.sh` (workflow `e2e-realm-flow`) runs it on kind with real browser sign-ins, starting from the published 0.22.0 and 0.24.0, the second with keycloak-config-kog upgraded in place first: the factor changes asked for the existing factor through the account console, a plain client and the portal; REST removals refused; plain sign-ins unchanged; the switch and the switch back while sign-ins run (failures outside the switch window are counted separately); sessions open before the switch; a second client bound to the old flow by its own binding object; security keys off, refused while that binding exists, and on after it is rebound. `keycloak-config-kog` is packaged from a git ref (`KOG_REF`) until the release that carries `waitFor` on both binding kinds is published.

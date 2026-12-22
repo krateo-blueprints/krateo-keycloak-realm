@@ -257,6 +257,8 @@ def cmd_state():
 
 
 def rows(phase):
+    # With the setting off the answers are only a control (they must differ somewhere, or the rows could not fail); they are not printed.
+    ctrl = []; out = ctrl.append if phase in ("before", "off") else say
     listen()
     with sync_playwright() as p:
         def S(with_app=True):
@@ -272,8 +274,8 @@ def rows(phase):
                 tr, tok = go(br, client, extra, u, nocode=True)
                 after = n_of(u, "otp")
                 ok = tr[:1] == ["CODE-ASKED"] and after == 1
-                if phase == "before": say("INFO  %s through %s (old flow): asked %s, apps now %d" % (label, client, tr, after))
-                elif phase == "off": say("INFO  %s through %s (flows off): asked %s, apps now %d" % (label, client, tr, after))
+                if phase == "before": out("INFO  %s through %s (old flow): asked %s, apps now %d" % (label, client, tr, after))
+                elif phase == "off": out("INFO  %s through %s (flows off): asked %s, apps now %d" % (label, client, tr, after))
                 else: verdict(ok, "(a/b) %s through %s: the existing code is asked first" % (label, client), "asked %s, apps %d" % (tr, after))
                 br.close()
         # (f) REST removal with the token of each client
@@ -283,21 +285,21 @@ def rows(phase):
                 tr, tok = go(br, client, {}, u, nocode=True)
             if not tok:
                 if phase in ("on", "keys"): verdict(True, "(f) REST removal with the %s token: no token without the code" % client, "asked %s" % tr)
-                else: say("INFO  (f) %s: %s" % (client, tr))
+                else: out("INFO  (f) %s: %s" % (client, tr))
                 br.close(); continue
             c, b = acct("DELETE", "/credentials/" + creds(u)[0][1], tok["access_token"])
             if phase in ("on", "keys"): verdict(c == 403 and n_of(u, "otp") == 1, "(f) REST removal with the %s token is refused" % client, "status %s" % c)
-            else: say("INFO  (f) REST removal with the %s token: %s, apps now %d" % (client, c, n_of(u, "otp")))
+            else: out("INFO  (f) REST removal with the %s token: %s, apps now %d" % (client, c, n_of(u, "otp")))
             br.close()
-        # (h) the whole chain with the password only ends without gold and without otp or pop in amr
+        # (h) a session without the second factor changes no factor and reaches no higher level
         br, u, tr1, _ = S(True)
         got = None
         for client, extra in ((PORTAL, {"kc_action": "webauthn-register"}), ("account-console", {"kc_action": "delete_credential:" + creds(u)[0][1]}), (PORTAL, {"acr_values": "gold"})):
             tr, tok = go(br, client, extra, u, nocode=True)
             if tok: got = jwt(tok["id_token"])
         gold = bool(got and got.get("acr") == "gold"); fac = bool(got and set(got.get("amr") or []) & {"otp", "pop"})
-        if phase in ("on", "keys"): verdict(not gold and not fac and n_of(u, "otp") == 1, "(h) the chain with the password only ends without gold and without otp or pop in amr", "apps %d keys %d" % (n_of(u, "otp"), n_of(u, "webauthn")))
-        else: say("INFO  (h) chain (flows %s): gold %s, factor in amr %s, apps now %d, keys %d" % (phase, gold, fac, n_of(u, "otp"), n_of(u, "webauthn")))
+        if phase in ("on", "keys"): verdict(not gold and not fac and n_of(u, "otp") == 1, "(h) a session without the second factor changes no factor and reaches no higher level", "apps %d keys %d" % (n_of(u, "otp"), n_of(u, "webauthn")))
+        else: out("INFO  (h) chain (flows %s): gold %s, factor in amr %s, apps now %d, keys %d" % (phase, gold, fac, n_of(u, "otp"), n_of(u, "webauthn")))
         br.close()
         # plain sign-ins
         for client in (APPC, PORTAL):
@@ -307,27 +309,27 @@ def rows(phase):
                 want_code = app and client == APPC
                 okk = bool(tok) and (("CODE" in tr) == want_code)
                 if phase != "before" and phase != "off": verdict(okk, "plain sign-in through %s, %s: %s" % (client, "with an app" if app else "no app", "password and code" if want_code else "password only"), str(tr))
-                else: say("INFO  plain sign-in %s %s: %s" % (client, "app" if app else "none", tr))
+                else: out("INFO  plain sign-in %s %s: %s" % (client, "app" if app else "none", tr))
                 br.close()
         # gold through the realm client: the code twice, acr gold
         u = fresh(True); br = Browser(p); tr, tok = go(br, APPC, {"acr_values": "gold"}, u)
-        say("INFO  acr_values=gold through %s: %s acr=%s" % (APPC, tr, jwt(tok["id_token"]).get("acr") if tok else None)); br.close()
+        out("INFO  acr_values=gold through %s: %s acr=%s" % (APPC, tr, jwt(tok["id_token"]).get("acr") if tok else None)); br.close()
         # first set-up: a person with no app
         u = fresh(False); br = Browser(p); go(br, PORTAL, {}, u, nocode=True); tr, _ = go(br, "account-console", {"kc_action": "CONFIGURE_TOTP"}, u, nocode=True)
         if phase in ("on", "keys"): verdict(tr[:1] == ["SET-UP-APP"] and n_of(u, "otp") == 1, "first set-up for a person with no app is unchanged", str(tr))
-        else: say("INFO  first set-up: %s" % tr)
+        else: out("INFO  first set-up: %s" % tr)
         br.close()
         # passwordless key and recovery codes: not offered
         for act in ("webauthn-register-passwordless", "CONFIGURE_RECOVERY_AUTHN_CODES"):
             br, u, _, _ = S(True); tr, _ = go(br, "account-console", {"kc_action": act}, u, nocode=True)
             if phase in ("on", "keys"): verdict("REGISTER-KEY" not in tr and not any(t == "webauthn-passwordless" for t, _ in creds(u)), "kc_action=%s is not offered" % act, str(tr)[:120])
-            else: say("INFO  kc_action=%s (flows %s): %s" % (act, phase, str(tr)[:100]))
+            else: out("INFO  kc_action=%s (flows %s): %s" % (act, phase, str(tr)[:100]))
             br.close()
         # nothing registered: the step-up still offers the set-up, as today
         u = fresh(False); br = Browser(p); go(br, PORTAL, {}, u, nocode=True)
         tr, _ = go(br, PORTAL, {"acr_values": "gold"}, u, nocode=True)
         if phase in ("on", "keys"): verdict(tr[:2] == ["SET-UP-APP", "CALLBACK"] or "SET-UP-APP" in tr, "nothing registered: step-up through the portal still offers the set-up", str(tr)[:100])
-        else: say("INFO  nothing registered, step-up (flows %s): %s" % (phase, str(tr)[:100]))
+        else: out("INFO  nothing registered, step-up (flows %s): %s" % (phase, str(tr)[:100]))
         br.close()
         # keys
         for client in ("account-console", APPC, PORTAL):
@@ -336,7 +338,7 @@ def rows(phase):
             shot(br, "key-registration-%s-%s" % (phase, client))
             if phase == "on": verdict("REGISTER-KEY" not in tr and tr[-1:] == ["CALLBACK"] and n_of(u, "webauthn") == 0, "keys off: kc_action=webauthn-register through %s leads back without a key page, also after the code" % client, str(tr)[:100])
             elif phase == "keys": verdict(tr[:1] == ["CODE-ASKED"] and n_of(u, "webauthn") == 0, "keys on: registering a key through %s asks the existing factor first" % client, str(tr)[:100])
-            else: say("INFO  key registration through %s (flows %s): %s" % (client, phase, str(tr)[:100]))
+            else: out("INFO  key registration through %s (flows %s): %s" % (client, phase, str(tr)[:100]))
             br.close()
         if phase == "keys":
             # a person who ALREADY has a key from before: deleting the app still asks for the code; a key alone is not accepted as a password-only session
@@ -344,7 +346,9 @@ def rows(phase):
             keyed = n_of(u, "webauthn") == 1
             br.ctx.clear_cookies(); go(br, PORTAL, {}, u, nocode=True)
             tr, _ = go(br, "account-console", {"kc_action": "delete_credential:" + [i for t, i in creds(u) if t == "otp"][0]}, u, nocode=True, prefer="key")
-            verdict(keyed and n_of(u, "otp") == 1 and "CONFIRM-DELETE" not in tr, "chain (i): with a key registered, a password-only session cannot delete the app", str(tr)[:120]); br.close()
+            verdict(keyed and n_of(u, "otp") == 1 and "CONFIRM-DELETE" not in tr, "(i) with a key registered, a session without the second factor cannot delete the app", str(tr)[:120]); br.close()
+    if phase in ("before", "off"):
+        verdict(any(x in m for m in ctrl for x in ("apps now 2", "apps now 0", "gold True")), "control: with realmFlow off the rows answer differently, so they can fail", "%d answers read" % len(ctrl))
     return FAILS
 
 
