@@ -16,6 +16,9 @@ on:
       kog_ref:
         description: "git ref of krateo-blueprints/keycloak-provider-kog to package (waitFor on both flow binding kinds)"
         default: "feat/realm-flow-binding"
+      authn_version:
+        description: "authn and authn-crds chart version that serves spec.secondFactor on the OIDCConfig"
+        default: "0.82.0"
 
 permissions:
   contents: read
@@ -43,7 +46,7 @@ jobs:
           OUT: ${{ runner.temp }}/out
           KOG_REF: ${{ inputs.kog_ref || 'feat/realm-flow-binding' }}
           OASGEN_VERSION: "1.18.0"
-          AUTHN_VERSION: "0.81.0"
+          AUTHN_VERSION: ${{ inputs.authn_version || '0.82.0' }}
           SNOWPLOW_VERSION: "1.12.96"
         run: hack/e2e/second-factor.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
 

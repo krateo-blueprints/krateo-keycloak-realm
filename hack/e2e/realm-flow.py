@@ -249,7 +249,14 @@ def cmd_dump(alias):
 
 
 def cmd_state():
-    r = api("GET", "")
+    try:
+        r = api("GET", "")
+    except RuntimeError as e:
+        if "404" in str(e):
+            say("pending: the realm does not exist yet"); sys.exit(3)      # can heal: the caller retries
+        say("cannot read the realm: %s" % str(e)[:200]); sys.exit(4)         # cannot heal: the caller stops
+    except Exception as e:
+        say("cannot read the realm: %s" % str(e)[:200]); sys.exit(4)
     flows = {f["id"]: f["alias"] for f in api("GET", "/authentication/flows")}
     c = api("GET", "/clients?clientId=" + PORTAL)[0]
     ov = (c.get("authenticationFlowBindingOverrides") or {}).get("browser")
@@ -388,6 +395,16 @@ def cmd_sf(phase):
                 a = amr_of(tok); setup = "SET-UP-APP" in tr
                 want_setup = phase == "on" and member
                 verdict(bool(tok) and setup == want_setup and (("pwd" in a) if amr_on else True), "%s with no factor through %s (%s): %s, amr %s" % (who, client, phase, "set-up offered" if setup else "password only", a), str(tr))
+        # removal stays protected in every state: with a password-only session the REST removal of a code app is refused (403), through the account console and the portal
+        for client in ("account-console", PORTAL):
+            u = person(True, phase == "on"); br = Browser(p); go(br, PORTAL, {}, u, nocode=True)
+            tr, tok = go(br, client, {}, u, nocode=True)
+            if not tok:
+                verdict(True, "removal through %s (%s): no token without the code" % (client, phase), str(tr)[:80])
+            else:
+                c, _b = acct("DELETE", "/credentials/" + creds(u)[0][1], tok["access_token"])
+                verdict(c == 403 and n_of(u, "otp") == 1, "removal through %s (%s): REST refused" % (client, phase), "status %s" % c)
+            br.close()
         # the direct grant flow: members are refused with the second factor on, everybody else as before
         u = person(False, True); c1 = direct(u); u = person(False, False); c2 = direct(u)
         verdict((c1 != 200) == (phase == "on") and c2 == 200, "direct grant (%s): member %s, other person %s" % (phase, c1, c2))

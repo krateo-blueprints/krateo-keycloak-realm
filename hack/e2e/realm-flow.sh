@@ -291,7 +291,14 @@ rel() { # rel install|upgrade DIR REALMFLOW KEYS ; the log is $WK/rel.log
 state() { py state 2>/dev/null | tr '\n' ' '; }
 py() { mkdir -p $OUT/shots; env SHOTS=$OUT/shots PUBLIC=$KC_PUBLIC_URL LOCAL=$LOCAL TLS_PORT=$TLS_PORT REALM=$REALM PORTAL=$CLIENT APPCLIENT=$APPC CALLBACK=$CALLBACK \
   BOOT_ID_FILE=$WK/boot-id BOOT_SECRET_FILE=$WK/boot-secret WORK=$WK OLD_ALIAS=krateo-portal-stepup "$WK/venv/bin/python" -I -u $HERE/realm-flow.py "$@"; }
-want_state() { local want=$1; for _ in $(seq 1 90); do [ "$(state)" = "$want " ] && return 0; sleep 5; done; echo "state is: $(state)"; return 1; }
+want_state() { # retry while the realm does not exist yet (exit 3); stop at once on anything that cannot heal (exit 4)
+  local want=$1 out rc
+  for _ in $(seq 1 90); do
+    out=$(py state 2>$WK/state.err); rc=$?; out=$(printf '%s' "$out" | tr '\n' ' ')
+    [ "$out" = "$want " ] && return 0
+    [ "$rc" = 4 ] && { echo "state cannot be read: $(tail -3 $WK/state.err | tr '\n' ' ')"; return 1; }
+    sleep 5
+  done; echo "state is: $(state)"; return 1; }
 count() { grep -c "$1" $OUT/$2 2>/dev/null || true; }
 rows() { py rows $1 2>&1 | tee -a $OUT/rows-$1.log | grep -E '^(PASS|FAIL|INFO)'; FAILS=$((FAILS + $(grep -c '^FAIL' $OUT/rows-$1.log))); }
 

@@ -295,7 +295,14 @@ rel() { # rel install|upgrade AMR OIDC SF ; the log is $WK/rel.log
 py() { mkdir -p $OUT/shots; env SHOTS=$OUT/shots PUBLIC=$KC_PUBLIC_URL LOCAL=$LOCAL TLS_PORT=$TLS_PORT REALM=$REALM PORTAL=$CLIENT APPCLIENT=$APPC CALLBACK=$CALLBACK \
   BOOT_ID_FILE=$WK/boot-id BOOT_SECRET_FILE=$WK/boot-secret WORK=$WK "$WK/venv/bin/python" -I -u $HERE/realm-flow.py "$@"; }
 state() { py state 2>/dev/null | tr '\n' ' '; }
-want_state() { local want=$1; for _ in $(seq 1 90); do [ "$(state)" = "$want " ] && return 0; sleep 5; done; echo "state is: $(state)"; return 1; }
+want_state() { # retry while the realm does not exist yet (exit 3); stop at once on anything that cannot heal (exit 4)
+  local want=$1 out rc
+  for _ in $(seq 1 90); do
+    out=$(py state 2>$WK/state.err); rc=$?; out=$(printf '%s' "$out" | tr '\n' ' ')
+    [ "$out" = "$want " ] && return 0
+    [ "$rc" = 4 ] && { echo "state cannot be read: $(tail -3 $WK/state.err | tr '\n' ' ')"; return 1; }
+    sleep 5
+  done; echo "state is: $(state)"; return 1; }
 # every KOG object of the release HAS Ready=True (a missing condition counts as not ready); the kinds ending in Configuration never get one
 not_ready() { kc -n $NS get keycloakauthenticationflow,keycloakauthenticationexecution,keycloakrealmflowbinding,keycloakclientflowbinding,keycloakrequiredaction,keycloakrealm,keycloakclient,keycloakgroup,keycloakuserprofile \
   -l app.kubernetes.io/instance=sf -o json 2>/dev/null | jq -r '[.items[]|select(.kind|endswith("Configuration")|not)] as $i | if ([$i[]|select(.kind=="KeycloakRealm")]|length)==0 then "no KeycloakRealm listed" else ($i[]|select(([.status.conditions[]?|select(.type=="Ready")|.status]|first) != "True")|.kind+"/"+.metadata.name) end'; }
