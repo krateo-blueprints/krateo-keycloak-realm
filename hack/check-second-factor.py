@@ -8,7 +8,7 @@ WHAT.
     realm's longest session (default 36000, not the level-2 loa-max-age); the OIDCConfig has no secondFactor yet;
   - switch 2 (oidcConfig): the same objects again; every OIDCConfig carries spec.secondFactor (pwd, otp, and pop only with realmFlowSecurityKeys);
   - switch 3 (enabled): the block in the realm's flow and the portal's flow (a CONDITIONAL sub-flow whose FIRST child is the group condition: a REQUIRED
-    block with only conditional children locks every ordinary person out), ONE browser binding for the realm (never two on one field), the direct grant
+    block with only conditional children raises an authentication flow exception), ONE browser binding for the realm (never two on one field), the direct grant
     binding (its own field), waitFor on every binding equal to the rendered tree, per identity provider a post broker login flow starting with
     allow-access-authenticator REQUIRED, an upstream adds the silent upstream_mfa step and one anchored escaped regex, the group attribute on exactly the
     named groups, the user-profile attribute of an upstream admin-only;

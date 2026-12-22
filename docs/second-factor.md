@@ -15,7 +15,7 @@ A running installation moves in three steps; each is refused without the one bef
 
 1. `secondFactor.amr.enabled`: the steps that prove a factor carry a reference value, so Keycloak puts `pwd`, `otp` (and `pop` with keys) in `amr`. Needs `stepUpLadder.realmFlow` and nothing else. Nobody notices anything; every step-up then says `otp` in `amr`.
 2. `secondFactor.oidcConfig.enabled`: `spec.secondFactor` in **every** OIDCConfig the chart renders: `claim: amr`, `pwd` = password, `otp` = otp, `pop` = security_key (only with `stepUpLadder.realmFlowSecurityKeys`), `upstream_mfa` = external_second_factor (only with upstreams). From here on every step-up needs a proving value. Refused without switch 1; needs authn-crds newer than 0.81.0 (the render fails with a sentence if the installed CRD has no such field).
-3. `secondFactor.enabled`: the block for the groups, below. Refused without switches 1 and 2, and without `resetCredentials.disableOtpReset` and `resetCredentials.forceLogin` both `true` (the "Forgot password?" mail must set a password only and not sign the person in).
+3. `secondFactor.enabled`: the block for the groups, below. Refused without switches 1 and 2, and without `resetCredentials.disableOtpReset` and `resetCredentials.forceLogin` both `true` (the "Forgot password?" mail then sets a password and nothing else, and the person signs in as usual).
 
 ## Values (switch 3)
 
@@ -30,8 +30,8 @@ It also needs `userProfile.enabled` and `realm.attributes["acr.loa.map"]` with a
 
 ## What is rendered (keycloak-config-kog objects only)
 
-* A group attribute on every named group. The "user attribute" condition with `include_group_attributes` reads it for subgroups too, so nobody can take themselves out of the rule.
-* **One block**, built by one helper and used in every flow: `[member?] -> has a code app or a key: ask for one of them -> has none: set up a code app now`. The block is a **CONDITIONAL** sub-flow whose **first child is the group condition**. A REQUIRED block that holds only conditional children fails every ordinary person (Keycloak raises an authentication flow exception); this was measured.
+* A group attribute on every named group. The "user attribute" condition with `include_group_attributes` reads it for subgroups too, so a member of a subgroup is covered.
+* **One block**, built by one helper and used in every flow: `[member?] -> has a code app or a key: ask for one of them -> has none: set up a code app now`. The block is a **CONDITIONAL** sub-flow whose **first child is the group condition**. The group condition comes first because Keycloak raises an authentication flow exception for a REQUIRED block that holds only conditional children; this was measured.
 * The realm's flow and the portal's flow of `stepUpLadder.realmFlow` get the block at level 1 (after the password, reference `pwd`); in the realm flow the standard "code if you have one" step skips the members, who were asked in the block. Level 2 is last: code or key, always asked (`loa-max-age` 0). Keycloak reads the level of each credential from its last occurrence in the flow, so removing a factor needs level 2.
 * The direct grant flow: members are refused (a password grant cannot ask for a second factor); the others sign in as before. It has its own `KeycloakRealmFlowBinding` (type `directGrant`), a different field from the browser binding; both carry `waitFor`.
 * Per identity provider a post broker login flow that starts with `allow-access-authenticator` REQUIRED (without it a CONDITIONAL-only flow ends the sign-in with an error) and then the block. A provider listed in `upstreams` is skipped only when its token confirmed a factor: the provider's mapper writes the claim into an admin-only user attribute at every sign-in (a missing claim empties it), and the block's condition reads it.
@@ -42,11 +42,11 @@ Every step that proves a factor carries `default.reference.value` and `default.r
 
 ## Measured on Keycloak 26.8.3 (summary)
 
-* Wrong codes count like wrong passwords (brute force); nobody without the password can reach the code page, so nobody can lock another person's second factor.
+* Wrong codes count like wrong passwords (the realm's brute-force settings); the code page comes after the password.
 * Adding a second code app or key within five minutes of the code asks for the code first; later it asks for the password, then the code.
 * Mailed links (set password, e-mail confirmation) open in a foreign browser without a session and without a way into the portal; in a browser that holds another account's session they are refused and keep that session.
 * `amr` is `[pwd]`, `[pwd, otp]` or `[pwd, pop]`; after the reference max age it is `[]`; the first set-up says `[pwd]` only.
 
 ## Every Keycloak update
 
-The silent `upstream_mfa` step puts a configuration on `allow-access-authenticator`, which Keycloak documents as not configurable (the factory says so); it is honoured on 26.8.3. The end-to-end arm (added once the KOG serves `KeycloakRealmFlowBinding`) takes the Keycloak image as an input and **fails loudly** if a Keycloak stops honouring it (the claim would vanish and every confirmed customer would be asked twice, or, worse, the claim would be missing silently). Run it with the new image at every Keycloak update.
+The silent `upstream_mfa` step puts a configuration on `allow-access-authenticator`, which Keycloak documents as not configurable (the factory says so); it is honoured on 26.8.3. The end-to-end arm takes the Keycloak image as an input and **fails loudly** if a Keycloak stops honouring it (the `upstream_mfa` value would no longer appear in `amr`). Run it with the new image at every Keycloak update.

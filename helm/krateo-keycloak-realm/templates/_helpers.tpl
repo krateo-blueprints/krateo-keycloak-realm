@@ -1532,7 +1532,7 @@ secondFactor:
 {{- if not (and $sf.amr.enabled $sf.oidcConfig.enabled) -}}{{- fail "secondFactor.enabled needs secondFactor.amr.enabled and secondFactor.oidcConfig.enabled first (roll them one after the other: references, then the block authn reads, then the second factor itself)" -}}{{- end -}}
 {{- if not $sf.groups -}}{{- fail "secondFactor.enabled needs secondFactor.groups: the names of the groups (declared in groups[]) whose members give a second factor at every sign-in" -}}{{- end -}}
 {{- if not (and (kindIs "bool" $v.resetCredentials.disableOtpReset) $v.resetCredentials.disableOtpReset (kindIs "bool" $v.resetCredentials.forceLogin) $v.resetCredentials.forceLogin) -}}
-{{- fail "secondFactor.enabled needs resetCredentials.disableOtpReset: true and resetCredentials.forceLogin: true: the \"Forgot password?\" mail must set a password only and not sign the person in, or it would be a way in without the second factor" -}}
+{{- fail "secondFactor.enabled needs resetCredentials.disableOtpReset: true and resetCredentials.forceLogin: true: the \"Forgot password?\" mail then sets a password and nothing else, and the person signs in as usual" -}}
 {{- end -}}
 {{- $decl := dict -}}{{- range $v.groups -}}{{- $_ := set $decl .name . -}}{{- end -}}
 {{- range $sf.groups -}}
@@ -1542,7 +1542,7 @@ secondFactor:
 {{- fail (printf "groups[%s].attributes declares %q: the chart sets that attribute itself on every group named in secondFactor.groups; remove it from the group" . $sf.attribute.name) -}}
 {{- end -}}
 {{- end -}}
-{{- if not $v.userProfile.enabled -}}{{- fail "secondFactor.enabled needs userProfile.enabled: the attribute a provider's mapper writes must be declared admin-only in the user profile, or a person could write it themselves" -}}{{- end -}}
+{{- if not $v.userProfile.enabled -}}{{- fail "secondFactor.enabled needs userProfile.enabled: the attribute a provider's mapper writes is declared admin-only in the user profile, so the chart needs the user profile" -}}{{- end -}}
 {{- $seen := dict -}}
 {{- $aliases := dict -}}{{- range $v.identityProviders -}}{{- $_ := set $aliases .alias . -}}{{- end -}}
 {{- range $i, $u := $sf.upstreams -}}

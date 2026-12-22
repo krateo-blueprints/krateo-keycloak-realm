@@ -495,7 +495,7 @@ resetCredentials:
 # below is rendered and nothing in Keycloak changes while enabled is false. See docs/second-factor.md for the design and what was measured.
 # What it renders (keycloak-config-kog objects only):
 #   - a group attribute (attribute.name: attribute.value) on every group named in groups; Keycloak's "user attribute" condition with "include group
-#     attributes" reads it for subgroups too, so nobody can take themselves out;
+#     attributes" reads it for subgroups too, so a member of a subgroup is covered;
 #   - ONE block, used in every way in: [member?] -> has a code app or a key: ask for one of them -> has none: set up a code app now;
 #   - (switch 1) a reference value on every step that proves a factor, in the realm's flow and the portal's flow of stepUpLadder.realmFlow;
 #   - (switch 2) spec.secondFactor in every OIDCConfig, so authn knows which amr values prove a factor;
