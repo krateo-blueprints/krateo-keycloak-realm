@@ -353,6 +353,43 @@ def shot(br, name):
     except Exception: pass
 
 
+def cmd_sf(phase):
+    """secondFactor rows: phase off | amr | oidc | on (the state of the three switches); fresh people in every row, members of the group `admins` where named."""
+    listen()
+    gid = api("GET", "/group-by-path/admins")["id"]
+    if not api("GET", "/clients?clientId=sf-direct"):
+        api("POST", "/clients", {"clientId": "sf-direct", "enabled": True, "publicClient": True, "standardFlowEnabled": False, "directAccessGrantsEnabled": True})
+    def person(app, member):
+        u = fresh(app)
+        if member: api("PUT", "/users/%s/groups/%s" % (uid(u), gid))
+        return u
+    def amr_of(tok): return (jwt(tok["id_token"]).get("amr") if tok else None) or []
+    def direct(u):
+        d = urllib.parse.urlencode({"grant_type": "password", "client_id": "sf-direct", "username": u, "password": st()["pw"][u], "scope": "openid"}).encode()
+        try: return urllib.request.urlopen(LOCAL + "/realms/%s/protocol/openid-connect/token" % REALM, d).status
+        except urllib.error.HTTPError as e: return e.code
+    amr_on = phase in ("amr", "oidc", "on")
+    with sync_playwright() as p:
+        for client in (APPC, PORTAL):
+            for member in (False, True):
+                who = "member" if member else "other person"
+                # with a code app
+                u = person(True, member); br = Browser(p); tr, tok = go(br, client, {}, u); br.close()
+                a = amr_of(tok); need_code = "CODE" in tr
+                ok = bool(tok) and (("pwd" in a and ("otp" in a) == need_code) if amr_on else "otp" not in a)
+                want_code = (client == APPC) or (phase == "on" and member)
+                verdict(ok and need_code == want_code, "%s with a code app through %s (%s): amr %s, code %s" % (who, client, phase, a, "asked" if need_code else "not asked"), str(tr))
+                # without a factor
+                u = person(False, member); br = Browser(p); tr, tok = go(br, client, {}, u); br.close()
+                a = amr_of(tok); setup = "SET-UP-APP" in tr
+                want_setup = phase == "on" and member
+                verdict(bool(tok) and setup == want_setup and (("pwd" in a) if amr_on else True), "%s with no factor through %s (%s): %s, amr %s" % (who, client, phase, "set-up offered" if setup else "password only", a), str(tr))
+        # the direct grant flow: members are refused with the second factor on, everybody else as before
+        u = person(False, True); c1 = direct(u); u = person(False, False); c2 = direct(u)
+        verdict((c1 != 200) == (phase == "on") and c2 == 200, "direct grant (%s): member %s, other person %s" % (phase, c1, c2))
+    return FAILS
+
+
 def cmd_keycheck(client):
     """Registering a key through CLIENT: refused (nothing offered) while webauthn-register is disabled, asks the existing factor first once it is enabled."""
     listen()
@@ -406,6 +443,7 @@ def main():
     elif c == "state": cmd_state()
     elif c == "dump": cmd_dump(sys.argv[2])
     elif c == "rows": sys.exit(rows(sys.argv[2]))
+    elif c == "sf": sys.exit(cmd_sf(sys.argv[2]))
     elif c == "keycheck": sys.exit(cmd_keycheck(sys.argv[2]))
     elif c == "loop": cmd_loop(sys.argv[2], sys.argv[3])
     elif c == "session": cmd_session(sys.argv[2]); sys.exit(FAILS)
