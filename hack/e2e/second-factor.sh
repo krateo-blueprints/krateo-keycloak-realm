@@ -354,11 +354,13 @@ rel install false false false && pass "install" || { fail "install"; tail -20 $W
 settle && pass "every object of the release is Ready" || { fail "objects not Ready"; exit 1; }
 want_state "realm_browser_flow=krateo-realm-levels portal_flow=krateo-portal-stepup-levels" && pass "state: $(state)" || { fail "state: $(state)"; exit 1; }
 py setup | tee -a $OUT/setup.log
+py diag 2>&1 | tee $OUT/diag.log | cut -c1-600
 srows off
 [ "$(bindings)" = browser ] && pass "one realm binding: $(bindings)" || fail "realm bindings: $(bindings)"
 [ -z "$(oidc_methods)" ] && pass "OIDCConfig has no secondFactor block" || fail "OIDCConfig methods: $(oidc_methods)"
 
 roll "1. switch amr" true false false amr
+py amrtry 2>&1 | tee $OUT/amrtry.log | cut -c1-400
 [ -z "$(oidc_methods)" ] && pass "switch 1 leaves the OIDCConfig alone" || fail "OIDCConfig methods after switch 1: $(oidc_methods)"
 # authn serves spec.secondFactor from the version after 0.81.0; where its CRD has no such field the render must REFUSE switch 2 (and so switch 3)
 authn_has_sf() { kc get crd oidcconfigs.oidc.authn.krateo.io -o json | jq -e '[.spec.versions[]|select(.served)|(.schema.openAPIV3Schema.properties.spec.properties // {})|has("secondFactor")]|any' >/dev/null; }
