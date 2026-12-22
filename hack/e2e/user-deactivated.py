@@ -333,9 +333,10 @@ def admin_call(method, path, body=None):
     return s, (json.loads(b) if b.startswith(("{", "[")) else None)
 
 
-def totp_b32(b32, t=None):
+def totp_b32(raw, t=None):
+    """the code of a secret as Keycloak holds it: the set-up form's hidden totpSecret is the raw secret string, whose bytes are the HMAC key"""
     import hmac, struct
-    k = base64.b32decode(b32.replace(" ", "").upper() + "=" * (-len(b32.replace(" ", "")) % 8))
+    k = raw.encode()
     h = hmac.new(k, struct.pack(">Q", int((t or time.time()) // 30)), hashlib.sha1).digest()
     o = h[-1] & 15
     return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 10 ** 6)
