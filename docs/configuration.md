@@ -159,7 +159,7 @@ user. A program cannot answer, so **the render does not promise a password that 
   account. Raising `generation` then sets the new password but the account still answers "Account is not fully set up" until that required action is
   removed (the KOG treats `requiredActions` as create-only, so this chart cannot remove it; use the admin console or API). Raising `generation` after the expiry
   but before the program's next attempt works. Raise it by `expireDays` minus a margin, or use `rotateEvery`.
-- **Another field of the account changed without a new generation** (a `firstName`): the KOG's update re-sends the current Secret value, which the `history`
+- **Changing another field of such a user needs a new generation at the same time.** Without one (a `firstName`, for example): the KOG's update re-sends the current Secret value, which the `history`
   policy refuses ("must not equal any of last N passwords"), repeatedly, and the change is not applied. Raise `generation` with the change.
 - **An upgrade of the chart does not change the password.** The `ExternalSecret` depends on the user, the Secret name, `generation` and `rotateEvery` only
   (no chart version, no policy value): External Secrets regenerates when its spec changes, and a password that Keycloak was not given would lock the account.
