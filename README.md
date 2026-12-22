@@ -32,6 +32,8 @@ outgoing mail is off until `realm.smtp.enabled`.
 adds the OTP, and a user without an authenticator is sent to `CONFIGURE_TOTP`. It needs keycloak-config-kog >= 0.19.0 and
 `realm.attributes["acr.loa.map"]` naming levels 1 and 2; see [docs/usage.md](docs/usage.md#the-step-up-ladder-080).
 
+`resetCredentials` (both keys `null` by default) hardens Keycloak's built-in "Forgot password?" flow: with the default flow, whoever can read a person's mailbox can set a new password AND register a new code app, and is signed in. `disableOtpReset: true` makes the mail set a new password only (a lost code app then needs an administrator), `forceLogin: true` leaves the person signed out after the link. Three-state: `false` writes Keycloak's original back. Recommended with `stepUpLadder`; see docs/configuration.md.
+
 ## Public clients for native and command-line apps
 
 `publicClients[]` (off by default, empty list) renders additional **public** OIDC clients that sign users in exactly like the portal client: no

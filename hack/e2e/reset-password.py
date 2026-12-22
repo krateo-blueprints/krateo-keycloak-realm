@@ -2,7 +2,7 @@
 """Real-browser scenarios of hack/e2e/reset-password.sh: Keycloak's "Forgot password?" flow (built-in flow "reset credentials"),
 with resetCredentials off (the hole) and on (closed). One real headless Chromium (Playwright) behind a TLS proxy, real mails read from a sink.
 
-    reset-password.py fixture REALM                   users: alice (password + code app), bob (password, no code app), carol (nothing), dave (password + code app)
+    reset-password.py fixture REALM                   users: alice (password + code app), bob (password, no code app), carol and erin (nothing), dave (password + code app)
     reset-password.py flow REALM                      the steps of the built-in flow "reset credentials" as JSON (requirement, priority, config values)
     reset-password.py forgot REALM USER MODE [empty]  "Forgot password?" mail -> new password; MODE hole|closed; "empty" opens the link in an empty browser
     reset-password.py stepup REALM USER MODE          a sign-in with acr_values=gold after a reset: MODE hole|closed (which code app is asked for)
@@ -120,7 +120,7 @@ def logout_all(realm, user):
 
 def fixture(realm):
     users = {}
-    for name, otp in (("alice", True), ("bob", False), ("carol", None), ("dave", True)):
+    for name, otp in (("alice", True), ("bob", False), ("carol", None), ("dave", True), ("erin", None)):
         pw = secrets.token_hex(12)
         raw = secrets.token_hex(10)  # 20 characters: the secret's bytes, as Keycloak stores them
         body = {"username": name, "email": "%s@example.com" % name, "firstName": name.title(), "lastName": "Test", "enabled": True, "emailVerified": True, "credentials": []}
@@ -133,6 +133,7 @@ def fixture(realm):
         users[name] = {"pw": pw if otp is not None else None, "raw": raw if otp else None}
     save_users(realm, users)
     say(fixture=realm, users=sorted(users), otp=[n for n, u in users.items() if u["raw"]])
+    check(len(users) == 5 and [n for n, u in users.items() if u["raw"]] == ["alice", "dave"], "fixture users made in realm %s: alice and dave with a code app, bob with a password only, carol and erin with no credential" % realm)
 
 
 def flow(realm):
@@ -329,6 +330,33 @@ def set_new_password(br, users, user):
     br.settle()
 
 
+def after_link(br, users, user, raw):
+    """from the page the emailed link opened: every page until a code was issued, a sign-in page asks for the password, or nothing more happens;
+    the new-password form is filled once with a new password, a set-up page for a code app is completed (as whoever holds the mail would)"""
+    seen, registered, otp_asked, pw_set, prev = [], None, False, False, None
+    for _ in range(10):
+        k = br.kind()
+        if k == "navigating":
+            br.settle()
+            continue
+        if k == "update-password" and not pw_set:
+            seen.append(k)
+            br.shot("update-password")
+            set_new_password(br, users, user)
+            pw_set = True
+            continue
+        if k == "update-password":
+            break
+        s, reg, oa = walk(br, user, users[user]["pw"], raw, steps=1, stop=("CALLBACK", "login", "username", "password"))
+        seen += s
+        registered = registered or reg
+        otp_asked = otp_asked or oa
+        if s and (s[-1] in ("CALLBACK", "login", "username", "password") or (s[-1].startswith("page:") and s[-1] == prev)):
+            break
+        prev = s[-1] if s else None
+    return seen, registered, otp_asked
+
+
 def forgot(realm, user, mode, empty):
     listener()
     users = load_users(realm)
@@ -355,22 +383,15 @@ def forgot(realm, user, mode, empty):
         # the person's mail client: the same browser (the sign-in tab still open) or an empty one
         br = Browser(p, "%s-%s-link" % (realm, user)) if empty else a
         br.goto(link)
-        pages = []
-        for _ in range(4):  # an optional "proceed" page, then the new-password form
-            k = br.kind()
-            pages.append(k)
-            if k == "update-password" or not br.proceed():
-                break
-        check(pages[-1] == "update-password", "%s: the emailed link led to the new-password form (pages %s)" % (user, pages))
-        if pages[-1] != "update-password":
-            return
-        br.shot("new-password-form")
-        set_new_password(br, users, user)
+        seen, registered, otp_asked = after_link(br, users, user, u["raw"])
         save_users(realm, users)
-        after, registered, otp_asked = walk(br, user, users[user]["pw"], u["raw"], stop=("CALLBACK", "login", "username", "password"))
+        check("update-password" in seen, "%s: the emailed link led to the new-password form (pages %s)" % (user, seen))
+        if "update-password" not in seen:
+            return
+        after = seen
         otp_after = otp_ids(realm, user)
         n_sessions = sessions(realm, user)
-        say(scenario="forgot", realm=realm, user=user, mode=mode, empty_browser=empty, pages_before_form=pages, after_password=after, registered_new_app=registered is not None,
+        say(scenario="forgot", realm=realm, user=user, mode=mode, empty_browser=empty, pages=after, registered_new_app=registered is not None,
             otp_asked=otp_asked, callback=got_code(), otp_before=otp_before, otp_after=otp_after, sessions_after=n_sessions)
         if mode == "hole":
             if had_app:

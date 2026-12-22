@@ -2,7 +2,7 @@
 # Kind end-to-end of resetCredentials: Keycloak's "Forgot password?" flow (the built-in flow "reset credentials") before and after the setting,
 # with a real headless Chromium behind a TLS proxy, real mails read from a sink, and THIS chart from the working tree.
 #
-#   OASGEN_VERSION=1.17.0 hack/e2e/reset-password.sh
+#   OASGEN_VERSION=1.17.0 hack/e2e/reset-password.sh            (KOG_VERSION picks the published keycloak-config-kog; KOG_SOURCE=<checkout> builds one from a tree)
 #
 # Two realms of one Keycloak: "legacy" (installed with the PUBLISHED chart 0.22.0 and its values, then upgraded to this chart, the setting turned on and off)
 # and "fresh" (one install of this chart with the setting on from the start). Every acceptance line is PASS/FAIL; the exit status is the number of FAILs.
@@ -78,7 +78,14 @@ pull $P/snowplow-crds $SNOWV; pull $P/snowplow $SNOWV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak-operator $KCCHARTV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak $KCCHARTV
 pull oci://ghcr.io/external-secrets/charts/external-secrets $ESOV
-pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOGV
+if [ -n "${KOG_SOURCE:-}" ]; then
+  # keycloak-config-kog built from a checkout (a change not released yet), packaged from a COPY with the CHART_VERSION placeholder stamped
+  KOGV=0.0.0-ci
+  cp -R "$KOG_SOURCE/helm/keycloak-config-kog" $WK/kog-src && sed -i.bak "s/CHART_VERSION/$KOGV/g" $WK/kog-src/Chart.yaml && rm -f $WK/kog-src/Chart.yaml.bak
+  hm package $WK/kog-src -d $WK/pull > /dev/null && echo "keycloak-config-kog $KOGV (checkout $KOG_SOURCE, $(git -C "$KOG_SOURCE" rev-parse --short HEAD 2>/dev/null))" | tee -a $OUT/versions.txt
+else
+  pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOGV
+fi
 pull oci://ghcr.io/krateo-blueprints/charts/krateo-keycloak-realm 0.22.0
 # This chart (the working tree), packaged from a COPY so the CHART_VERSION placeholder is stamped without touching the tree.
 cp -R "$CHART" $WK/realm-src
@@ -336,6 +343,8 @@ run_pw fixture $LEG
 step "g: positive control, realm $LEG without the setting: the hole is really there"
 run_pw forgot $LEG alice hole
 run_pw forgot $LEG bob hole
+step "d (control): the set-password mail for a new person with no credential (erin), the setting never used"
+run_pw newperson $LEG erin
 
 step "e/f: helm upgrade to THIS chart with the SAME values (never --reuse-values): the flow stays exactly as it was"
 hm upgrade leg $CHARTTGZ -n $NS -f $WK/legacy-values.yaml > $WK/leg2.log 2>&1 && pass "f: release leg upgraded from 0.22.0 to this chart with the same values (-f, no --reuse-values)" || { fail "f: upgrade"; tail -20 $WK/leg2.log; exit 1; }
