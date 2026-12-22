@@ -851,7 +851,7 @@ the CRD prunes an undeclared field silently, so the policy would never reach Key
 {{- $missing := list -}}
 {{- range $k := $.keys -}}{{- if not (hasKey $props $k) -}}{{- $missing = append $missing $k -}}{{- end -}}{{- end -}}
 {{- if $missing -}}
-{{- fail (printf "the KeycloakRealm CRD installed in this cluster (%s/v1) does not declare spec.%s, which realm.passwordPolicy / realm.bruteForce / realm.sessions render: it would prune them silently and the policy would never reach Keycloak. Fix: upgrade keycloak-config-kog to a release whose KeycloakRealm declares them (the passwordPolicy and brute-force fields arrive with krateo-blueprints/keycloak-provider-kog#144), or unset those values" $.group (join ", spec." $missing)) -}}
+{{- fail (printf "the KeycloakRealm CRD installed in this cluster (%s/v1) does not declare spec.%s, which %s renders: it would prune it silently and the value would never reach Keycloak. Fix: %s" $.group (join ", spec." $missing) ($.what | default "realm.passwordPolicy / realm.bruteForce / realm.sessions") ($.fix | default "upgrade keycloak-config-kog to a release whose KeycloakRealm declares them (the passwordPolicy and brute-force fields arrive with krateo-blueprints/keycloak-provider-kog#144), or unset those values")) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

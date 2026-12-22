@@ -24,6 +24,10 @@ spec:
   {{- with $r.emailTheme }}
   emailTheme: {{ . | quote }}
   {{- end }}
+  {{- with $r.accountTheme }}
+  {{- include "kr.requireRealmFields" (dict "crd" (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakrealms.%s" (include "kr.values" $ | fromYaml).resourceGroup)) "keys" (list "accountTheme") "group" (include "kr.values" $ | fromYaml).resourceGroup "what" "realm.accountTheme" "fix" "upgrade keycloak-config-kog to a release whose KeycloakRealm declares accountTheme (krateo-blueprints/keycloak-provider-kog#161), or unset realm.accountTheme") }}
+  accountTheme: {{ . | quote }}
+  {{- end }}
   {{- /* Password policy and brute force: rendered only when set (nothing by default), so an unset value leaves what the realm holds. */}}
   {{- with (include "kr.realmSecurity" . | fromYaml) }}
   {{- toYaml . | nindent 2 }}

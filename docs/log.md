@@ -9,6 +9,14 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — `realm.accountTheme`
+
+**What.** A string value, `""` by default, rendered into the KeycloakRealm as `spec.accountTheme` only when non-empty (same as `loginTheme` and
+`emailTheme`), so Keycloak keeps its own value otherwise. The field exists only in a keycloak-config-kog release that declares it
+(krateo-blueprints/keycloak-provider-kog#161); an older CRD would prune it silently, so the render looks the installed CRD up and fails, naming the
+key and the fix. `helm template` cannot look anything up and renders it. The default render is unchanged. `hack/check-realm-themes.py` (lint) proves
+the default, the set value, the refusal where the CRD lacks the field, and that a CRD declaring it passes.
+
 ## Unreleased — `resetCredentials`: the "Forgot password?" mail sets a new password only
 
 **Why.** Keycloak's standard "Forgot password?" flow (the built-in flow `reset credentials`) lets the emailed link also reset or add a code app (the step `Reset OTP`) and sign the person in. Some installations want the mail to do one thing: set a new password, after which the person signs in with it and with their existing code app. Measured on Keycloak 26.8.3 (`hack/e2e/reset-password.sh`).

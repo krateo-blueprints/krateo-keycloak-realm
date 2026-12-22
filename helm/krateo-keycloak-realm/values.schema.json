@@ -50,6 +50,10 @@
         "emailTheme": {
           "type": "string"
         },
+        "accountTheme": {
+          "type": "string",
+          "maxLength": 128
+        },
         "enabled": {
           "type": "boolean"
         },
