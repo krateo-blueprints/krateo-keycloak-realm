@@ -513,6 +513,7 @@ def declared(realm, user, email, last_name=None):
 
 def still(realm, user):
     """after an upgrade: the password and the code app are untouched (one app, the same id as before; the step-up asks for its code, no set-up page)"""
+    listener()
     users = load_users(realm)
     ids = otp_ids(realm, user)
     check(len(ids) == 1 and ids == users[user].get("otp_ids"), "%s: the code app is the same one as before the upgrade (ids %s)" % (user, ids))
