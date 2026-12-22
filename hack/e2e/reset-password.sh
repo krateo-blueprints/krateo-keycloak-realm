@@ -291,6 +291,8 @@ configuration:
   name: kc-$1
 userProfile:
   enabled: false
+oidcConfig:
+  enabled: false
 emailActionsClient:
   enabled: false
 stepUpLadder:
