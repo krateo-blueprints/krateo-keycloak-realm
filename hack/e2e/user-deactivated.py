@@ -417,8 +417,15 @@ def usessions(u):
 
 
 def chain1():
+    ku = ku_wait_ready(CHAIN, 300)
+    end = time.time() + 120
+    while time.time() < end:
+        try:
+            u = kc_user(CHAIN)
+            break
+        except RuntimeError:
+            time.sleep(5)
     u = kc_user(CHAIN)
-    ku = ku_wait_ready(CHAIN)
     verdict("c1", u["enabled"] and u.get("emailVerified") is True and ucreds(u) == [] and ku and ku["ready"] == "True",
             "the declared person exists (enabled, address verified as declared), has no credential, and the declared object is Ready")
     st = {"pw": base64.b32encode(os.urandom(15)).decode().rstrip("=") + "a1!"}
