@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Real-browser scenarios of hack/e2e/reset-password.sh: Keycloak's "Forgot password?" flow (built-in flow "reset credentials"),
-with resetCredentials off (the hole) and on (closed). One real headless Chromium (Playwright) behind a TLS proxy, real mails read from a sink.
+with resetCredentials off (Keycloak's default) and on. One real headless Chromium (Playwright) behind a TLS proxy, real mails read from a sink.
 
     reset-password.py fixture REALM                   users: alice (password + code app), bob (password, no code app), carol and erin (nothing), dave (password + code app)
     reset-password.py flow REALM                      the steps of the built-in flow "reset credentials" as JSON (requirement, priority, config values)
-    reset-password.py forgot REALM USER MODE [empty]  "Forgot password?" mail -> new password; MODE hole|closed; "empty" opens the link in an empty browser
-    reset-password.py stepup REALM USER MODE          a sign-in with acr_values=gold after a reset: MODE hole|closed (which code app is asked for)
+    reset-password.py forgot REALM USER MODE [empty]  "Forgot password?" mail -> new password; MODE default|set; "empty" opens the link in an empty browser
+    reset-password.py stepup REALM USER MODE          a sign-in with acr_values=gold after a reset: MODE default|set (which code app is asked for)
     reset-password.py signin REALM USER LABEL         a plain sign-in with the current password in an empty browser
     reset-password.py newperson REALM USER            the set-password mail (execute-actions-email UPDATE_PASSWORD, VERIFY_EMAIL) for a person with no credential
 
@@ -120,7 +120,7 @@ def logout_all(realm, user):
 
 def fixture(realm):
     users = {}
-    for name, otp in (("alice", True), ("bob", False), ("carol", None), ("dave", True), ("erin", None)):
+    for name, otp in (("alice", True), ("bob", False), ("carol", None), ("dave", True), ("erin", None), ("frank", None), ("gina", None)):
         pw = secrets.token_hex(12)
         raw = secrets.token_hex(10)  # 20 characters: the secret's bytes, as Keycloak stores them
         body = {"username": name, "email": "%s@example.com" % name, "firstName": name.title(), "lastName": "Test", "enabled": True, "emailVerified": True, "credentials": []}
@@ -133,7 +133,7 @@ def fixture(realm):
         users[name] = {"pw": pw if otp is not None else None, "raw": raw if otp else None}
     save_users(realm, users)
     say(fixture=realm, users=sorted(users), otp=[n for n, u in users.items() if u["raw"]])
-    check(len(users) == 5 and [n for n, u in users.items() if u["raw"]] == ["alice", "dave"], "fixture users made in realm %s: alice and dave with a code app, bob with a password only, carol and erin with no credential" % realm)
+    check(len(users) == 7 and [n for n, u in users.items() if u["raw"]] == ["alice", "dave"], "fixture users made in realm %s: alice and dave with a code app, bob with a password only, carol, erin, frank and gina with no credential" % realm)
 
 
 def flow(realm):
@@ -246,7 +246,7 @@ class Browser:
         self.b.close()
 
 
-def walk(br, user, pw, raw=None, steps=12, stop=("CALLBACK",)):
+def walk(br, user, pw, raw=None, steps=12, stop=("CALLBACK",), b32=None):
     """drive the pages from where the browser is; returns (page kinds seen, the secret of a code app registered on a set-up page or None, whether a code was asked)"""
     seen, registered, otp_asked = [], None, False
     for _ in range(steps):
@@ -272,21 +272,22 @@ def walk(br, user, pw, raw=None, steps=12, stop=("CALLBACK",)):
                 pg.click("#kc-login")
             elif k == "otp":
                 otp_asked = True
-                pg.fill("input[name=otp]", fresh(lambda: totp_raw(raw)))
+                pg.fill("input[name=otp]", fresh((lambda: totp_raw(raw)) if raw else (lambda: totp_b32(b32))))
                 pg.click("#kc-login")
             elif k == "totp-setup":
                 if pg.locator("#mode-manual").count():
                     pg.click("#mode-manual")
                 sec = pg.inner_text("#kc-totp-secret-key").strip()
                 registered = sec
-                pg.fill("#totp", fresh(lambda: totp_b32(sec)))
-                if pg.locator("#userLabel").count():
-                    pg.fill("#userLabel", "new-phone")
+                if pg.locator("input[name=userLabel], #userLabel").count():
+                    pg.locator("input[name=userLabel], #userLabel").first.fill("new-phone")
+                if pg.locator("input[name=totp], #totp").count():
+                    pg.locator("input[name=totp], #totp").first.fill(fresh(lambda: totp_b32(sec)))
                 br.shot("totp-filled")
                 pg.click("#saveTOTPBtn")
                 br.settle()
                 if br.kind() == "totp-setup":
-                    errs = " ".join(t.strip() for t in pg.locator("[class*=alert], [class*=error], [role=alert], .kc-feedback-text").all_inner_texts() if t.strip())
+                    errs = " ".join(t.strip() for t in pg.locator("[class*=alert], [class*=error], [id^=input-error], [role=alert], .kc-feedback-text").all_inner_texts() if t.strip())
                     seen.append("totp-setup-error:" + errs[:120])
                     br.shot("totp-error")
             elif k == "update-password":
@@ -320,10 +321,20 @@ def mail_link(email, before, pattern):
     return (found[0] if found else None), len(got)
 
 
-def set_new_password(br, users, user):
-    """the new-password form: a new random password, submitted; the stored password becomes it"""
+def set_new_password(br, users, user, short_first=False):
+    """the new-password form: a new random password, submitted; the stored password becomes it. short_first: a password below the realm's policy
+    (minLength 12) is tried first and must be refused on the same page"""
     pw = secrets.token_hex(12)
     pg = br.page
+    if short_first:
+        pg.fill("input[name=password-new]", "Short1!")
+        if pg.locator("input[name=password-confirm]").count():
+            pg.fill("input[name=password-confirm]", "Short1!")
+        pg.keyboard.press("Enter")
+        br.settle()
+        errs = " ".join(t.strip() for t in pg.locator("[class*=alert], [class*=error], [id^=input-error], [role=alert]").all_inner_texts() if t.strip())
+        check(br.kind() == "update-password", "%s: a password of 7 characters is refused on the mail's page (policy minLength 12): the page stays, %s" % (user, errs[:90] or "no message read"))
+        pg = br.page
     pg.fill("input[name=password-new]", pw)
     if pg.locator("input[name=password-confirm]").count():
         pg.fill("input[name=password-confirm]", pw)
@@ -336,9 +347,9 @@ def set_new_password(br, users, user):
     br.settle()
 
 
-def after_link(br, users, user, raw):
+def after_link(br, users, user, raw, short_first=False):
     """from the page the emailed link opened: every page until a code was issued, a sign-in page asks for the password, or nothing more happens;
-    the new-password form is filled once with a new password, a set-up page for a code app is completed (as whoever holds the mail would)"""
+    the new-password form is filled once with a new password, a set-up page for a code app is completed (as the person would)"""
     seen, registered, otp_asked, pw_set, prev = [], None, False, False, None
     for _ in range(10):
         k = br.kind()
@@ -348,7 +359,7 @@ def after_link(br, users, user, raw):
         if k == "update-password" and not pw_set:
             seen.append(k)
             br.shot("update-password")
-            set_new_password(br, users, user)
+            set_new_password(br, users, user, short_first)
             pw_set = True
             continue
         if k == "update-password":
@@ -394,7 +405,7 @@ def forgot(realm, user, mode, empty):
         # the person's mail client: the same browser (the sign-in tab still open) or an empty one
         br = Browser(p, "%s-%s-link" % (realm, user)) if empty else a
         br.goto(link)
-        seen, registered, otp_asked = after_link(br, users, user, u["raw"])
+        seen, registered, otp_asked = after_link(br, users, user, u["raw"], short_first=u["pw"] is None)
         save_users(realm, users)
         check("update-password" in seen, "%s: the emailed link led to the new-password form (pages %s)" % (user, seen))
         if "update-password" not in seen:
@@ -404,11 +415,12 @@ def forgot(realm, user, mode, empty):
         n_sessions = sessions(realm, user)
         say(scenario="forgot", realm=realm, user=user, mode=mode, empty_browser=empty, pages=after, registered_new_app=registered is not None,
             otp_asked=otp_asked, callback=got_code(), otp_before=otp_before, otp_after=otp_after, sessions_after=n_sessions)
-        if mode == "hole":
+        if mode in ("default", "otpback"):
             if had_app:
-                check("totp-setup" in after and registered is not None, "%s: control: after the mailed link and a new password, a set-up page for a NEW code app appears and is completed by whoever holds the mail" % user)
-                check(otp_after != otp_before and not set(otp_before) & set(otp_after), "%s: control: the old code app is gone and a new one stands in its place (otp ids %s -> %s)" % (user, otp_before, otp_after))
-            check(got_code() or n_sessions > 0, "%s: control: the person is signed in by the mail alone (code issued %s, sessions %d)" % (user, got_code(), n_sessions))
+                check("totp-setup" in after and registered is not None, "%s: after the mailed link and a new password, a set-up page for a NEW code app appears and is completed on that page" % user)
+                check(otp_after != otp_before and not set(otp_before) & set(otp_after), "%s: the old code app is gone and a new one stands in its place (otp ids %s -> %s)" % (user, otp_before, otp_after))
+            if mode == "default":
+                check(got_code() or n_sessions > 0, "%s: the default flow signs the person in by the link (code issued %s, sessions %d)" % (user, got_code(), n_sessions))
         else:
             check("totp-setup" not in after and registered is None, "%s: no set-up page for a code app anywhere after the mailed link (pages %s)" % (user, after))
             check(otp_after == otp_before, "%s: the code apps are untouched (otp ids %s -> %s)" % (user, otp_before, otp_after))
@@ -449,6 +461,46 @@ def signin(realm, user, label):
         br.close()
 
 
+def firstapp(realm, user):
+    """a person with a password and no code app: the first step-up (acr_values=gold) leads to the set-up page and the app works; the next step-up asks for its code"""
+    listener()
+    users = load_users(realm)
+    logout_all(realm, user)
+    with sync_playwright() as p:
+        br = Browser(p, "%s-%s-firstapp" % (realm, user))
+        br.goto(auth_url(realm, {"acr_values": "gold"}))
+        seen, registered, _ = walk(br, user, users[user]["pw"], None)
+        say(scenario="firstapp", realm=realm, user=user, pages=seen, registered=registered is not None)
+        check(seen[-1] == "CALLBACK" and "totp-setup" in seen and registered is not None, "%s: the first step-up shows the set-up page, the new code app is registered and the sign-in completes (pages %s)" % (user, seen))
+        br.close()
+        if registered:
+            users[user]["b32"] = registered
+            save_users(realm, users)
+        logout_all(realm, user)
+        b2 = Browser(p, "%s-%s-nextstepup" % (realm, user))
+        b2.goto(auth_url(realm, {"acr_values": "gold"}))
+        seen, reg2, asked = walk(b2, user, users[user]["pw"], None, b32=users[user].get("b32"))
+        check(seen[-1] == "CALLBACK" and asked and "totp-setup" not in seen, "%s: the next step-up asks for the code of that app and it works, no set-up page (pages %s)" % (user, seen))
+        b2.close()
+
+
+def removeapp(realm, user):
+    """an administrator removes the person's code app: the event REMOVE_CREDENTIAL records the type, the person and the address"""
+    uid_ = uid(realm, user)
+    before = otp_ids(realm, user)
+    t0 = int(time.time() * 1000) - 1000
+    api("DELETE", "/%s/users/%s/credentials/%s" % (realm, uid_, before[0]))
+    time.sleep(3)
+    ev = api("GET", "/%s/events?type=REMOVE_CREDENTIAL&user=%s&max=10" % (realm, uid_))
+    adm = api("GET", "/%s/admin-events?resourceTypes=USER&max=5" % realm)
+    say(scenario="removeapp", realm=realm, user=user, otp_before=before, otp_after=otp_ids(realm, user),
+        user_events=[{"type": e["type"], "userId": e.get("userId"), "ipAddress": e.get("ipAddress"), "details": sorted((e.get("details") or {}).keys())} for e in ev],
+        admin_events=[{"operation": e.get("operationType"), "path": e.get("resourcePath"), "ip": (e.get("authDetails") or {}).get("ipAddress")} for e in adm][:3])
+    check(otp_ids(realm, user) == [], "%s: the code app is removed" % user)
+    check(any(e["type"] == "REMOVE_CREDENTIAL" and e.get("userId") == uid_ and e.get("ipAddress") for e in ev),
+          "%s: the user event REMOVE_CREDENTIAL records the type, the person (userId) and the address" % user)
+
+
 def newperson(realm, user):
     listener()
     users = load_users(realm)
@@ -469,7 +521,7 @@ def newperson(realm, user):
             k = br.kind()
             pages.append(k)
             if k == "update-password":
-                set_new_password(br, users, user)
+                set_new_password(br, users, user, short_first=True)
                 save_users(realm, users)
                 continue
             if k in ("CALLBACK", "login") or not br.proceed():
@@ -500,6 +552,10 @@ if __name__ == "__main__":
         stepup(sys.argv[2], sys.argv[3], sys.argv[4])
     elif cmd == "signin":
         signin(sys.argv[2], sys.argv[3], sys.argv[4])
+    elif cmd == "firstapp":
+        firstapp(sys.argv[2], sys.argv[3])
+    elif cmd == "removeapp":
+        removeapp(sys.argv[2], sys.argv[3])
     elif cmd == "newperson":
         newperson(sys.argv[2], sys.argv[3])
     else:

@@ -6,8 +6,9 @@
 #
 # Two realms of one Keycloak: "legacy" (installed with the PUBLISHED chart 0.22.0 and its values, then upgraded to this chart, the setting turned on and off)
 # and "fresh" (one install of this chart with the setting on from the start). Every acceptance line is PASS/FAIL; the exit status is the number of FAILs.
-#   g  the hole: without the setting, the mailed link lets whoever holds the mail register a new code app and be signed in (positive control)
-#   e  the setting never used leaves the flow untouched (its steps compared before and after); on then off brings Keycloak's original state back
+#   g  without the setting, Keycloak's default: the mailed link leads to a set-up page for a new code app and signs the person in 
+#   e  the setting never used leaves the flow untouched (its steps compared before and after); disableOtpReset on then off brings Keycloak's original state back;
+#      forceLogin false is refused against a KOG that cannot write it back
 #   f  the upgrade of an existing realm from 0.22.0's values (helm upgrade -f, never --reuse-values)
 #   a  a person WITH a code app: mail, new password, not signed in; then a sign-in and step-up (acr_values=gold): the OLD code app is asked and works, no set-up page
 #   b  a person without a code app: the mail works, sign-in with the new password
@@ -294,6 +295,9 @@ realm:
     ssl: "false"
   attributes:
     acr.loa.map: '{"silver":1,"gold":2}'
+  passwordPolicy:
+    minLength: 12
+    expireDays: 90
 configuration:
   name: kc-$1
 userProfile:
@@ -340,10 +344,10 @@ jq -c '.[]' $OUT/flow-legacy-0.22.0.json | sed 's/^/  reset credentials, as 0.22
 [ "$(sub_req < $OUT/flow-legacy-0.22.0.json)" = CONDITIONAL ] && [ "$(email_cfg < $OUT/flow-legacy-0.22.0.json)" = none ] \
   && pass "f: Keycloak's original on $KCVER: Reset - Conditional OTP is CONDITIONAL, Send Reset Email (reset-credential-email) has no config" || fail "f: the original flow differs: $(jq -c '.[]|[.name,.requirement]' $OUT/flow-legacy-0.22.0.json | tr '\n' ' ')"
 run_pw fixture $LEG
-step "g: positive control, realm $LEG without the setting: the hole is really there"
-run_pw forgot $LEG alice hole
-run_pw forgot $LEG bob hole
-step "d (control): the set-password mail for a new person with no credential (erin), the setting never used"
+step "g: realm $LEG without the setting: Keycloak's default behaviour, measured"
+run_pw forgot $LEG alice default
+run_pw forgot $LEG bob default
+step "d (without the setting): the set-password mail for a new person with no credential (erin), the setting never used"
 run_pw newperson $LEG erin
 
 step "e/f: helm upgrade to THIS chart with the SAME values (never --reuse-values): the flow stays exactly as it was"
@@ -369,13 +373,21 @@ kc -n $NS get keycloakauthenticationexecution -l app.kubernetes.io/instance=leg 
   && pass "on: both reset-credentials objects carry deletion-policy orphan" || fail "on: a reset-credentials object is not orphan"
 
 step "a, c, b: realm $LEG with the setting on"
-run_pw forgot $LEG alice closed
-run_pw stepup $LEG alice closed
-run_pw forgot $LEG dave closed empty
-run_pw forgot $LEG bob closed
+run_pw forgot $LEG alice set
+run_pw stepup $LEG alice set
+run_pw forgot $LEG dave set empty
+run_pw forgot $LEG bob set
 run_pw signin $LEG bob "person without a code app"
 step "d: the set-password mail for a new person (carol has no credential)"
 run_pw newperson $LEG carol
+step "h: a new person: set-password mail, password (a short one refused), sign-in, first step-up shows the set-up page, next step-up asks the code"
+run_pw newperson $LEG frank
+run_pw firstapp $LEG frank
+step "i: the same kind of person uses Forgot password? before having an app: the mail's flow shows only the password page; the first set-up at the step-up works afterwards"
+run_pw forgot $LEG gina set
+run_pw firstapp $LEG gina
+step "REMOVE_CREDENTIAL: removing a code app is recorded as an event (the default realm.events.types of this chart, applied by the upgrade from 0.22.0)"
+run_pw removeapp $LEG dave
 
 step "e: the setting removed from values (null again): the objects go, the changed state stays (a removed CR leaves Keycloak's step as it is)"
 hm upgrade leg $CHARTTGZ -n $NS -f $WK/legacy-values.yaml > $WK/leg4.log 2>&1 && pass "release leg upgraded with resetCredentials unset again" || { fail "upgrade unset"; tail -20 $WK/leg4.log; exit 1; }
@@ -384,16 +396,23 @@ until_cmd 60 5 no_reset_crs && pass "e: the two objects are gone from the cluste
 sleep 20
 flow_is $LEG DISABLED true && pass "e: and Keycloak still holds the hardened state (the orphaned steps were not touched: this is why false exists)" || fail "e: the state changed when the objects were removed"
 
-step "e: false = Keycloak's original state written back"
-{ cat $WK/legacy-values.yaml; printf 'resetCredentials:\n  disableOtpReset: false\n  forceLogin: false\n'; } > $WK/legacy-off.yaml
-hm upgrade leg $CHARTTGZ -n $NS -f $WK/legacy-off.yaml > $WK/leg5.log 2>&1 && pass "release leg upgraded with resetCredentials false" || { fail "upgrade off"; tail -20 $WK/leg5.log; exit 1; }
+step "e: disableOtpReset false = Keycloak's original state written back (published keycloak-config-kog $KOGV)"
+{ cat $WK/legacy-values.yaml; printf 'resetCredentials:\n  disableOtpReset: false\n'; } > $WK/legacy-off.yaml
+hm upgrade leg $CHARTTGZ -n $NS -f $WK/legacy-off.yaml > $WK/leg5.log 2>&1 && pass "release leg upgraded with resetCredentials.disableOtpReset false" || { fail "upgrade off"; tail -20 $WK/leg5.log; exit 1; }
 ready_wait "off" leg
-wait_flow "off" $LEG CONDITIONAL false
+wait_flow "off" $LEG CONDITIONAL true
 flowjson $LEG > $OUT/flow-legacy-off.json
 [ "$(jq -c '[.[] | {name, provider, priority, requirement}]' $OUT/flow-legacy-off.json)" = "$(jq -c '[.[] | {name, provider, priority, requirement}]' $OUT/flow-legacy-0.22.0.json)" ] \
-  && pass "e: after on then off, every step's name, priority and requirement equals the original (only force-login false is attached as a config)" || { fail "e: steps differ from the original"; diff <(jq . $OUT/flow-legacy-0.22.0.json) <(jq . $OUT/flow-legacy-off.json) | head -20; }
-step "e: after off, Keycloak's original behaviour is back (the hole again)"
-run_pw forgot $LEG alice hole
+  && pass "e: after on then off, every step's name, priority and requirement equals the original" || { fail "e: steps differ from the original"; diff <(jq . $OUT/flow-legacy-0.22.0.json) <(jq . $OUT/flow-legacy-off.json) | head -20; }
+step "e: after disableOtpReset false the set-up page for a code app is back (force-login stays as it was)"
+run_pw forgot $LEG alice otpback
+step "e: forceLogin false is refused while the installed KeycloakAuthenticationExecution CRD does not compare config values (published KOG $KOGV)"
+{ cat $WK/legacy-values.yaml; printf 'resetCredentials:\n  forceLogin: false\n'; } > $WK/legacy-fl.yaml
+if hm upgrade leg $CHARTTGZ -n $NS -f $WK/legacy-fl.yaml > $WK/leg6.log 2>&1; then
+  if kc get crd keycloakauthenticationexecutions.keycloak.ogen.krateo.io -o json | jq -e '.spec.versions[].schema.openAPIV3Schema.properties.status.properties | has("configValues")' >/dev/null; then pass "e: this KOG compares config values: forceLogin false is accepted"; else fail "e: forceLogin false was accepted by a KOG without status.configValues"; fi
+else
+  grep -q "forceLogin: false needs a keycloak-config-kog" $WK/leg6.log && pass "e: forceLogin false refused at render, naming the KOG requirement: $(grep -o 'forceLogin: false needs a keycloak-config-kog[^.]*' $WK/leg6.log | head -1 | cut -c1-120)" || { fail "e: forceLogin false failed for another reason"; tail -5 $WK/leg6.log; }
+fi
 
 step "new realm $FRESH: ONE helm install of this chart with the setting on from the start"
 common_values $FRESH > $WK/fresh-values.yaml
@@ -402,9 +421,9 @@ hm install fresh $CHARTTGZ -n $NS -f $WK/fresh-values.yaml > $WK/fr1.log 2>&1 &&
 ready_wait "new realm" fresh
 wait_flow "new realm" $FRESH DISABLED true
 run_pw fixture $FRESH
-run_pw forgot $FRESH alice closed
-run_pw stepup $FRESH alice closed
-run_pw forgot $FRESH bob closed
+run_pw forgot $FRESH alice set
+run_pw stepup $FRESH alice set
+run_pw forgot $FRESH bob set
 run_pw signin $FRESH bob "person without a code app"
 run_pw newperson $FRESH carol
 

@@ -146,6 +146,9 @@ realm:
       - EXECUTE_ACTION_TOKEN_ERROR
       - UPDATE_CREDENTIAL
       - UPDATE_CREDENTIAL_ERROR
+      # A credential removed (a person's code app removed by an administrator, or by the person), and its failure.
+      - REMOVE_CREDENTIAL
+      - REMOVE_CREDENTIAL_ERROR
       - VERIFY_EMAIL
       - VERIFY_EMAIL_ERROR
       - SEND_VERIFY_EMAIL
@@ -459,8 +462,8 @@ stepUpLadder:
 # renders nothing and leaves the flow exactly as Keycloak has it; true applies the setting; false writes Keycloak's original state
 # back (removing a key's value from your values would NOT, because the objects are never deleted from Keycloak). Needs a realm
 # whose "reset credentials" flow is Keycloak's own, and keycloak-config-kog with KeycloakAuthenticationExecution.
-# Why: with Keycloak's default flow, whoever can read a person's mailbox can set a new password AND register a new code app (the
-# step "Reset OTP"), and is signed in, so the second factor is only as strong as the mailbox. Recommended with stepUpLadder.
+# Why: Keycloak's default flow lets the emailed link also reset or add a code app (the step "Reset OTP") and sign the person in. With these
+# settings the mail sets a new password only, and the person then signs in with the new password and their existing code app. Recommended with stepUpLadder.
 # A person who lost their code app then needs an administrator to remove it.
 resetCredentials:
   # true: the mail sets a new password only; the sub-flow "Reset - Conditional OTP" (Reset OTP) is DISABLED for everybody.

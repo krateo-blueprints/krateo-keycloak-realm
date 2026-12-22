@@ -4,14 +4,14 @@ settings, and renders nothing while unset.
 
 WHAT.
   - unset (null, the default): no object of the setting and no extra Configuration; the render is byte-identical to the last published
-    release's (0.23.0), also with stepUpLadder on, so an existing installation does not change;
+    release's (0.23.0), also with stepUpLadder on, apart from the two event types this release adds to realm.events.types' default;
   - disableOtpReset true / false: ONE KeycloakAuthenticationExecution adopting the sub-flow "Reset - Conditional OTP" of the flow
     "reset credentials": requirement DISABLED / CONDITIONAL (Keycloak's original); forceLogin true / false: ONE adopting the step
     reset-credential-email, requirement REQUIRED (Keycloak's original) with the config force-login "true" / "false";
   - never a priority (the step is adopted in place, never recreated), the deletion policy is orphan whatever deletionPolicy says (a
     custom resource must never delete a built-in step), the Configuration of the execution kind is rendered exactly once, also next to
     stepUpLadder;
-  - refused naming the kind where the cluster does not serve it, and (forceLogin) where the installed KeycloakAuthenticationExecution CRD lacks
+  - refused naming the kind where the cluster does not serve it, and (forceLogin: false only) where the installed KeycloakAuthenticationExecution CRD lacks
     status.configValues (a KOG that never compares config values); the schema is closed (an unknown key, a string, a number are refused).
 SELF-TEST. A mutant that drops the orphan annotation, and one that adds a priority, must be detected, so a gate that reads nothing cannot pass.
 """
@@ -125,7 +125,24 @@ for otp in (None, True, False):
         for extra, name in (({}, "alone"), (LADDER, "with stepUpLadder"), ({"deletionPolicy": "delete"}, "deletionPolicy delete")):
             check_objects(docs(merge(extra, rc(otp, login))), otp, login, f"otp={otp} login={login} {name}")
 
-# 2. unset renders what the last release rendered, byte for byte, also with the ladder
+# 2. unset renders what the last release rendered, byte for byte, also with the ladder; the only difference allowed is the two event types
+#    this release adds to the default of realm.events.types, and both must be there
+NEW_EVENTS = ("REMOVE_CREDENTIAL", "REMOVE_CREDENTIAL_ERROR")
+
+
+def without_new_events(text):
+    kept, seen = [], []
+    for line in text.splitlines(keepends=True):
+        name = line.strip().removeprefix("- ").strip('"')
+        if line.lstrip().startswith("- ") and name in NEW_EVENTS:
+            seen.append(name)
+        else:
+            kept.append(line)
+    if sorted(seen) != sorted(NEW_EVENTS):
+        errors.append(f"the default events: found {seen}, want each of {NEW_EVENTS} once")
+    return "".join(kept)
+
+
 old = work / "old"
 old.mkdir()
 tar = subprocess.run(["git", "archive", LAST_RELEASE, "helm/krateo-keycloak-realm"], capture_output=True)
@@ -138,10 +155,10 @@ else:
     oc.write_text(oc.read_text().replace("CHART_VERSION", "0.0.0-ci"))
     for values, name in (({}, "default"), (LADDER, "with stepUpLadder"), ({"resetCredentials": {"disableOtpReset": None, "forceLogin": None}}, "explicit nulls")):
         a, b = render({k: v for k, v in values.items() if k != "resetCredentials"}, chart=oldchart), render(values)
-        if a.returncode or b.returncode or a.stdout != b.stdout:
+        if a.returncode or b.returncode or a.stdout != without_new_events(b.stdout):
             errors.append(f"the {name} render differs from the {LAST_RELEASE} render (an existing installation would change)")
     # self-test: the comparison tells the trees apart
-    if render(rc(True, None)).stdout == render({}, chart=oldchart).stdout:
+    if without_new_events(render(rc(True, None)).stdout) == render({}, chart=oldchart).stdout:
         errors.append("self-test: a render with the setting on equals the old render, so the byte-identity check proves nothing")
 
 # 3. the cluster must serve the kind
