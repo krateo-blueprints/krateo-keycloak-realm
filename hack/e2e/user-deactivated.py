@@ -143,7 +143,7 @@ def signin(username):
     else:
         raise RuntimeError("too many forms")
     s, _, b = call(urllib.request.build_opener(), "POST", TOKEN_URL(), urllib.parse.urlencode(
-        {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "client_id": client, "code_verifier": verifier}).encode(), FORM)
+        {"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT, "client_id": CLIENT, "code_verifier": verifier}).encode(), FORM)
     j = json.loads(b) if b.startswith("{") else {}
     if "refresh_token" not in j:
         raise RuntimeError("token exchange failed: HTTP %s %s" % (s, j.get("error_description") or j.get("error")))
@@ -412,7 +412,7 @@ def chain_signin(st, extra=None, scope="openid", label="phone", set_up=False, cl
     if not code:
         raise RuntimeError("no code after %s" % pages)
     s, _, b = call(urllib.request.build_opener(), "POST", TOKEN_URL(), urllib.parse.urlencode(
-        {"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT, "client_id": CLIENT, "code_verifier": verifier}).encode(), FORM)
+        {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "client_id": client, "code_verifier": verifier}).encode(), FORM)
     j = json.loads(b) if b.startswith("{") else {}
     if "refresh_token" not in j:
         raise RuntimeError("token exchange failed: HTTP %s %s" % (s, j.get("error_description") or j.get("error")))
@@ -560,6 +560,18 @@ def chain5b():
 
 def hardset():
     """The settings of the hardened realm, read back: a difference is a FAIL (and the run stops)."""
+    # the flow bindings are written by the KOG a little after the chart: wait for them (up to 6 minutes) before reading
+    end = time.time() + 360
+    while time.time() < end:
+        r = admin_call("GET", "")[1]
+        flows = {f["id"]: f["alias"] for f in admin_call("GET", "/authentication/flows")[1]}
+        c0 = admin_call("GET", "/clients?clientId=" + CLIENT)[1]
+        c1 = admin_call("GET", "/clients?clientId=hard-cli")[1]
+        if (r.get("browserFlow") == "krateo-realm-levels" and c0 and c1
+                and flows.get((c0[0].get("authenticationFlowBindingOverrides") or {}).get("browser")) == "krateo-portal-stepup-levels"
+                and flows.get((c1[0].get("authenticationFlowBindingOverrides") or {}).get("browser")) == "krateo-portal-stepup-levels"):
+            break
+        time.sleep(10)
     r = admin_call("GET", "")[1]
     exp_pol = {"length(12)", "notUsername", "notEmail", "passwordHistory(5)", "forceExpiredPasswordChange(90)"}
     pol = set((r.get("passwordPolicy") or "").split(" and "))
