@@ -390,13 +390,15 @@ spec:
   flowAlias: krateo-portal-stepup
 YAML
 waitfor 60 ready_binding && pass "the second binding is Ready (old flow)" || fail "second binding not Ready"
-CO=$(clients_on_flow krateo-portal-stepup); [ "$CO" = "rf-other " ] && pass "database: the clients bound to the old flow: $CO" || fail "database: clients bound to the old flow: '$CO' ($(tail -1 $WK/dbq.err))"
+for _ in $(seq 1 24); do CO=$(clients_on_flow krateo-portal-stepup); [ "$CO" = "rf-other " ] && break; sleep 5; done   # the binding object is Ready before the controller has written the binding
+[ "$CO" = "rf-other " ] && pass "database: the clients bound to the old flow: $CO" || fail "database: clients bound to the old flow: '$CO' ($(tail -1 $WK/dbq.err))"
 py keycheck rf-other 2>&1 | tee -a $OUT/keys.log | grep -E '^(PASS|FAIL|INFO)'; FAILS=$((FAILS + $(grep -c '^FAIL' $OUT/keys.log)))
 rel upgrade "$CHARTTGZ" true true; rc=$?
 if [ $rc != 0 ] && grep -q "rf-other" $WK/rel.log; then pass "realmFlowSecurityKeys is refused and names the binding: $(grep -o 'KeycloakClientFlowBinding[^:]*:[^.]*' $WK/rel.log | head -1 | cut -c1-200)"; else fail "realmFlowSecurityKeys was not refused (rc $rc)"; fi
 kc -n $NS patch keycloakclientflowbinding rf-other-old --type merge -p '{"spec":{"flowAlias":"krateo-portal-stepup-levels"}}' >/dev/null
 sleep 20
-CO=$(clients_on_flow krateo-portal-stepup); [ -z "$CO" ] && [ ! -s $WK/dbq.err ] && pass "database: after the rebinding no client is bound to the old flow" || fail "database: clients bound to the old flow after the rebinding: '$CO' ($(tail -1 $WK/dbq.err))"
+for _ in $(seq 1 24); do CO=$(clients_on_flow krateo-portal-stepup); NEW=$(clients_on_flow krateo-portal-stepup-levels); [ -z "$CO" ] && case " $NEW" in *" rf-other "*) true;; *) false;; esac && break; sleep 5; done
+[ -z "$CO" ] && case " $NEW" in *" rf-other "*) true;; *) false;; esac && [ ! -s $WK/dbq.err ] && pass "database: after the rebinding no client is bound to the old flow; the new flow holds: $NEW" || fail "database: clients bound to the old flow after the rebinding: '$CO' ($(tail -1 $WK/dbq.err))"
 rel upgrade "$CHARTTGZ" true true && pass "after rebinding to the new flow the chart renders with realmFlowSecurityKeys" || { fail "keys render after rebinding"; tail -5 $WK/rel.log; }
 sleep 30
 K0=$(people_with_key)
