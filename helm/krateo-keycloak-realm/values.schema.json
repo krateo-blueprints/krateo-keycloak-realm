@@ -1760,6 +1760,26 @@
       "title": "Second factor",
       "description": "Opt-in second factor (code or security key) at every sign-in for the members of the given groups, in the realm browser flow, the portal step-up flow, a post broker login flow per identity provider and the direct grant flow. Needs keycloak-config-kog with KeycloakRealmFlowBinding and authn-crds newer than 0.81.0. See docs/second-factor.md.",
       "properties": {
+        "amr": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Switch 1: reference values on the steps that prove a factor (needs stepUpLadder.realmFlow)."
+            }
+          }
+        },
+        "oidcConfig": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Switch 2: spec.secondFactor in every OIDCConfig (needs amr.enabled and authn-crds newer than 0.81.0)."
+            }
+          }
+        },
         "enabled": {
           "type": "boolean",
           "title": "Enabled",
@@ -1796,14 +1816,6 @@
             }
           },
           "additionalProperties": false
-        },
-        "flowAlias": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 63,
-          "pattern": "^[a-z0-9][a-z0-9-]*$",
-          "default": "krateo-second-factor",
-          "description": "Alias of the realm browser flow."
         },
         "directGrantFlowAlias": {
           "type": "string",

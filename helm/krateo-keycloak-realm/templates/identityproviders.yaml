@@ -43,7 +43,7 @@ spec:
   firstBrokerLoginFlowAlias: {{ . | quote }}
   {{- end }}
   {{- if $v.secondFactor.enabled }}
-  postBrokerLoginFlowAlias: {{ include "kr.sfPblAlias" (list $v.secondFactor.flowAlias $p.alias) | quote }}
+  postBrokerLoginFlowAlias: {{ include "kr.sfPblAlias" (list $v.stepUpLadder.realmFlowAlias $p.alias) | quote }}
   {{- end }}
   {{- with $p.clientSecretRef }}
   clientSecretRef:

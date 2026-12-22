@@ -497,14 +497,25 @@ resetCredentials:
 #   - a group attribute (attribute.name: attribute.value) on every group named in groups; Keycloak's "user attribute" condition with "include group
 #     attributes" reads it for subgroups too, so nobody can take themselves out;
 #   - ONE block, used in every way in: [member?] -> has a code app or a key: ask for one of them -> has none: set up a code app now;
-#   - the realm's browser flow (flowAlias) and the portal's step-up flow (stepUpLadder.flowAlias), both built as a ladder: level 1 = password + the block,
-#     level 2 LAST = code or key, always asked. Keycloak reads the level of each factor from the last occurrence, so removing a factor needs level 2;
-#   - the direct grant flow (directGrantFlowAlias): members are refused;
-#   - a post broker login flow per identityProviders[] entry: the block, skipped only for a provider listed in upstreams whose token confirmed a factor;
-#   - KeycloakRealmFlowBinding objects that bind the browser and direct grant flows to the realm (removing them puts Keycloak's own flows back);
-#   - spec.secondFactor in every OIDCConfig, so authn knows which amr values prove a factor (needs authn-crds newer than 0.81.0).
-# Needs: stepUpLadder.enabled, userProfile.enabled, realm.attributes["acr.loa.map"] with a level 1 and a level 2 acr.
+#   - (switch 1) a reference value on every step that proves a factor, in the realm's flow and the portal's flow of stepUpLadder.realmFlow;
+#   - (switch 2) spec.secondFactor in every OIDCConfig, so authn knows which amr values prove a factor;
+#   - (switch 3) the block in those two flows (level 1 = password + the block; level 2 LAST = code or key, always asked), the direct grant flow
+#     (directGrantFlowAlias; members are refused, with its own KeycloakRealmFlowBinding), a post broker login flow per identityProviders[] entry
+#     (the block, skipped only for a provider listed in upstreams whose token confirmed a factor), and a group attribute on every group in groups.
+# There is ONE realm browser binding, the one of stepUpLadder.realmFlow, which also carries the block.
+# Needs: stepUpLadder.enabled and stepUpLadder.realmFlow (all three switches), userProfile.enabled (switch 3), realm.attributes["acr.loa.map"] with a level 1 and a level 2 acr.
 secondFactor:
+  # Three switches, rolled one after the other on a running installation (back out in the opposite order):
+  #   amr.enabled         1. the steps that prove a factor carry a reference value, so Keycloak puts pwd, otp (and pop with keys) in amr. Needs
+  #                          stepUpLadder.realmFlow and nothing else. Nobody notices; every step-up then says otp in amr.
+  #   oidcConfig.enabled  2. spec.secondFactor in every OIDCConfig (authn reads which amr values prove a factor; needs authn-crds newer than 0.81.0).
+  #                          Refused without 1. From here on every step-up needs a proving value.
+  #   enabled             3. the second factor itself (below). Refused without 1 and 2, and without resetCredentials.disableOtpReset and
+  #                          resetCredentials.forceLogin both true.
+  amr:
+    enabled: false
+  oidcConfig:
+    enabled: false
   enabled: false
   # Names of groups declared in groups[] whose members give a second factor. Required when enabled.
   groups: []
@@ -512,8 +523,7 @@ secondFactor:
   attribute:
     name: second-factor
     value: required
-  # Aliases of the realm flows this renders; not Keycloak built-in aliases.
-  flowAlias: krateo-second-factor
+  # The direct grant flow this renders; not a Keycloak built-in alias. (The browser flow is stepUpLadder.realmFlowAlias.)
   directGrantFlowAlias: krateo-second-factor-direct
   # The reference max age of every step that proves a factor is not a value: it is derived, the longest session the realm can hold
   # (realm.sessions.ssoSessionMaxLifespan, Keycloak's 10 h when unset; the larger of that and realm.rememberMeSessions.maxLifespan with

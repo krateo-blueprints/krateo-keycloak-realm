@@ -4,25 +4,13 @@
 {{- if $sf.enabled }}
 {{- $age := include "kr.sfMaxAge" . }}
 {{- $p := printf "%s-sf" (include "kr.objName" $v.realm.name) | trunc 24 | trimSuffix "-" }}
-{{- $F := $sf.flowAlias }}
-{{- $P := $v.stepUpLadder.flowAlias }}
+{{- $F := $v.stepUpLadder.realmFlowAlias }}
 {{- $D := $sf.directGrantFlowAlias }}
-# The second factor (secondFactor.enabled; docs/second-factor.md). One block, used in every way in:
-# [member of a group carrying the attribute?] -> has a code app or a key: ask for one of them -> has none: set up a code app now.
-# Ways in: the realm's browser flow, the portal's step-up flow, a post broker login flow per provider, and the direct grant flow (refused for members).
-# The realm's flows are bound through KeycloakRealmFlowBinding (needs a keycloak-config-kog that serves it); removing the binding puts Keycloak's own flow back.
-{{- /* the realm's browser flow */}}
-{{- include "kr.sfFlow" (dict "root" . "v" $v "p" $p "name" "realm" "alias" $F "description" "Realm browser flow with a second factor for members of the configured groups") }}
-{{- range $st := (include "kr.sfLadder" (dict "v" $v "flow" $F "t" "r" "ordinary" true "age" $age) | fromJsonArray) }}
-{{- include "kr.sfExec" (dict "root" $ "v" $v "p" $p "step" $st) }}
-{{- end }}
-{{- /* the portal's step-up flow: the same ladder, without the standard code step for ordinary people (as today); stepupladder.yaml renders its required action and bindings */}}
-{{- include "kr.sfFlow" (dict "root" . "v" $v "p" $p "name" "portal" "alias" $P "description" "Portal browser flow: step-up ladder with a second factor for members of the configured groups") }}
-{{- range $st := (include "kr.sfLadder" (dict "v" $v "flow" $P "t" "p" "ordinary" false "age" $age) | fromJsonArray) }}
-{{- include "kr.sfExec" (dict "root" $ "v" $v "p" $p "step" $st) }}
-{{- end }}
+# The second factor for the members of the configured groups (secondFactor.enabled; docs/second-factor.md). The block itself sits in the realm's flow and in the
+# portal's flow, which realmflow.yaml renders (one realm browser binding, one step list); this file renders the other ways in:
+# the direct grant flow (refused for members, with its own binding of type directGrant), and a post broker login flow per identity provider.
 {{- /* the direct grant flow: members are refused, the others as before */}}
-{{- include "kr.sfFlow" (dict "root" . "v" $v "p" $p "name" "direct" "alias" $D "description" "Direct grant: refused for members of the configured groups") }}
+{{- include "kr.lvFlow" (dict "root" . "v" $v "p" $p "name" "direct" "alias" $D "description" "Direct grant: refused for members of the configured groups") }}
 {{- $dg := list }}
 {{- $dg = append $dg (dict "n" "d-user" "flow" $D "provider" "direct-grant-validate-username" "req" "REQUIRED" "prio" 10) }}
 {{- $dg = append $dg (dict "n" "d-pwd" "flow" $D "provider" "direct-grant-validate-password" "req" "REQUIRED" "prio" 20) }}
@@ -33,7 +21,7 @@
 {{- $dg = append $dg (dict "n" "d-otp-conf" "flow" (printf "%s-otp" $D) "provider" "conditional-user-configured" "req" "REQUIRED" "prio" 10) }}
 {{- $dg = append $dg (dict "n" "d-otp-form" "flow" (printf "%s-otp" $D) "provider" "direct-grant-validate-otp" "req" "REQUIRED" "prio" 20) }}
 {{- range $st := $dg }}
-{{- include "kr.sfExec" (dict "root" $ "v" $v "p" $p "step" $st) }}
+{{- include "kr.lvExec" (dict "root" $ "v" $v "p" $p "step" $st) }}
 {{- end }}
 {{- /* a post broker login flow per identity provider */}}
 {{- range $i, $ip := $v.identityProviders }}
@@ -46,7 +34,7 @@
 {{- if $u }}
 {{- $extra = append $extra (dict "n" "notconf" "provider" "conditional-user-attribute" "config" (dict "attribute_name" $attr "attribute_expected_value" (include "kr.sfAccepted" $u.acceptedValues) "regex" "true" "not" "true")) }}
 {{- end }}
-{{- include "kr.sfFlow" (dict "root" $ "v" $v "p" $p "name" (printf "%s-pbl" $t) "alias" $pf "description" (printf "Post broker login of %s: the second factor, skipped only when the provider confirmed one" $ip.alias)) }}
+{{- include "kr.lvFlow" (dict "root" $ "v" $v "p" $p "name" (printf "%s-pbl" $t) "alias" $pf "description" (printf "Post broker login of %s: the second factor, skipped only when the provider confirmed one" $ip.alias)) }}
 {{- $steps := list (dict "n" (printf "%s-allow" $t) "flow" $pf "provider" "allow-access-authenticator" "req" "REQUIRED" "prio" 10) }}
 {{- $steps = concat $steps (include "kr.sfBlock" (dict "v" $v "flow" $pf "t" $t "prio" 20 "age" $age "extra" $extra) | fromJsonArray) }}
 {{- if $u }}
@@ -58,7 +46,7 @@
 {{- $steps = append $steps (dict "n" (printf "%s-conf-ref" $t) "flow" $c "provider" "allow-access-authenticator" "req" "REQUIRED" "prio" 30 "config" (include "kr.sfRef" (dict "value" "upstream_mfa" "age" $age) | fromJson)) }}
 {{- end }}
 {{- range $st := $steps }}
-{{- include "kr.sfExec" (dict "root" $ "v" $v "p" $p "step" $st) }}
+{{- include "kr.lvExec" (dict "root" $ "v" $v "p" $p "step" $st) }}
 {{- end }}
 {{- if $u }}
 ---
@@ -85,13 +73,12 @@ spec:
     syncMode: FORCE
 {{- end }}
 {{- end }}
-{{- /* the realm's flows, bound through the new kind: removing a binding puts Keycloak's own flow back */}}
-{{- range $b := list (dict "n" "browser" "type" "browser" "alias" $F) (dict "n" "directgrant" "type" "directGrant" "alias" $D) }}
+{{- /* the direct grant flow, bound to the realm (its own field: the browser binding is realmflow.yaml's); removing the binding puts Keycloak's own flow back */}}
 ---
 apiVersion: {{ $v.resourceGroup }}/v1
 kind: KeycloakRealmFlowBinding
 metadata:
-  name: {{ printf "%s-bind-%s" $p $b.n | trunc 63 | trimSuffix "-" }}
+  name: {{ $p }}-bind-directgrant
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
@@ -100,27 +87,8 @@ metadata:
 spec:
   {{- include "kr.configurationRef" $ | nindent 2 }}
   realm: {{ $v.realm.name | quote }}
-  type: {{ $b.type }}
-  flowAlias: {{ $b.alias | quote }}
-{{- end }}
----
-# The security key is added on the account page; Keycloak's own required action, adopted by alias and never a default action.
-apiVersion: {{ $v.resourceGroup }}/v1
-kind: KeycloakRequiredAction
-metadata:
-  name: {{ $p }}-webauthn-register
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "kr.labels" . | nindent 4 }}
-  annotations:
-    krateo.io/deletion-policy: orphan
-spec:
-  {{- include "kr.configurationRef" . | nindent 2 }}
-  realm: {{ $v.realm.name | quote }}
-  alias: webauthn-register
-  name: Webauthn Register
-  providerId: webauthn-register
-  enabled: true
-  defaultAction: false
-  priority: 70
+  type: directGrant
+  flowAlias: {{ $D | quote }}
+  waitFor:
+    {{- include "kr.lvWaitFor" (dict "steps" $dg) | fromJson | toYaml | nindent 4 }}
 {{- end }}

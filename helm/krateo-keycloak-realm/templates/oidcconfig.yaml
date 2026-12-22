@@ -37,7 +37,7 @@ spec:
     ttl: {{ . | quote }}
     {{- end }}
   {{- end }}
-  {{- if $v.secondFactor.enabled }}
+  {{- if $v.secondFactor.oidcConfig.enabled }}
   {{- include "kr.sfOidcConfig" . | nindent 2 }}
   {{- end }}
   graphics:

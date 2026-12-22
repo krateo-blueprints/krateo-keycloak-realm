@@ -9,6 +9,14 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — `secondFactor`: a code or a security key at every sign-in for the members of the given groups, in three switches
+
+**Why.** Some people (for example the administrators) must give a second factor at every sign-in, in every way in, with the proof visible in the token (`amr`).
+
+**What.** `secondFactor` (off by default; `docs/second-factor.md`), built into the one realm flow of `stepUpLadder.realmFlow`: `amr.enabled` (reference values on the steps that prove a factor), `oidcConfig.enabled` (`spec.secondFactor` in every OIDCConfig) and `enabled` (the block for the groups, the direct grant flow, a post broker login flow per identity provider). Each switch is refused without the one before it; `enabled` also needs `resetCredentials.disableOtpReset` and `forceLogin` both true. There is one realm browser binding (never two on one field); every binding carries `waitFor`.
+
+**Upgrading.** All switches off, the render is the previous release's (`hack/check-second-factor.py`). Roll the switches one after the other, each after the previous one is Ready; back out in the opposite order.
+
 ## Unreleased — `stepUpLadder.realmFlow`: the realm's sign-in flow records levels
 
 **Why.** Keycloak decides whether to ask for the existing factor before a factor is added or removed from the level recorded in the sign-in flow. The realm's own flow records none, so only the portal's flow asked.

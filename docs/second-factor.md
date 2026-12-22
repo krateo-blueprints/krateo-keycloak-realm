@@ -7,28 +7,34 @@ tags: [second-factor, mfa, authentication, keycloak]
 
 # Second factor
 
-`secondFactor.enabled` (off by default) asks the members of the named groups for a code (an authenticator app) or a security key at **every** sign-in, whatever the way in. Nothing is rendered, and nothing in Keycloak changes, while it is off: the default render is byte-identical to the chart without the setting.
+`secondFactor` asks the members of the named groups for a code (an authenticator app) or a security key at **every** sign-in, whatever the way in. It is built into the realm flow of `stepUpLadder.realmFlow` (see `docs/realm-flow.md`): there is one realm flow, one step list and **one** browser binding. Nothing is rendered, and nothing in Keycloak changes, while every switch is off.
 
-## Values
+## Three switches, rolled one after the other
+
+A running installation moves in three steps; each is refused without the one before it, and backing out goes in the opposite order.
+
+1. `secondFactor.amr.enabled`: the steps that prove a factor carry a reference value, so Keycloak puts `pwd`, `otp` (and `pop` with keys) in `amr`. Needs `stepUpLadder.realmFlow` and nothing else. Nobody notices anything; every step-up then says `otp` in `amr`.
+2. `secondFactor.oidcConfig.enabled`: `spec.secondFactor` in **every** OIDCConfig the chart renders: `claim: amr`, `pwd` = password, `otp` = otp, `pop` = security_key (only with `stepUpLadder.realmFlowSecurityKeys`), `upstream_mfa` = external_second_factor (only with upstreams). From here on every step-up needs a proving value. Refused without switch 1; needs authn-crds newer than 0.81.0 (the render fails with a sentence if the installed CRD has no such field).
+3. `secondFactor.enabled`: the block for the groups, below. Refused without switches 1 and 2, and without `resetCredentials.disableOtpReset` and `resetCredentials.forceLogin` both `true` (the "Forgot password?" mail must set a password only and not sign the person in).
+
+## Values (switch 3)
 
 | key | meaning |
 |---|---|
 | `secondFactor.groups` | names of groups declared in `groups[]`; the chart sets the group attribute on exactly these |
 | `secondFactor.attribute.name` / `.value` | the group attribute the condition reads (default `second-factor: required`) |
-| `secondFactor.flowAlias`, `directGrantFlowAlias` | aliases of the realm browser flow and the direct grant flow |
+| `secondFactor.directGrantFlowAlias` | alias of the direct grant flow (the browser flow is `stepUpLadder.realmFlowAlias`) |
 | `secondFactor.upstreams[]` | OIDC identity providers whose own second factor counts: `alias`, `claim` (`amr` or `acr`), `acceptedValues` (plain values) |
 
-It needs `stepUpLadder.enabled`, `userProfile.enabled` and `realm.attributes["acr.loa.map"]` with a level 1 and a level 2 acr. The "Forgot password?" flow is a separate setting; the second factor requires it to be on and does not render it.
+It also needs `userProfile.enabled` and `realm.attributes["acr.loa.map"]` with a level 1 and a level 2 acr.
 
 ## What is rendered (keycloak-config-kog objects only)
 
 * A group attribute on every named group. The "user attribute" condition with `include_group_attributes` reads it for subgroups too, so nobody can take themselves out of the rule.
 * **One block**, built by one helper and used in every flow: `[member?] -> has a code app or a key: ask for one of them -> has none: set up a code app now`. The block is a **CONDITIONAL** sub-flow whose **first child is the group condition**. A REQUIRED block that holds only conditional children fails every ordinary person (Keycloak raises an authentication flow exception); this was measured.
-* The realm browser flow and the portal's step-up flow, both as ladders: level 1 = password (reference `pwd`), the block and, in the realm flow only, Keycloak's standard "code if you have one" for people outside the groups; level 2 **last** = code or key, always asked (`loa-max-age` 0). Keycloak reads the level of each credential from its last occurrence in the flow, so removing a factor needs level 2: a session at level 1 is refused (403 "Insufficient level of authentication"), and the account page's delete action steps up by itself.
-* The direct grant flow: members are refused (a password grant cannot ask for a second factor); the others sign in as before.
-* Per identity provider a post broker login flow that starts with `allow-access-authenticator` REQUIRED (without it a CONDITIONAL-only flow ends the sign-in with an error) and then the block. A provider listed in `upstreams` is skipped only when its token confirmed a factor: the provider's mapper writes the claim into an admin-only user attribute at every sign-in (a missing claim empties it), and a silent step puts the fixed value `upstream_mfa` into `amr` and `acr` for that session. A SAML provider, or one that is not listed, is always asked for ours.
-* `KeycloakRealmFlowBinding` objects (browser, directGrant) bind the realm's flows. Deleting a binding restores Keycloak's built-in flow; switching the setting off removes the bindings first, then the flows, so there is no gap.
-* `spec.secondFactor` in **every** OIDCConfig the chart renders (the command-line clients' too): `claim: amr`, with `pwd` = password, `otp` = otp, `pop` = security_key, `upstream_mfa` = external_second_factor. It needs authn-crds newer than 0.81.0; the render fails with a sentence if the installed CRD has no such field.
+* The realm's flow and the portal's flow of `stepUpLadder.realmFlow` get the block at level 1 (after the password, reference `pwd`); in the realm flow the standard "code if you have one" step skips the members, who were asked in the block. Level 2 is last: code or key, always asked (`loa-max-age` 0). Keycloak reads the level of each credential from its last occurrence in the flow, so removing a factor needs level 2.
+* The direct grant flow: members are refused (a password grant cannot ask for a second factor); the others sign in as before. It has its own `KeycloakRealmFlowBinding` (type `directGrant`), a different field from the browser binding; both carry `waitFor`.
+* Per identity provider a post broker login flow that starts with `allow-access-authenticator` REQUIRED (without it a CONDITIONAL-only flow ends the sign-in with an error) and then the block. A provider listed in `upstreams` is skipped only when its token confirmed a factor: the provider's mapper writes the claim into an admin-only user attribute at every sign-in (a missing claim empties it), and the block's condition reads it.
 
 ## Reference max age
 

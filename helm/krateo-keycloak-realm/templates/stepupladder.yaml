@@ -5,7 +5,7 @@
 {{- $alias := $s.flowAlias }}
 {{- $p := printf "%s-%s" (include "kr.objName" $v.realm.name) (include "kr.objName" $alias) | trunc 40 | trimSuffix "-" }}
 {{- $portalSteps := list }}
-{{- if $s.realmFlow }}{{- $portalSteps = include "kr.lvLadder" (dict "flow" (include "kr.ladderAlias" .) "t" "p" "ordinary" false) | fromJsonArray }}{{- end }}
+{{- if $s.realmFlow }}{{- $portalSteps = include "kr.lvSteps" (dict "root" . "kind" "p") | fromJsonArray }}{{- end }}
 {{- $formsAlias := printf "%s-forms" $alias }}
 {{- $loa1Alias := printf "%s-loa1" $alias }}
 {{- $loa2Alias := printf "%s-loa2" $alias }}

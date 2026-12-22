@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
-"""CI gate: secondFactor renders the same block into every way in, binds the realm flows through KeycloakRealmFlowBinding, or renders nothing.
+"""CI gate: secondFactor is three switches rolled one after the other, built into the ONE realm flow of stepUpLadder.realmFlow.
 
 WHAT.
-  - off (the default): none of the second factor's objects, no group attribute, no postBrokerLoginFlowAlias, no OIDCConfig spec.secondFactor;
-    and the render with stepUpLadder on is the ladder's own (hack/check-stepup-ladder.py);
-  - on: (1) the group attribute on exactly the named groups; (2) the realm browser flow and the portal flow are ladders (level 1 = password
-    with reference pwd, the block, level 2 LAST = code or key with loa-max-age 0); the block is a CONDITIONAL sub-flow whose FIRST child is the
-    group condition (a REQUIRED block with only conditional children locks every ordinary person out); (3) every reference carries the
-    realm's longest session as max age (default 36000), not the level-2 loa-max-age; (4) two bindings (browser, directGrant) and no other
-    binding kind; (5) per identity provider a post broker login flow starting with allow-access-authenticator REQUIRED, and the
-    provider's postBrokerLoginFlowAlias names it; an upstream adds the silent upstream_mfa step and one anchored escaped regex;
-    (6) the user-profile attribute of an upstream is admin-only; (7) every OIDCConfig carries spec.secondFactor;
-  - refused, naming the key: a group not declared, a group that already declares the attribute, no stepUpLadder, no userProfile, no
-    acr.loa.map, an upstream that is not an OIDC provider, an upstream without values, a cluster that does not serve the binding kind.
+  - all three off (the default of secondFactor): none of the second factor's objects, no reference value, no group attribute, no postBrokerLoginFlowAlias,
+    no OIDCConfig spec.secondFactor;
+  - switch 1 (amr): the same objects as with all off (same kinds and names); every step that proves a factor carries a reference value whose max age is the
+    realm's longest session (default 36000, not the level-2 loa-max-age); the OIDCConfig has no secondFactor yet;
+  - switch 2 (oidcConfig): the same objects again; every OIDCConfig carries spec.secondFactor (pwd, otp, and pop only with realmFlowSecurityKeys);
+  - switch 3 (enabled): the block in the realm's flow and the portal's flow (a CONDITIONAL sub-flow whose FIRST child is the group condition: a REQUIRED
+    block with only conditional children locks every ordinary person out), ONE browser binding for the realm (never two on one field), the direct grant
+    binding (its own field), waitFor on every binding equal to the rendered tree, per identity provider a post broker login flow starting with
+    allow-access-authenticator REQUIRED, an upstream adds the silent upstream_mfa step and one anchored escaped regex, the group attribute on exactly the
+    named groups, the user-profile attribute of an upstream admin-only;
+  - refused, naming the key: a switch without the one before it, no realmFlow, no resetCredentials values, a group not declared, a group that already
+    declares the attribute, no userProfile, an upstream that is not an OIDC provider, an upstream without values, a cluster that lacks the binding kind.
 
-SELF-TEST. A mutant that makes the block REQUIRED must be detected, so a gate that reads nothing cannot pass.
+SELF-TEST. Mutants (a REQUIRED block, a second browser binding, a wrong waitFor on the direct grant binding) must each be detected.
 """
 import copy, json, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -27,11 +28,12 @@ APIS = [G + k + "Configuration" for k in ("KeycloakClientFlowBinding", "Keycloak
 BASE = ["--set", "parentClient.redirectUris[0]=https://cmp.example.com/auth?kind=oidc", "--set", "oidcConfig.keycloakUrl=https://keycloak.example.com"]
 ON = {
     "realm": {"attributes": {"acr.loa.map": '{"silver":1,"gold":2}'}},
-    "stepUpLadder": {"enabled": True},
+    "stepUpLadder": {"enabled": True, "realmFlow": True, "realmFlowSecurityKeys": True},
     "userProfile": {"enabled": True},
+    "resetCredentials": {"disableOtpReset": True, "forceLogin": True},
     "groups": [{"name": "alpha"}, {"name": "beta"}],
     "identityProviders": [{"alias": "up", "providerId": "oidc"}, {"alias": "plain", "providerId": "oidc"}, {"alias": "saml", "providerId": "saml"}],
-    "secondFactor": {"enabled": True, "groups": ["alpha"], "upstreams": [{"alias": "up", "acceptedValues": ["otp", "m.fa"]}]},
+    "secondFactor": {"amr": {"enabled": True}, "oidcConfig": {"enabled": True}, "enabled": True, "groups": ["alpha"], "upstreams": [{"alias": "up", "acceptedValues": ["otp", "m.fa"]}]},
 }
 
 
@@ -86,22 +88,38 @@ def kids(ds):
     return {k: sorted(v, key=lambda x: x["priority"]) for k, v in out.items()}
 
 
+def tree(ds, top):
+    """Number of executions and of configured executions under the flow alias `top` (sub-flows followed), as a binding's waitFor counts them."""
+    k = kids(ds)
+    n = m = 0
+    todo = [top]
+    while todo:
+        for st in k.get(("krateo", todo.pop()), []):
+            if st["requirement"] != "DISABLED":
+                n += 1
+                m += 1 if st.get("config") else 0
+            if st.get("subFlow"):
+                todo.append(st["alias"])
+    return {"executions": n, "configured": m}
+
+
 def check(ds):
     byk = {}
     for d in ds:
         byk.setdefault(d["kind"], []).append(d)
     k = kids(ds)
-    F = "krateo-second-factor"
+    F = "krateo-realm-levels"
+    P = "krateo-portal-stepup-levels"
     # (1) group attribute
     for g in byk["KeycloakGroup"]:
         has = (g["spec"].get("attributes") or {}).get("second-factor") == ["required"]
         if has != (g["spec"]["name"] == "alpha"):
             errors.append(f"group {g['spec']['name']}: attribute second-factor={'present' if has else 'absent'}")
     # (2) ladders
-    for alias, ordinary in ((F, True), ("krateo-portal-stepup", False)):
+    for alias, ordinary in ((F, True), (P, False)):
         loa1 = k[("krateo", f"{alias}-loa1")]
         names = [s.get("provider") or "sub:" + s["alias"] for s in loa1]
-        want = ["conditional-level-of-authentication", "auth-username-password-form", f"sub:{alias}-loa1-block"] + ([f"sub:{alias}-loa1-code"] if ordinary else [])
+        want = ["conditional-level-of-authentication", "auth-username-password-form", f"sub:{alias}-loa1-block"] + ([f"sub:{alias}-loa1-2fa"] if ordinary else [])
         if names != want:
             errors.append(f"{alias}-loa1: {names}, expected {want}")
         loa2 = k[("krateo", f"{alias}-loa2")]
@@ -122,10 +140,13 @@ def check(ds):
                     errors.append(f"{f}: reference max age {c['default.reference.maxAge']}, expected the longest session (36000)")
                 if c["default.reference.value"] not in ("pwd", "otp", "pop", "upstream_mfa"):
                     errors.append(f"{f}: reference value {c['default.reference.value']}")
-    # (4) bindings
-    b = {x["spec"]["type"]: x["spec"]["flowAlias"] for x in byk["KeycloakRealmFlowBinding"]}
-    if b != {"browser": F, "directGrant": "krateo-second-factor-direct"}:
-        errors.append(f"realm flow bindings: {b}")
+    # (4) bindings: ONE browser binding for the realm, one directGrant; waitFor of every binding equals the rendered tree
+    rb = byk["KeycloakRealmFlowBinding"]
+    if sorted((x["spec"]["type"], x["spec"]["flowAlias"]) for x in rb) != [("browser", F), ("directGrant", "krateo-second-factor-direct")]:
+        errors.append(f"realm flow bindings: {[(x['spec']['type'], x['spec']['flowAlias']) for x in rb]}")
+    for x in rb + byk["KeycloakClientFlowBinding"]:
+        if x["spec"].get("waitFor") != tree(ds, x["spec"]["flowAlias"]):
+            errors.append(f"{x['metadata']['name']}: waitFor {x['spec'].get('waitFor')} is not the rendered tree {tree(ds, x['spec']['flowAlias'])}")
     # (5) post broker flows
     idps = {d["spec"]["alias"]: d["spec"] for d in byk["KeycloakIdentityProvider"]}
     for a, s in idps.items():
@@ -154,19 +175,41 @@ def check(ds):
     return byk
 
 
+def objs(ds):
+    return sorted((d["kind"], d["metadata"]["name"]) for d in ds)
+
+
 def main():
-    # off
-    off = docs({})
-    bad = [d["kind"] for d in off if d["kind"] in ("KeycloakRealmFlowBinding", "KeycloakAuthenticationFlow", "KeycloakAuthenticationExecution")]
-    if bad or "second-factor" in yaml.safe_dump(off) or "secondFactor" in yaml.safe_dump(off) or "postBrokerLoginFlowAlias" in yaml.safe_dump(off):
-        errors.append(f"the default renders second factor objects: {bad}")
-    # the default render, and the ladder's, equal origin/main's (second factor off changes nothing)
-    old = Path(tempfile.mkdtemp(prefix="sfo-"))
-    subprocess.run(f"git archive origin/main helm | tar -x -C {old}", shell=True, check=True)
-    for label, vals in (("defaults", {}), ("ladder", {"realm": ON["realm"], "stepUpLadder": {"enabled": True}})):
-        a, b = render(vals, chart=old / CHART), render(vals)
-        if a.returncode or b.returncode or a.stdout != b.stdout:
-            errors.append(f"{label}: the render with secondFactor off differs from origin/main's")
+    LAD = {"realm": ON["realm"], "stepUpLadder": ON["stepUpLadder"]}
+    # layers: all off, then switch 1, then 1 and 2: the same objects each time, only configs and the OIDCConfig block differ
+    l0 = docs(LAD)
+    t0 = yaml.safe_dump(l0)
+    for needle in ("default.reference", "second-factor", "secondFactor", "postBrokerLoginFlowAlias"):
+        if needle in t0:
+            errors.append(f"with every secondFactor switch off the render holds {needle!r}")
+    if any(d["kind"] == "KeycloakRealmFlowBinding" and d["spec"]["type"] == "directGrant" for d in l0):
+        errors.append("the direct grant binding is rendered with every secondFactor switch off")
+    l1 = docs(merge(LAD, {"secondFactor": {"amr": {"enabled": True}}}))
+    if objs(l1) != objs(l0):
+        errors.append("switch 1 (amr) changes the set of objects")
+    refs = [(s.get("config") or {}).get("default.reference.value") for ss in kids(l1).values() for s in ss if "default.reference.value" in (s.get("config") or {})]
+    if not refs or not {"pwd", "otp", "pop"} <= set(refs):
+        errors.append(f"switch 1: reference values {sorted(set(refs))}")
+    if "secondFactor" in yaml.safe_dump([d for d in l1 if d["kind"] == "OIDCConfig"]):
+        errors.append("switch 1 puts secondFactor in an OIDCConfig")
+    for x in l1:
+        if x["kind"] in ("KeycloakRealmFlowBinding", "KeycloakClientFlowBinding") and x["spec"].get("waitFor") != tree(l1, x["spec"]["flowAlias"]):
+            errors.append(f"switch 1: {x['metadata']['name']}: waitFor is not the rendered tree")
+    l2 = docs(merge(LAD, {"secondFactor": {"amr": {"enabled": True}, "oidcConfig": {"enabled": True}}}))
+    if objs(l2) != objs(l1):
+        errors.append("switch 2 (oidcConfig) changes the set of objects")
+    for o in [d for d in l2 if d["kind"] == "OIDCConfig"]:
+        if [m["value"] for m in o["spec"]["secondFactor"]["methods"]] != ["pwd", "otp", "pop"]:
+            errors.append(f"switch 2: methods {o['spec']['secondFactor']['methods']}")
+    nk = docs(merge(LAD, {"stepUpLadder": {"realmFlowSecurityKeys": False}, "secondFactor": {"amr": {"enabled": True}, "oidcConfig": {"enabled": True}}}))
+    for o in [d for d in nk if d["kind"] == "OIDCConfig"]:
+        if [m["value"] for m in o["spec"]["secondFactor"]["methods"]] != ["pwd", "otp"]:
+            errors.append(f"keys off: methods {o['spec']['secondFactor']['methods']} (pop only with realmFlowSecurityKeys)")
     ds = docs(ON)
     byk = check(ds)
     if len(byk["OIDCConfig"]) < 1:
@@ -187,37 +230,47 @@ def main():
     if ages != {"90000"}:
         errors.append(f"reference max age with remember-me 90000: {ages}")
     # refusals
-    refused("group not declared", merge(ON, {"secondFactor": {"groups": ["nope"]}}), "secondFactor.groups", "nope")
-    refused("no groups", merge(ON, {"secondFactor": {"groups": []}}), "secondFactor.groups")
+    SF = lambda **k: merge(ON, {"secondFactor": k})
+    refused("group not declared", SF(groups=["nope"]), "secondFactor.groups", "nope")
+    refused("no groups", SF(groups=[]), "secondFactor.groups")
     refused("attribute already on the group", merge(ON, {"groups": [{"name": "alpha", "attributes": {"second-factor": ["x"]}}]}), "groups[alpha].attributes")
-    refused("no ladder", merge(ON, {"stepUpLadder": {"enabled": False}}), "stepUpLadder.enabled")
+    refused("no ladder", merge(ON, {"stepUpLadder": {"enabled": False}}), "stepUpLadder")
+    refused("no realm flow", merge(ON, {"stepUpLadder": {"realmFlow": False, "realmFlowSecurityKeys": False}}), "stepUpLadder.realmFlow")
+    refused("amr alone without realm flow", merge({"realm": ON["realm"], "stepUpLadder": {"enabled": True}, "secondFactor": {"amr": {"enabled": True}}}, {}), "stepUpLadder.realmFlow")
+    refused("oidcConfig without amr", SF(amr={"enabled": False}, enabled=False), "secondFactor.amr.enabled")
+    refused("enabled without amr", SF(amr={"enabled": False}), "secondFactor.amr.enabled")
+    refused("enabled without oidcConfig", SF(oidcConfig={"enabled": False}), "secondFactor.oidcConfig.enabled")
+    refused("reset check: disableOtpReset", merge(ON, {"resetCredentials": {"disableOtpReset": False}}), "resetCredentials.disableOtpReset")
+    refused("reset check: forceLogin", merge(ON, {"resetCredentials": {"forceLogin": None}}), "resetCredentials.forceLogin")
     refused("no user profile", merge(ON, {"userProfile": {"enabled": False}}), "userProfile.enabled")
-    refused("no loa map", {**ON, "realm": {"sessions": {"ssoSessionMaxLifespan": 36000}}}, "acr.loa.map")
-    refused("saml upstream", merge(ON, {"secondFactor": {"upstreams": [{"alias": "saml", "acceptedValues": ["x"]}]}}), "saml", "OIDC")
-    refused("unknown upstream", merge(ON, {"secondFactor": {"upstreams": [{"alias": "zzz", "acceptedValues": ["x"]}]}}), "zzz")
+    refused("saml upstream", SF(upstreams=[{"alias": "saml", "acceptedValues": ["x"]}]), "saml", "OIDC")
+    refused("unknown upstream", SF(upstreams=[{"alias": "zzz", "acceptedValues": ["x"]}]), "zzz")
     refused("no kind", ON, "KeycloakRealmFlowBinding", apis=[a for a in APIS if "RealmFlowBinding" not in a])
-    # self-test: a mutant with a REQUIRED block must be caught
-    n = len(errors)
-    mut = Path(tempfile.mkdtemp(prefix="sfm-")) / "c"
-    shutil.copytree(CHART, mut)
-    h = mut / "templates/_helpers.tpl"
-    t = h.read_text()
-    assert '"sub" $b "req" "CONDITIONAL"' in t
-    h.write_text(t.replace('"sub" $b "req" "CONDITIONAL"', '"sub" $b "req" "REQUIRED"'))
-    pm = render(ON, chart=mut)
-    if pm.returncode != 0:
-        sys.exit(f"::error::self-test render failed: {pm.stderr[:300]}")
-    before = list(errors)
-    check([d for d in yaml.safe_load_all(pm.stdout) if d])
-    caught = len(errors) > len(before)
-    del errors[len(before):]
-    if not caught:
-        errors.append("self-test: a REQUIRED block was not detected")
+    # self-test: each mutant must be caught
+    def mutant(label, rel, old, new, values=ON):
+        m = Path(tempfile.mkdtemp(prefix="sfm-")) / "c"
+        shutil.copytree(CHART, m)
+        f = m / rel
+        txt = f.read_text()
+        assert old in txt, f"mutant {label}: pattern not found"
+        f.write_text(txt.replace(old, new, 1))
+        pm = render(values, chart=m)
+        if pm.returncode != 0:
+            sys.exit(f"::error::self-test render failed: {pm.stderr[:300]}")
+        before = len(errors)
+        check([d for d in yaml.safe_load_all(pm.stdout) if d])
+        caught = len(errors) > before
+        del errors[before:]
+        if not caught:
+            errors.append(f"self-test: {label} was not detected")
+    mutant("a REQUIRED block", "templates/_helpers.tpl", '"sub" $b "req" "CONDITIONAL"', '"sub" $b "req" "REQUIRED"')
+    mutant("a wrong waitFor on the direct grant binding", "templates/secondfactor.yaml", '(dict "steps" $dg)', '(dict "steps" (list))')
+    mutant("a second browser binding", "templates/secondfactor.yaml", "  type: directGrant\n", "  type: browser\n")
     if errors:
         for e in errors:
             print(f"::error::{e}")
         sys.exit(1)
-    print("second factor: off renders nothing; on renders the block into every way in")
+    print("second factor: three switches, one realm flow and one browser binding; every refusal fires")
 
 
 main()
