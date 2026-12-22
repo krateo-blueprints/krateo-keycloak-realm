@@ -562,7 +562,7 @@ browser $USER1 $WK/pw4; [ "$BROWSER" = callback ] && [ -z "$BROWSER_PAGES" ] && 
 step "A: gp-auto (rotateEvery 4m): ESO regenerates it, the KOG pushes it, nobody runs anything"
 for i in $(seq 1 130); do secret_pw gp-gp-auto-password $WK/pwA2 && ! cmp -s $WK/pwA1 $WK/pwA2 && break; sleep 5; done
 if secret_pw gp-gp-auto-password $WK/pwA2 && ! cmp -s $WK/pwA1 $WK/pwA2; then
-  pass "A2: the Secret of gp-auto changed by itself $(( $(date +%s) - T_AUTO )) s after it was created"
+  pass "A2: the Secret of gp-auto changed by itself (it was created $(( $(date +%s) - T_AUTO )) s ago; rotateEvery is 4m, nobody ran anything)"
   TA=$(date +%s); for i in $(seq 1 80); do dg gp-auto $WK/pwA2; [ "$DG_CODE" = 200 ] && break; sleep 5; done
   [ "$DG_CODE" = 200 ] && pass "A3: the new password signs in $(( $(date +%s) - TA )) s later (the KOG pushed the changed Secret at its next poll)" || fail "A3: $DG_CODE $DG_WHY; user: $(ku_ready gp-gp-auto)"
   dg gp-auto $WK/pwA1; [ "$DG_CODE" != 200 ] && pass "A4: the previous password is refused" || fail "A4: the previous password still signs in"
@@ -572,17 +572,12 @@ else fail "A2: the Secret did not change in 650 s"; kc -n $NS get externalsecret
 step "X: users[] declares an account that ALREADY exists in Keycloak with a password of its own"
 newpw $WK/legacy.p1; mkfix gp-legacy s-gp-legacy $WK/legacy.p1 >/dev/null 2>&1 && pass "X0: account gp-legacy exists with its own password (fixture), then its CR is removed with the orphan policy" || fail "X0: fixture"
 kc -n $NS delete keycloakuser.keycloak.ogen.krateo.io fx-gp-legacy --wait=true --timeout=120s >/dev/null 2>&1
-cp $WK/v4.yaml $WK/v4x.yaml
-cat >> $WK/v4x.yaml <<YAML
-  - username: gp-legacy
-    firstName: Fix
-    lastName: Ture
-    email: gp-legacy@example.com
-    emailVerified: true
-    groups: []
-    generatedPassword:
-      enabled: true
-YAML
+python3 -I - $WK/v4.yaml $WK/v4x.yaml <<'PY'
+import sys, yaml
+v = yaml.safe_load(open(sys.argv[1]))
+v["users"].append({"username": "gp-legacy", "firstName": "Fix", "lastName": "Ture", "email": "gp-legacy@example.com", "emailVerified": True, "groups": [], "generatedPassword": {"enabled": True}})
+yaml.safe_dump(v, open(sys.argv[2], "w"), default_flow_style=False)
+PY
 hm upgrade $REL $RELV -n $NS -f $WK/v4x.yaml > $WK/r6.log 2>&1 && pass "X1: helm upgrade: gp-legacy declared with generatedPassword" || { fail "X1"; tail $WK/r6.log; exit 1; }
 OBJL=$(ku -l app.kubernetes.io/instance=$REL -o json | jq -r '.items[]|select(.spec.username=="gp-legacy")|.metadata.name'); SECL=$(ku $OBJL -o json | jq -r '.spec.credentials[0].valueSecretRef.name')
 until_cmd 60 5 secret_pw $SECL $WK/legacy.g1 && pass "X2: its generated Secret exists" || fail "X2: no Secret"

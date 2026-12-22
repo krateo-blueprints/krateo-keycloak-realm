@@ -158,6 +158,18 @@ satisfied by the password. Args: v, path, acrValues. */ -}}
 
 {{- define "kr.check" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
+{{- /* users[].generatedPassword is for an account that signs in: refused first, so this is the message a leaver or a disabled account gets. */ -}}
+{{- range $v.users -}}
+{{- if and .generatedPassword .generatedPassword.enabled -}}
+{{- $at := printf "users[%s].generatedPassword" .username -}}
+{{- if .deactivated -}}
+{{- fail (printf "%s.enabled with users[%s].deactivated: a deactivated account is switched off and signs in nowhere, so a password for it is never used. Remove one of the two" $at .username) -}}
+{{- end -}}
+{{- if and (hasKey . "enabled") (not .enabled) -}}
+{{- fail (printf "%s.enabled with users[%s].enabled: false: the account is created disabled and signs in nowhere, so a password for it is never used. Remove one of the two" $at .username) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- include "kr.checkIdentityProviders" . -}}
 {{- include "kr.checkGroupChildren" . -}}
 {{- /* users[].groups renders one identity-lifecycle GroupMembership per (user, group). Every precondition fails the render,
@@ -230,12 +242,6 @@ The plan helper checks the password against realm.passwordPolicy (length and cha
 {{- range $v.users -}}
 {{- if and .generatedPassword .generatedPassword.enabled -}}
 {{- $at := printf "users[%s].generatedPassword" .username -}}
-{{- if .deactivated -}}
-{{- fail (printf "%s.enabled with users[%s].deactivated: a deactivated account is switched off and signs in nowhere, so a password for it is never used. Remove one of the two" $at .username) -}}
-{{- end -}}
-{{- if and (hasKey . "enabled") (not .enabled) -}}
-{{- fail (printf "%s.enabled with users[%s].enabled: false: the account is created disabled and signs in nowhere, so a password for it is never used. Remove one of the two" $at .username) -}}
-{{- end -}}
 {{- $obj := .name | default (include "kr.userObjName" (dict "realm" $v.realm.name "username" .username)) -}}
 {{- $plan := include "kr.generatedPasswordPlan" (dict "v" $v "user" . "obj" $obj) | fromYaml -}}
 {{- if hasKey $genSecrets $plan.secret -}}
