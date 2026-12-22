@@ -473,6 +473,24 @@ stepUpLadder:
   # The browser flow's alias; the subflows are <alias>-forms, -loa1 and -loa2. Not a Keycloak built-in flow's alias.
   # The conditions' loa-max-age are fixed in the template, not values: level 1 36000 s (Keycloak's default), level 2 0.
   flowAlias: krateo-portal-stepup
+  # OPT-IN (off by default; needs enabled): the realm's own sign-in flow records levels, so Keycloak asks for the existing factor before it
+  # adds or removes one, whichever client the person is signed in through. Renders (keycloak-config-kog objects only):
+  #   - a browser flow, realmFlowAlias, = Keycloak's standard browser flow with level 1 (password, and the standard "Conditional 2FA": its condition and code form) and
+  #     level 2 LAST (code or key; a person with neither is offered the set-up of a code app), bound to the realm by a KeycloakRealmFlowBinding;
+  #   - the portal's flow in the same shape, as a NEW flow <flowAlias>-levels (the portal client is bound to it; the existing flow stays, unbound);
+  #   - the required actions webauthn-register-passwordless and CONFIGURE_RECOVERY_AUTHN_CODES disabled (no flow accepts them, so they have no level), and
+#     webauthn-register too until realmFlowSecurityKeys is on. Switching realmFlow off again leaves these actions as they are; re-enable them in the
+#     admin console (nothing is rendered when off, so the chart cannot undo them).
+  # People notice nothing at sign-in; before adding or removing a factor, the existing one is asked for. A client that asks acr_values=gold on
+  # the realm flow now gets acr gold (it got silver, or 0, before) and a person with a code app is asked for it twice on that path.
+  # Needs a keycloak-config-kog that serves KeycloakRealmFlowBinding with spec.waitFor.
+  realmFlow: false
+  realmFlowAlias: krateo-realm-levels
+  # Needs realmFlow. false: webauthn-register is rendered disabled as well, so nobody can register a key. true: it is enabled; both flows accept a code or a key at
+  # level 2. Before switching security keys on, every client that uses the old step-up flow (flowAlias) has to be bound to the new one: other charts bind clients to
+  # it by name. hack/check-old-flow-clients.py counts them in Keycloak (expected 0); with realmFlowSecurityKeys the render also refuses while a
+  # KeycloakClientFlowBinding that this release does not own still names the old flow.
+  realmFlowSecurityKeys: false
 
 # Hardening of Keycloak's built-in "Forgot password?" flow ("reset credentials"). Both keys are three-state: null (the default)
 # renders nothing and leaves the flow exactly as Keycloak has it; true applies the setting; false writes Keycloak's original state

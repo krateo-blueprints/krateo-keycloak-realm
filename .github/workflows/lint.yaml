@@ -70,6 +70,9 @@ jobs:
           # stepUpLadder (opt-in): off renders nothing; on renders the portal's browser flow, its nine executions, the client
           # flow binding and CONFIGURE_TOTP, and refuses what would leave the second factor unasked.
           python3 hack/check-stepup-ladder.py
+          # stepUpLadder.realmFlow (opt-in): off renders what main renders; on renders the realm and portal flows with levels (code or key at level 2),
+          # one realm binding whose waitFor equals the rendered tree, and the unused credential actions disabled.
+          python3 hack/check-realm-flow.py
           # publicClients[] (opt-in): an empty list renders the same as none (a difference from origin/main is shown as a notice); an entry renders a public PKCE client with the portal's flags,
           # scopes and mappers (one helper), an optional ladder binding and an authn OIDCConfig valid against authn-crds 0.63.0; every refusal fires.
           python3 hack/check-public-clients.py

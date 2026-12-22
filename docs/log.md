@@ -21,6 +21,14 @@ timestamp: 2026-11-11T00:00:00Z
 
 **Not changed, and why.** The expired-password required action cannot be cleared by this chart (the KOG treats `requiredActions` as create-only), and the KOG re-sends the current Secret value on every update of the `KeycloakUser` (`applyOn` has only `always` and `create`): both are documented, and a KOG option that sends a credential only when its Secret changed would remove the second.
 
+## Unreleased — `stepUpLadder.realmFlow`: the realm's sign-in flow records levels
+
+**Why.** Keycloak asks for the existing factor before a factor is added or removed when the sign-in flow records levels. With levels in the realm's own flow too, it does so whichever client the person came through.
+
+**What.** `stepUpLadder.realmFlow` (off by default; `docs/realm-flow.md`): a realm browser flow with level 1 (password, the standard "Conditional 2FA") and level 2 last (code or key), bound by `KeycloakRealmFlowBinding` with a `waitFor` computed from the rendered tree; the portal's flow as a new `<flowAlias>-levels` flow with the same level 2; the unused credential actions disabled; `stepUpLadder.realmFlowSecurityKeys` (off by default) enables `webauthn-register` once every client of the old step-up flow is bound to the new one (`hack/check-old-flow-clients.py` counts them). A later release removes the old flow, so a client created from an old template fails visibly instead of going on without protection.
+
+**Upgrading.** Off, the render is byte-identical to the previous release (`hack/check-realm-flow.py`). On needs a keycloak-config-kog that serves `KeycloakRealmFlowBinding` with `spec.waitFor`.
+
 ## Unreleased — `resetCredentials`: the "Forgot password?" mail sets a new password only
 
 **Why.** Keycloak's standard "Forgot password?" flow (the built-in flow `reset credentials`) lets the emailed link also reset or add a code app (the step `Reset OTP`) and sign the person in. Some installations want the mail to do one thing: set a new password, after which the person signs in with it and with their existing code app. Measured on Keycloak 26.8.3 (`hack/e2e/reset-password.sh`).
