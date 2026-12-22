@@ -148,6 +148,13 @@ user. A program cannot answer, so **the render does not promise a password that 
 - **The window.** The Secret changes a moment before Keycloak holds the new password. Measured on Keycloak 26.8.3: the Secret 2 s after the `helm upgrade`,
   Keycloak accepting it 3 s after (the KOG's first request can carry the stale value and is refused by the history policy, and its retry a second later
   succeeds). Through `rotateEvery` the window is up to one KOG poll (3 minutes). A consumer that gets a refusal reads the Secret again and retries.
+- **The window with `rotateEvery`, and the lockout.** The Secret changes first and Keycloak holds the new password at the KOG's next poll: 45 s later in the one measured
+  rotation (the poll is 3 minutes, so up to 3 minutes). In that window the Secret's password is refused (400) and the previous one still works. A consumer should re-read
+  the Secret and retry for up to 5 minutes. Every refused attempt counts as a failed sign-in: if `realm.bruteForce` is enabled (it is not by default), a check that
+  tries every M minutes fails up to ceil(3/M) times per rotation (4 times at one try a minute), so keep `failureFactor` above that, or let the consumer retry once a minute
+  at most and stop after the second refusal. This is a bound from the poll interval, not a measured lockout. The window of a `generation` raise is a few seconds (measured 0 to 1 s).
+- **An open session survives a rotation.** Measured: a refresh token obtained with the old password still refreshes after the KOG sets the new one (HTTP 200); Keycloak's admin
+  password reset does not end sessions. Access tokens were not conclusive (the probe client's token gave 403 at the userinfo endpoint), so a consumer should not rely on them.
 - **Rotate before expiry, not after.** A sign-in attempted *after* the password expired makes Keycloak add the required action `UPDATE_PASSWORD` to the
   account. Raising `generation` then sets the new password but the account still answers "Account is not fully set up" until that required action is
   removed (the KOG treats `requiredActions` as create-only, so this chart cannot remove it; use the admin console or API). Raising `generation` after the expiry
