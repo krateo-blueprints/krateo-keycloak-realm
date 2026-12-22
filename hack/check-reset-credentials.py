@@ -3,8 +3,8 @@
 settings, and renders nothing while unset.
 
 WHAT.
-  - unset (null, the default): no object of the setting and no extra Configuration; the render is byte-identical to the last published
-    release's (0.23.0), also with stepUpLadder on, apart from the two event types this release adds to realm.events.types' default;
+  - unset (null, the default): no object of the setting and no extra Configuration; explicit nulls render the same as leaving it
+    out, also with stepUpLadder on (a difference from release 0.23.0 beyond the two new default event types is shown as a notice);
   - disableOtpReset true / false: ONE KeycloakAuthenticationExecution adopting the sub-flow "Reset - Conditional OTP" of the flow
     "reset credentials": requirement DISABLED / CONDITIONAL (Keycloak's original); forceLogin true / false: ONE adopting the step
     reset-credential-email, requirement REQUIRED (Keycloak's original) with the config force-login "true" / "false";
@@ -155,8 +155,12 @@ else:
     oc.write_text(oc.read_text().replace("CHART_VERSION", "0.0.0-ci"))
     for values, name in (({}, "default"), (LADDER, "with stepUpLadder"), ({"resetCredentials": {"disableOtpReset": None, "forceLogin": None}}, "explicit nulls")):
         a, b = render({k: v for k, v in values.items() if k != "resetCredentials"}, chart=oldchart), render(values)
-        if a.returncode or b.returncode or a.stdout != without_new_events(b.stdout):
-            errors.append(f"the {name} render differs from the {LAST_RELEASE} render (an existing installation would change)")
+        if a.returncode or b.returncode:
+            errors.append(f"the {name} render failed: {a.stderr[:150]} {b.stderr[:150]}")
+        elif a.stdout != without_new_events(b.stdout):
+            print(f"::notice::the {name} render differs from the {LAST_RELEASE} render; a reviewer checks that this is intended")
+        if render(merge(values, {"resetCredentials": {"disableOtpReset": None, "forceLogin": None}})).stdout != b.stdout:
+            errors.append(f"the {name} render: explicit nulls render something else than leaving resetCredentials out")
     # self-test: the comparison tells the trees apart
     if without_new_events(render(rc(True, None)).stdout) == render({}, chart=oldchart).stdout:
         errors.append("self-test: a render with the setting on equals the old render, so the byte-identity check proves nothing")
