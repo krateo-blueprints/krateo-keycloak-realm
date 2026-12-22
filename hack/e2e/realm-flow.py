@@ -364,18 +364,25 @@ def shot(br, name):
     except Exception: pass
 
 
+def dump_amr(client):
+    """After a red amr row: the client's mappers and the reference configs of the live flows, so that the row explains itself."""
+    try:
+        c = api("GET", "/clients?clientId=" + client)[0]
+        say("DUMP client %s mappers: %s" % (client, [(m["name"], m["protocolMapper"]) for m in c.get("protocolMappers") or []]))
+        for f in api("GET", "/authentication/flows"):
+            if not f["alias"].endswith("-levels") and "-pbl-" not in f["alias"]: continue
+            for e in api("GET", "/authentication/flows/%s/executions" % urllib.parse.quote(f["alias"])):
+                if e.get("authenticationConfig"):
+                    cfg = api("GET", "/authentication/config/" + e["authenticationConfig"])
+                    say("DUMP %s | %s | %s | %s" % (f["alias"], e.get("providerId") or e.get("displayName"), cfg["alias"], cfg["config"].get("default.reference.value")))
+    except Exception as x:
+        say("DUMP failed: %s" % str(x)[:120])
+
+
 def cmd_sf(phase):
     """secondFactor rows: phase off | amr | oidc | on (the state of the three switches); fresh people in every row, members of the group `admins` where named."""
     listen()
     gid = api("GET", "/group-by-path/admins")["id"]
-    # rf-app is this run's own client, not one the chart owns (the chart puts the amr mapper on the clients it renders an OIDCConfig for): it gets the
-    # mapper from the run, as a deployer's own client would, while the amr switch is on, and loses it when the switch is backed out.
-    app = api("GET", "/clients?clientId=" + APPC)[0]
-    have = [m for m in app.get("protocolMappers") or [] if m["protocolMapper"] == "oidc-amr-mapper"]
-    if phase in ("amr", "oidc", "on") and not have:
-        api("POST", "/clients/%s/protocol-mappers/models" % app["id"], {"name": "amr", "protocol": "openid-connect", "protocolMapper": "oidc-amr-mapper", "config": {"id.token.claim": "true", "access.token.claim": "true", "introspection.token.claim": "true"}})
-    if phase == "off":
-        for m in have: api("DELETE", "/clients/%s/protocol-mappers/models/%s" % (app["id"], m["id"]))
     if not api("GET", "/clients?clientId=sf-direct"):
         api("POST", "/clients", {"clientId": "sf-direct", "enabled": True, "publicClient": True, "standardFlowEnabled": False, "directAccessGrantsEnabled": True})
     def person(app, member):
@@ -394,10 +401,11 @@ def cmd_sf(phase):
                 who = "member" if member else "other person"
                 # with a code app
                 u = person(True, member); br = Browser(p); tr, tok = go(br, client, {}, u); br.close()
-                a = amr_of(tok); need_code = "CODE" in tr
+                a = amr_of(tok); ncode = list(tr).count("CODE"); need_code = ncode > 0
                 ok = bool(tok) and (("pwd" in a and ("otp" in a) == need_code) if amr_on else "otp" not in a)
                 want_code = (client == APPC) or (phase == "on" and member)
-                verdict(ok and need_code == want_code, "%s with a code app through %s (%s): amr %s, code %s" % (who, client, phase, a, "asked" if need_code else "not asked"), str(tr))
+                verdict(ok and need_code == want_code and ncode <= 1, "%s with a code app through %s (%s): amr %s, code %s" % (who, client, phase, a, ("asked %d time(s)" % ncode) if need_code else "not asked"), str(tr))
+                if not ok: dump_amr(client)
                 if tok:
                     gc = jwt(tok["id_token"]).get("groups") or []
                     verdict(gc == (["admins"] if member else []), "%s through %s (%s): the groups claim is %s, the same in every state" % (who, client, phase, gc))
@@ -406,6 +414,7 @@ def cmd_sf(phase):
                 a = amr_of(tok); setup = "SET-UP-APP" in tr
                 want_setup = phase == "on" and member
                 verdict(bool(tok) and setup == want_setup and (("pwd" in a) if amr_on else True), "%s with no factor through %s (%s): %s, amr %s" % (who, client, phase, "set-up offered" if setup else "password only", a), str(tr))
+                if bool(tok) and amr_on and "pwd" not in a: dump_amr(client)
         # removal stays protected in every state: with a password-only session the REST removal of a code app is refused (403), through the account console and the portal
         for client in ("account-console", PORTAL):
             u = person(True, phase == "on"); br = Browser(p); go(br, PORTAL, {}, u, nocode=True)
@@ -419,6 +428,16 @@ def cmd_sf(phase):
         # the direct grant flow: members are refused with the second factor on, everybody else as before
         u = person(False, True); c1 = direct(u); u = person(False, False); c2 = direct(u)
         verdict((c1 != 200) == (phase == "on") and c2 == 200, "direct grant (%s): member %s, other person %s" % (phase, c1, c2))
+    # what each switch put into Keycloak is gone when it is backed out: the reference values on the steps (switch 1), the direct grant and post broker login flows (switch 3)
+    flows = [f["alias"] for f in api("GET", "/authentication/flows")]
+    refs = 0
+    for a in flows:
+        if not a.endswith("-levels"): continue
+        for e in api("GET", "/authentication/flows/%s/executions" % urllib.parse.quote(a)):
+            if e.get("authenticationConfig") and api("GET", "/authentication/config/" + e["authenticationConfig"])["config"].get("default.reference.value"): refs += 1
+    verdict((refs > 0) == amr_on, "reference values on the steps (%s): %d" % (phase, refs))
+    own = [a for a in flows if a.endswith("-direct") or "-pbl-" in a]
+    verdict(bool(own) == (phase == "on"), "direct grant and post broker login flows (%s): %s" % (phase, own))
     return FAILS
 
 

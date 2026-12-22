@@ -204,14 +204,20 @@ def groups_mappers(ds):
 
 
 def block_deleted(ds, label):
-    """The steps of the block (and the not-member condition of the ordinary two-factor step) are deleted in Keycloak when they leave the render, whatever
-    deletionPolicy says; every other step follows deletionPolicy (orphan by default)."""
+    """What exists only with the block is deleted in Keycloak when it leaves the render, whatever deletionPolicy says: the block's steps, the not-member condition
+    of the ordinary two-factor step, and the direct grant and post broker login flows with their steps. Every other step follows deletionPolicy (orphan by default)."""
     import re
     for d in ds:
-        if d["kind"] != "KeycloakAuthenticationExecution" or d["spec"]["flowAlias"].endswith("-direct") or "-pbl-" in d["spec"]["flowAlias"]:
-            continue
         n = d["metadata"]["name"]
-        want = "delete" if re.search(r"-(block|2fa-grp|b-(have|setup))", n) else "orphan"
+        if d["kind"] == "KeycloakAuthenticationFlow":
+            a = d["spec"]["alias"]
+            want = "delete" if a.endswith("-direct") or "-pbl-" in a else "orphan"
+        elif d["kind"] == "KeycloakAuthenticationExecution":
+            fa = d["spec"]["flowAlias"]
+            own = fa.endswith("-direct") or "-direct-" in fa or "-pbl-" in fa
+            want = "delete" if own or re.search(r"-(block|2fa-grp|b-(have|setup))", n) else "orphan"
+        else:
+            continue
         got = (d["metadata"].get("annotations") or {}).get("krateo.io/deletion-policy")
         if got != want:
             errors.append(f"{label}: {n}: deletion policy {got}, expected {want}")

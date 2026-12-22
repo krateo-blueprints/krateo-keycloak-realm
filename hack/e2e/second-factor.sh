@@ -264,6 +264,10 @@ publicClients:
   - clientId: $APPC
     redirectUris:
       - $CALLBACK
+    oidcConfig:
+      enabled: true
+      name: $APPC
+      redirectURI: $CALLBACK
 groups:
   - name: admins
 oidcConfig:
@@ -351,6 +355,8 @@ roll() { # roll LABEL AMR OIDC SF PHASE : upgrade while sign-ins run, wait for e
   [ "$OF" = 0 ] && pass "sign-ins around the switch ($1): 0 failures outside the window, none that died in the script ($(wc -l < $L | tr -d ' ') in all)" || fail "sign-ins around the switch ($1): $OF failures outside the window or in the script"
   # inside the window: refused sign-ins (no token: they fail closed) are listed, with the first and the last second and what the person saw
   awk -v a=$T0 -v b=$T1 '$1>=a && $1<=b && $4=="FAIL"{n++; if(!f)f=$1; l=$1; $1=""; $4=""; k[substr($0,1,90)]++} END{if(n){printf "INFO  in the window (%s to %s): %d refused sign-ins, no token, from %s to %s\n", a, b, n, f, l; for(x in k) printf "INFO    %d x %s\n", k[x], x} else printf "INFO  in the window (%s to %s): no refused sign-in\n", a, b}' $L
+  local RW; RW=$(awk -v a=$T0 -v b=$T1 '$1>=a && $1<=b && $4=="FAIL"' $L | wc -l | tr -d ' ')
+  [ "$RW" = 0 ] && pass "no refused sign-in in the window of the switch ($1)" || fail "$RW refused sign-ins in the window of the switch ($1)"
   # a member's token with no code asked, outside the window, is a FAIL: before the window by the state before, after it by the state this step set
   local V; V=$(awk -v a=$T0 -v b=$T1 -v prev=$PREV_SF -v now=$4 '$3=="member" && $4=="OK" && index($0,"CODE")==0 { if ($1<a && prev=="true") v++; if ($1>b && now=="true") v++ } END{print v+0}' $L)
   [ "$V" = 0 ] && pass "no member got a token without the second factor outside the window ($1)" || fail "$V member sign-ins got a token without the second factor outside the window ($1)"

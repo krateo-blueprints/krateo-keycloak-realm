@@ -10,7 +10,7 @@
 # portal's flow, which realmflow.yaml renders (one realm browser binding, one step list); this file renders the other ways in:
 # the direct grant flow (refused for members, with its own binding of type directGrant), and a post broker login flow per identity provider.
 {{- /* the direct grant flow: members are refused, the others as before */}}
-{{- include "kr.lvFlow" (dict "root" . "v" $v "p" $p "name" "direct" "alias" $D "description" "Direct grant: refused for members of the configured groups") }}
+{{- include "kr.lvFlow" (dict "root" . "v" $v "p" $p "name" "direct" "alias" $D "description" "Direct grant: refused for members of the configured groups" "del" true) }}
 {{- $dg := list }}
 {{- $dg = append $dg (dict "n" "d-user" "flow" $D "provider" "direct-grant-validate-username" "req" "REQUIRED" "prio" 10) }}
 {{- $dg = append $dg (dict "n" "d-pwd" "flow" $D "provider" "direct-grant-validate-password" "req" "REQUIRED" "prio" 20) }}
@@ -21,6 +21,7 @@
 {{- $dg = append $dg (dict "n" "d-otp-conf" "flow" (printf "%s-otp" $D) "provider" "conditional-user-configured" "req" "REQUIRED" "prio" 10) }}
 {{- $dg = append $dg (dict "n" "d-otp-form" "flow" (printf "%s-otp" $D) "provider" "direct-grant-validate-otp" "req" "REQUIRED" "prio" 20) }}
 {{- range $st := $dg }}
+{{- $_ := set $st "del" true }}
 {{- include "kr.lvExec" (dict "root" $ "v" $v "p" $p "step" $st) }}
 {{- end }}
 {{- /* a post broker login flow per identity provider */}}
@@ -34,7 +35,7 @@
 {{- if $u }}
 {{- $extra = append $extra (dict "n" "notconf" "provider" "conditional-user-attribute" "config" (dict "attribute_name" $attr "attribute_expected_value" (include "kr.sfAccepted" $u.acceptedValues) "regex" "true" "not" "true")) }}
 {{- end }}
-{{- include "kr.lvFlow" (dict "root" $ "v" $v "p" $p "name" (printf "%s-pbl" $t) "alias" $pf "description" (printf "Post broker login of %s: the second factor, skipped only when the provider confirmed one" $ip.alias)) }}
+{{- include "kr.lvFlow" (dict "root" $ "v" $v "p" $p "name" (printf "%s-pbl" $t) "alias" $pf "description" (printf "Post broker login of %s: the second factor, skipped only when the provider confirmed one" $ip.alias) "del" true) }}
 {{- $steps := list (dict "n" (printf "%s-allow" $t) "flow" $pf "provider" "allow-access-authenticator" "req" "REQUIRED" "prio" 10) }}
 {{- $steps = concat $steps (include "kr.sfBlock" (dict "v" $v "flow" $pf "t" $t "prio" 20 "age" $age "extra" $extra) | fromJsonArray) }}
 {{- if $u }}
@@ -46,6 +47,7 @@
 {{- $steps = append $steps (dict "n" (printf "%s-conf-ref" $t) "flow" $c "provider" "allow-access-authenticator" "req" "REQUIRED" "prio" 30 "config" (include "kr.sfRef" (dict "value" "upstream_mfa" "age" $age) | fromJson)) }}
 {{- end }}
 {{- range $st := $steps }}
+{{- $_ := set $st "del" true }}
 {{- include "kr.lvExec" (dict "root" $ "v" $v "p" $p "step" $st) }}
 {{- end }}
 {{- if $u }}

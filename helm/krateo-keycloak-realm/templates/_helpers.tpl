@@ -1589,7 +1589,7 @@ spec:
   {{- end }}
 {{- end -}}
 
-{{- /* One authentication flow object. Args: root, v, p, name, alias, description. */ -}}
+{{- /* One authentication flow object. Args: root, v, p, name, alias, description, del (optional: deletion-policy delete whatever deletionPolicy says). */ -}}
 {{- define "kr.lvFlow" -}}
 {{ "\n" }}---
 apiVersion: {{ .v.resourceGroup }}/v1
@@ -1600,7 +1600,11 @@ metadata:
   labels:
     {{- include "kr.labels" .root | nindent 4 }}
   annotations:
+    {{- if .del }}
+    krateo.io/deletion-policy: delete
+    {{- else }}
     {{- include "kr.deletionPolicy" .root | nindent 4 }}
+    {{- end }}
 spec:
   {{- include "kr.configurationRef" .root | nindent 2 }}
   realm: {{ .v.realm.name | quote }}
