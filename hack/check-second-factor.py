@@ -290,7 +290,8 @@ def main():
             sys.exit(f"::error::self-test render failed: {pm.stderr[:300]}")
         before = len(errors)
         pd = [d for d in yaml.safe_load_all(pm.stdout) if d]
-        check(pd)
+        if on:
+            check(pd)
         amr_mappers(pd, on, label)
         caught = len(errors) > before
         del errors[before:]
