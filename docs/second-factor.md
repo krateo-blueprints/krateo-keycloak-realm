@@ -50,3 +50,11 @@ Every step that proves a factor carries `default.reference.value` and `default.r
 ## Every Keycloak update
 
 The silent `upstream_mfa` step puts a configuration on `allow-access-authenticator`, which Keycloak documents as not configurable (the factory says so); it is honoured on 26.8.3. The end-to-end arm takes the Keycloak image as an input and **fails loudly** if a Keycloak stops honouring it (the `upstream_mfa` value would no longer appear in `amr`). Run it with the new image at every Keycloak update.
+
+## What people notice while a switch is rolled
+
+Each switch changes the live flows step by step (the provider writes one step after the other, each new step is created switched off and then set). The end-to-end run signs people in during every switch and prints what it saw in the window of the upgrade:
+
+* Sign-ins that are refused (no token, an ordinary "Invalid username or password" page) are possible for a few seconds only where a step of the live flow is being created or changed. Priorities of existing steps are never changed by a switch (the block sits at 25, between the password step at 20 and the ordinary two-factor step at 30), because the provider cannot change a priority in place and would delete and create the sub-flow with its steps, which refused sign-ins for about fifteen seconds in the measurement.
+* While the block is being built, a member can still get a token without a code (the previous state); while it is being removed, a member may no longer be asked. Outside the window of a switch, a member's token without the code is a failure of the run, and so is any refused sign-in or any sign-in that fails in the script itself.
+

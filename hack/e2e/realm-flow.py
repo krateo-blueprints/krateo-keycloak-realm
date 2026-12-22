@@ -435,18 +435,24 @@ def cmd_keycheck(client):
     return FAILS
 
 
-def cmd_loop(stop, log):
+def cmd_loop(stop, log, members=""):
+    """Sign-ins until STOP exists. Each line: time client who(app|none|member) OK|FAIL trace. With MEMBERS the loop also signs in a member of the group
+    `admins` (who = member) through the portal, which is where a second factor is or is not asked of a member."""
     listen(); n = 0
+    gid = api("GET", "/group-by-path/admins")["id"] if members else None
+    plan = [(PORTAL, "app"), (APPC, "app"), (PORTAL, "none"), (APPC, "none")] + ([(PORTAL, "member")] if members else [])
     with sync_playwright() as p, open(log, "a") as lf:
         while not os.path.exists(stop):
-            for client, app in ((PORTAL, True), (APPC, True), (PORTAL, False), (APPC, False)):
+            for client, who in plan:
                 if os.path.exists(stop): break
                 n += 1; u = None
                 try:
-                    u = fresh(app); br = Browser(p); t0 = time.time(); tr, tok = go(br, client, {}, u); br.close()
-                    lf.write("%s %s %s %s %s\n" % (time.strftime("%H:%M:%S", time.gmtime(t0)), client, "app" if app else "none", "OK" if tok else "FAIL", ",".join(tr)[:80])); lf.flush()
+                    u = fresh(who != "none")
+                    if who == "member": api("PUT", "/users/%s/groups/%s" % (uid(u), gid))
+                    br = Browser(p); t0 = time.time(); tr, tok = go(br, client, {}, u); br.close()
+                    lf.write("%s %s %s %s %s\n" % (time.strftime("%H:%M:%S", time.gmtime(t0)), client, who, "OK" if tok else "FAIL", ",".join(tr)[:80])); lf.flush()
                 except Exception as e:
-                    lf.write("%s %s %s ERROR %s\n" % (time.strftime("%H:%M:%S", time.gmtime()), client, "app" if app else "none", str(e)[:80])); lf.flush()
+                    lf.write("%s %s %s ERROR %s\n" % (time.strftime("%H:%M:%S", time.gmtime()), client, who, str(e)[:80])); lf.flush()
 
 
 def cmd_session(what):
@@ -477,7 +483,7 @@ def main():
     elif c == "rows": sys.exit(rows(sys.argv[2]))
     elif c == "sf": sys.exit(cmd_sf(sys.argv[2]))
     elif c == "keycheck": sys.exit(cmd_keycheck(sys.argv[2]))
-    elif c == "loop": cmd_loop(sys.argv[2], sys.argv[3])
+    elif c == "loop": cmd_loop(*sys.argv[2:5])
     elif c == "session": cmd_session(sys.argv[2]); sys.exit(FAILS)
     else: sys.exit("unknown command")
 

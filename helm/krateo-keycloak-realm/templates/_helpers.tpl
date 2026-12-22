@@ -1505,12 +1505,13 @@ Args: flow (alias), t (name prefix), ordinary (bool). Returns a JSON list of ste
 {{- $pwd := dict "n" (printf "%s-pwd" $t) "flow" (printf "%s-loa1" $F) "provider" "auth-username-password-form" "req" "REQUIRED" "prio" 20 -}}
 {{- if $age -}}{{- $_ := set $pwd "config" (include "kr.sfRef" (dict "value" "pwd" "age" $age) | fromJson) -}}{{- end -}}
 {{- $s = append $s $pwd -}}
+{{- /* the block sits at priority 25, between the password step (20) and the ordinary two-factor step (30), which keeps its priority: a priority cannot be changed on a step, the provider would delete the sub-flow and create it again with its children, and sign-ins in that time fail */ -}}
 {{- if $sf.block -}}
-{{- $s = concat $s (include "kr.sfBlock" (dict "v" $sf.v "flow" (printf "%s-loa1" $F) "t" $t "prio" 30 "age" $age) | fromJsonArray) -}}
+{{- $s = concat $s (include "kr.sfBlock" (dict "v" $sf.v "flow" (printf "%s-loa1" $F) "t" $t "prio" 25 "age" $age) | fromJsonArray) -}}
 {{- end -}}
 {{- if .ordinary -}}
 {{- $c := printf "%s-loa1-2fa" $F -}}
-{{- $s = append $s (dict "n" (printf "%s-2fa" $t) "flow" (printf "%s-loa1" $F) "sub" $c "req" "CONDITIONAL" "prio" (ternary 40 30 (default false $sf.block))) -}}
+{{- $s = append $s (dict "n" (printf "%s-2fa" $t) "flow" (printf "%s-loa1" $F) "sub" $c "req" "CONDITIONAL" "prio" 30) -}}
 {{- if $sf.block -}}
 {{- $s = append $s (dict "n" (printf "%s-2fa-grp" $t) "flow" $c "provider" "conditional-user-attribute" "req" "REQUIRED" "prio" 5 "del" true "config" (include "kr.sfGroupCond" (dict "v" $sf.v "not" true) | fromJson)) -}}
 {{- end -}}

@@ -335,17 +335,27 @@ kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.
 kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.client-id}' | base64 -d > $WK/boot-id
 kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.client-secret}' | base64 -d > $WK/boot-secret; chmod 600 $WK/boot-secret
 
+PREV_SF=false
 roll() { # roll LABEL AMR OIDC SF PHASE : upgrade while sign-ins run, wait for every object, then the rows of that state
   step "$1"
   rm -f $WK/stop; : > $OUT/loop-$5.log
-  py loop $WK/stop $OUT/loop-$5.log > $OUT/loop-$5.out 2>&1 & local LP=$!
+  py loop $WK/stop $OUT/loop-$5.log members > $OUT/loop-$5.out 2>&1 & local LP=$!
   sleep 30; local T0; T0=$(date -u +%H:%M:%S)
   rel upgrade "$2" "$3" "$4" && pass "upgrade: $1" || { fail "upgrade: $1"; tail -8 $WK/rel.log; }
   settle && pass "every object of the release is Ready" || fail "objects not Ready after: $1"
   local T1; T1=$(date -u +%H:%M:%S); sleep 30; touch $WK/stop; wait $LP 2>/dev/null
   awk -v a=$T0 -v b=$T1 '{w=($1>=a && $1<=b)?"in-window":"outside"; r=($4=="OK")?"ok":"fail"; n[w" "r]++} END{for(k in n) print "count", k, n[k]+0}' $OUT/loop-$5.log
-  local OF; OF=$(awk -v a=$T0 -v b=$T1 '!($1>=a && $1<=b) && $4!="OK"' $OUT/loop-$5.log | wc -l | tr -d ' ')
-  [ "$OF" = 0 ] && pass "sign-ins around the switch ($1): 0 failures outside the window ($(wc -l < $OUT/loop-$5.log | tr -d ' ') in all)" || fail "sign-ins around the switch ($1): $OF failures outside the window"
+  local L=$OUT/loop-$5.log
+  # a failure outside the window, or a sign-in that died in the script itself (ERROR) anywhere, is a FAIL
+  local OF; OF=$(awk -v a=$T0 -v b=$T1 '($4=="ERROR") || (!($1>=a && $1<=b) && $4!="OK")' $L | wc -l | tr -d ' ')
+  [ "$OF" = 0 ] && pass "sign-ins around the switch ($1): 0 failures outside the window, none that died in the script ($(wc -l < $L | tr -d ' ') in all)" || fail "sign-ins around the switch ($1): $OF failures outside the window or in the script"
+  # inside the window: refused sign-ins (no token: they fail closed) are listed, with the first and the last second and what the person saw
+  awk -v a=$T0 -v b=$T1 '$1>=a && $1<=b && $4=="FAIL"{n++; if(!f)f=$1; l=$1; $1=""; $4=""; k[substr($0,1,90)]++} END{if(n){printf "INFO  in the window (%s to %s): %d refused sign-ins, no token, from %s to %s\n", a, b, n, f, l; for(x in k) printf "INFO    %d x %s\n", k[x], x} else printf "INFO  in the window (%s to %s): no refused sign-in\n", a, b}' $L
+  # a member's token with no code asked, outside the window, is a FAIL: before the window by the state before, after it by the state this step set
+  local V; V=$(awk -v a=$T0 -v b=$T1 -v prev=$PREV_SF -v now=$4 '$3=="member" && $4=="OK" && index($0,"CODE")==0 { if ($1<a && prev=="true") v++; if ($1>b && now=="true") v++ } END{print v+0}' $L)
+  [ "$V" = 0 ] && pass "no member got a token without the second factor outside the window ($1)" || fail "$V member sign-ins got a token without the second factor outside the window ($1)"
+  awk -v a=$T0 -v b=$T1 '$3=="member" && $4=="OK" && index($0,"CODE")==0 && $1>=a && $1<=b{n++} END{print "INFO  in the window: " n+0 " member sign-ins got a token without a code (the block was not in place yet or no longer)"}' $L
+  PREV_SF=$4
   srows "$5"
 }
 

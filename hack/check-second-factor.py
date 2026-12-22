@@ -253,6 +253,12 @@ def main():
         if [m["value"] for m in o["spec"]["secondFactor"]["methods"]] != ["pwd", "otp"]:
             errors.append(f"keys off: methods {o['spec']['secondFactor']['methods']} (pop only with realmFlowSecurityKeys)")
     ds = docs(ON)
+    # a step that exists with the block off keeps its priority with the block on (a priority cannot be changed in place: the provider would delete and create the sub-flow)
+    pr = lambda x: {d["metadata"]["name"]: d["spec"].get("priority") for d in x if d["kind"] == "KeycloakAuthenticationExecution"}
+    p2, p3 = pr(l2), pr(ds)
+    for k in sorted(set(p2) & set(p3)):
+        if p2[k] != p3[k]:
+            errors.append(f"switch 3 changes the priority of {k}: {p2[k]} -> {p3[k]}")
     byk = check(ds)
     if len(byk["OIDCConfig"]) < 1:
         errors.append("no OIDCConfig rendered")
