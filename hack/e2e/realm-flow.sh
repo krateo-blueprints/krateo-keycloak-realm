@@ -401,7 +401,8 @@ kc -n $NS patch keycloakclientflowbinding rf-other-old --type merge -p '{"spec":
 # Ready carries no observedGeneration, so it cannot tell that the patch was applied: read the database until it shows the new binding, and say how long that took
 T_REB=$SECONDS
 for _ in $(seq 1 24); do CO=$(clients_on_flow krateo-portal-stepup); NEW=$(clients_on_flow krateo-portal-stepup-levels); [ -z "$CO" ] && case " $NEW" in *" rf-other "*) break;; esac; sleep 5; done
-echo "INFO  the database showed the rebinding $((SECONDS - T_REB)) s after the patch (the binding object stays Ready through an update: its conditions carry no observedGeneration)"
+W_REB=$((SECONDS - T_REB)); [ "$W_REB" -le 60 ] && pass "the database showed the rebinding within 60 s of the patch ($W_REB s)" || fail "the database showed the rebinding only $W_REB s after the patch"
+echo "INFO  the database showed the rebinding $W_REB s after the patch (the binding object stays Ready through an update: its conditions carry no observedGeneration)"
 [ -z "$CO" ] && case " $NEW" in *" rf-other "*) true;; *) false;; esac && [ ! -s $WK/dbq.err ] && pass "database: after the rebinding no client is bound to the old flow; the new flow holds: $NEW" || fail "database: clients bound to the old flow after the rebinding: '$CO' ($(tail -1 $WK/dbq.err))"
 rel upgrade "$CHARTTGZ" true true && pass "after rebinding to the new flow the chart renders with realmFlowSecurityKeys" || { fail "keys render after rebinding"; tail -5 $WK/rel.log; }
 sleep 30
