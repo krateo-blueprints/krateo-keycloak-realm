@@ -335,10 +335,17 @@ kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.
 kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.client-id}' | base64 -d > $WK/boot-id
 kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.client-secret}' | base64 -d > $WK/boot-secret; chmod 600 $WK/boot-secret
 
-roll() { # roll LABEL AMR OIDC SF PHASE : upgrade, wait for every object, then the rows of that state
+roll() { # roll LABEL AMR OIDC SF PHASE : upgrade while sign-ins run, wait for every object, then the rows of that state
   step "$1"
-  rel upgrade "$2" "$3" "$4" && pass "upgrade: $1" || { fail "upgrade: $1"; tail -8 $WK/rel.log; return 1; }
+  rm -f $WK/stop; : > $OUT/loop-$5.log
+  py loop $WK/stop $OUT/loop-$5.log > $OUT/loop-$5.out 2>&1 & local LP=$!
+  sleep 30; local T0; T0=$(date -u +%H:%M:%S)
+  rel upgrade "$2" "$3" "$4" && pass "upgrade: $1" || { fail "upgrade: $1"; tail -8 $WK/rel.log; }
   settle && pass "every object of the release is Ready" || fail "objects not Ready after: $1"
+  local T1; T1=$(date -u +%H:%M:%S); sleep 30; touch $WK/stop; wait $LP 2>/dev/null
+  awk -v a=$T0 -v b=$T1 '{w=($1>=a && $1<=b)?"in-window":"outside"; r=($4=="OK")?"ok":"fail"; n[w" "r]++} END{for(k in n) print "count", k, n[k]+0}' $OUT/loop-$5.log
+  local OF; OF=$(awk -v a=$T0 -v b=$T1 '!($1>=a && $1<=b) && $4!="OK"' $OUT/loop-$5.log | wc -l | tr -d ' ')
+  [ "$OF" = 0 ] && pass "sign-ins around the switch ($1): 0 failures outside the window ($(wc -l < $OUT/loop-$5.log | tr -d ' ') in all)" || fail "sign-ins around the switch ($1): $OF failures outside the window"
   srows "$5"
 }
 
