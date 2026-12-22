@@ -266,8 +266,6 @@ publicClients:
       - $CALLBACK
 oidcConfig:
   enabled: false
-stepUpLadder:
-  enabled: true
 users:
   - username: pa-one
     firstName: Anna
@@ -284,6 +282,8 @@ users:
     lastName: One
     email: pb-one@example.test
     emailVerified: true
+stepUpLadder:
+  enabled: true
 YAML
   [ "$1" = true ] && printf '  realmFlow: true\n'
   [ "$2" = true ] && printf '  realmFlowSecurityKeys: true\n'
