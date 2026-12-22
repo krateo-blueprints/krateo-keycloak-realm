@@ -36,3 +36,7 @@ With `realmFlowSecurityKeys` the render also refuses, naming them, while a `Keyc
 ## Upgrading from a release without it
 
 Set `stepUpLadder.realmFlow: true`. Needs a keycloak-config-kog that serves `KeycloakRealmFlowBinding` with `spec.waitFor`, checked at render. Setting it back to `false` removes the realm binding (the realm gets Keycloak's own flow back), binds the portal clients to the previous flow again, and removes the new flows (with the delete policy). The required actions this release disabled stay as they are (nothing is rendered when it is off, so the chart cannot undo them): enable them in the admin console, or with a `KeycloakRequiredAction` that sets `enabled: true`.
+
+## End-to-end
+
+`hack/e2e/realm-flow.sh` (workflow `e2e-realm-flow`) runs it on kind with real browser sign-ins, starting from the published 0.22.0 and from main: the factor changes asked for the existing factor through the account console, a plain client and the portal; REST removals refused; plain sign-ins unchanged; the switch and the switch back while sign-ins run (failures outside the switch window are counted separately); sessions open before the switch; a second client bound to the old flow by its own binding object; security keys off, refused while that binding exists, and on after it is rebound. `keycloak-config-kog` is packaged from a git ref (`KOG_REF`) until the release that carries `waitFor` on both binding kinds is published.
