@@ -325,6 +325,8 @@ crd_waits() { # both flow binding kinds are served with spec.waitFor
   local k; for k in keycloakclientflowbindings keycloakrealmflowbindings; do
     kc get crd $k.keycloak.ogen.krateo.io -o json 2>/dev/null | jq -e '[.spec.versions[]|select(.served)|(.schema.openAPIV3Schema.properties.spec.properties // {})|has("waitFor")]|any' >/dev/null || return 1
   done; kc get crd keycloakrealmflowbindingconfigurations.keycloak.ogen.krateo.io >/dev/null 2>&1; }
+# one named object: Ready=True for the generation that exists now (observedGeneration), not any binding of the release
+ready_named() { kc -n $NS get keycloakclientflowbinding "$1" -o json | jq -e '.metadata.generation as $g|[.status.conditions[]?|select(.type=="Ready" and .status=="True" and ((.observedGeneration // $g)==$g))]|length==1' >/dev/null 2>&1; }
 ready_binding() { kc -n $NS get keycloakclientflowbinding -o json | jq -e '[.items[]|.status.conditions[]?|select(.type=="Ready")|.status]|length>0 and all(.=="True")' >/dev/null; }
 
 step "1. the base chart ($BASE) with the step-up ladder: Keycloak's own browser flow for the realm, the old ladder for the portal"
@@ -389,7 +391,7 @@ spec:
   type: browser
   flowAlias: krateo-portal-stepup
 YAML
-waitfor 60 ready_binding && pass "the second binding is Ready (old flow)" || fail "second binding not Ready"
+waitfor 60 ready_named rf-other-old && pass "the second binding (rf-other-old) is Ready for its own generation" || fail "second binding not Ready"
 for _ in $(seq 1 24); do CO=$(clients_on_flow krateo-portal-stepup); [ "$CO" = "rf-other " ] && break; sleep 5; done   # the binding object is Ready before the controller has written the binding
 [ "$CO" = "rf-other " ] && pass "database: the clients bound to the old flow: $CO" || fail "database: clients bound to the old flow: '$CO' ($(tail -1 $WK/dbq.err))"
 py keycheck rf-other 2>&1 | tee -a $OUT/keys.log | grep -E '^(PASS|FAIL|INFO)'; FAILS=$((FAILS + $(grep -c '^FAIL' $OUT/keys.log)))
