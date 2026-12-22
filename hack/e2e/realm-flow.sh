@@ -82,7 +82,8 @@ pull oci://ghcr.io/external-secrets/charts/external-secrets $ESOV
 # keycloak-config-kog: the published chart, or (KOG_REF set) packaged from that ref of the public repository (waitFor on both flow binding kinds)
 if [ -n "${KOG_REF:-}" ]; then
   git clone -q https://github.com/krateo-blueprints/keycloak-provider-kog.git $WK/kogsrc && git -C $WK/kogsrc checkout -q "$KOG_REF" || { fail "KOG_REF $KOG_REF"; exit 1; }
-  KOGV=0.0.0-ref; hm package $WK/kogsrc/helm/keycloak-config-kog --version $KOGV -d $WK/pull >/dev/null && echo "keycloak-config-kog from $KOG_REF ($(git -C $WK/kogsrc rev-parse --short HEAD))" | tee -a $OUT/versions.txt
+  KOGV=0.0.0-ref; sed -i.bak "s/CHART_VERSION/$KOGV/g" $WK/kogsrc/helm/keycloak-config-kog/Chart.yaml && rm -f $WK/kogsrc/helm/keycloak-config-kog/Chart.yaml.bak
+  hm package $WK/kogsrc/helm/keycloak-config-kog --version $KOGV -d $WK/pull >/dev/null && echo "keycloak-config-kog from $KOG_REF ($(git -C $WK/kogsrc rev-parse --short HEAD))" | tee -a $OUT/versions.txt
 else
   pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOGV
 fi
