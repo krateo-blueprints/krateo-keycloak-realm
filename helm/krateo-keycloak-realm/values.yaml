@@ -48,6 +48,10 @@ realm:
   # keycloak-config-kog >= 0.20.0, whose KeycloakRealm CRD declares it (an older one prunes it silently).
   loginTheme: ""
   emailTheme: ""
+  # The theme of the account console (where a person manages their own profile and password). "" renders nothing. Needs the
+  # keycloak-config-kog >= 0.28.0, whose KeycloakRealm declares accountTheme; the
+  # render fails, naming it, where the installed CRD does not.
+  accountTheme: ""
   enabled: true
   # Accounts are created only through an administrator-approved joiner flow, never by self-registration.
   registrationAllowed: false

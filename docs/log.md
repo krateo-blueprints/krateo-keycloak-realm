@@ -9,6 +9,13 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — `realm.accountTheme`
+
+**What.** A string value, `""` by default, rendered into the KeycloakRealm as `spec.accountTheme` only when non-empty (same as `loginTheme` and
+`emailTheme`), so Keycloak keeps its own value otherwise. The field exists only in keycloak-config-kog >= 0.28.0; an older CRD would prune it silently, so the render looks the installed CRD up and fails, naming the
+key and the fix. `helm template` cannot look anything up and renders it. The default render is unchanged. `hack/check-realm-themes.py` (lint) proves
+the default, the set value, the refusal where the CRD lacks the field, and that a CRD declaring it passes.
+
 ## Unreleased — `users[].generatedPassword`: a password made in the cluster for an account a program signs in with
 
 **Why.** `users[]` renders no credentials (a person sets a password by mail), but a program's account (a monitoring check that signs in through the browser pages and only reads) has no mailbox and no person.
