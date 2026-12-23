@@ -18,6 +18,15 @@ tags: [authentication, levels, step-up, keycloak]
 
 Rule for the chart: every factor type that a flow accepts at level 2 has a level in **every** flow bound to a client or to the realm, and every enabled credential action has its step at level 2 in every bound flow (`hack/check-realm-flow.py`). That is why the portal's flow accepts a key too.
 
+## People who sign in through an identity provider
+
+A sign-in through a provider of `identityProviders[]` passes by the forms of the flow, so on its own it records no level. A request for level 2 then starts at level 1 and shows a password form, to a person who has no password in this realm. With `realmFlow` every provider therefore names a flow that Keycloak runs after each of its sign-ins (`postBrokerLoginFlowAlias`, alias `<realmFlowAlias>-after-provider`):
+
+* the sign-in at the provider counts as level 1;
+* when the client asked for level 2, "code or key" follows, or the set-up of a code app for a person who has neither. The factor belongs to this realm; what the provider itself may have checked is not looked at.
+
+When the sign-in is older than the client allows (`max_age`), Keycloak shows its sign-in form with the provider's button: the person goes to the provider once more and then gives the code. Nothing is rendered without `realmFlow` or without a provider.
+
 ## Security keys
 
 `stepUpLadder.realmFlowSecurityKeys` (needs `realmFlow`, off by default) enables `webauthn-register`; both flows accept a code or a key at level 2 either way. **Before switching security keys on, every client that uses the old step-up flow has to be bound to the new one**: other charts may bind clients to it by name, and the rule above has to hold for every client. Count them in Keycloak (read-only, prints numbers and client ids only, expected 0):
