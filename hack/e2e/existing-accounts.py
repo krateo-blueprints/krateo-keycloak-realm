@@ -905,7 +905,7 @@ def row_h(c):
 
 def row_i(c):
     """a person who is already signed in with a local account adds the provider on the account page (the required action idp_link)"""
-    if c.arm not in ("K", "R") or c.kind != "oidc":
+    if c.arm not in ("K", "R") or c.kind != "oidc" or OLD:   # accountLinking.selfService: false is documented for Keycloak 26.8 or later
         return
     lp, upn = c.n("i-local"), c.n("i-up")
     down_user_pw(lp, c.mail(lp))
@@ -931,16 +931,6 @@ def row_i(c):
     if tok:
         st, msg = http_status("GET", "%s/realms/%s/account/linked-accounts/%s?redirectUri=%s" % (LOCAL, REALM, c.alias, urllib.parse.quote(ACCOUNT + "/")), {"Authorization": "Bearer " + tok, "Accept": "application/json"})
         fact("%s i: the account REST address that builds a link (the older way) answers" % c.label, "%s %s" % (st, msg[:100]))
-    followed = None
-    if tok and st == 200:
-        # the older way is open on this Keycloak: does following the address it hands out link the provider?
-        try:
-            uri = json.loads(msg)["accountLinkUri"]
-            rl = drive(br, uri, (upn, PW[upn]))
-            followed = snapshot(REALM, lp)["links"]
-            fact("%s i: following the address of the older way ends at %s; links of the local account afterwards" % (c.label, rl.kind), followed)
-        except (ValueError, KeyError, RuntimeError) as ex:
-            fact("%s i: following the address of the older way: %s" % (c.label, ex))
     st2, _ = http_status("GET", "%s/realms/%s/broker/%s/link?client_id=account-console&redirect_uri=%s" % (LOCAL, REALM, c.alias, urllib.parse.quote(ACCOUNT + "/")))
     fact("%s i: the older /broker/%s/link address answers" % (c.label, c.alias), st2)
     if c.arm == "K":
@@ -950,7 +940,7 @@ def row_i(c):
     else:
         passfail("R", "%s i: with accountLinking.selfService false the provider is not linked (links %s)" % (c.label, snap["links"]), snap["links"] == [])
         passfail("R", "%s i: the required action idp_link is disabled in the realm" % c.label, ra.get("idp_link") is False)
-        passfail("R", "%s i: the older addresses are refused too (%s, %s)" % (c.label, st if tok else "-", st2), (not tok or st != 200 or OLD) and st2 != 200 and st2 != 302)
+        passfail("R", "%s i: the older addresses are refused too (%s, %s)" % (c.label, st if tok else "-", st2), (not tok or st != 200) and st2 != 200 and st2 != 302)
         passfail("R", "%s i: control: the person did sign in at the account page" % c.label, r0.kind == "account-return")
         other = c.n("i-ctl")
         oid = down_user(other, c.mail(other))
