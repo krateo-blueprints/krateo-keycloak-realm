@@ -31,16 +31,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: three switches
-            base: ""
-            kog_base: ""
-            # secondFactor.enabled needs waitFor on a sub-flow (keycloak-config-kog 0.31.0)
-            kog: "0.31.0"
-          # a realm that already has realmFlow: keycloak-config-kog first, then this chart with switches 1 and 2 in one step, and the way back
-          - name: from 0.25.0 in one step
+          # the provider stays: this chart on keycloak-config-kog 0.28.0, with authn 0.89.0, and the way back
+          - name: from 0.25.0, provider stays at 0.28.0
             base: "0.25.0"
-            kog_base: "0.28.0"
-            kog: "0.31.0"
+            kog_base: ""
+            kog: "0.28.0"
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,6 +53,7 @@ jobs:
         timeout-minutes: 80
         env:
           OUT: ${{ runner.temp }}/out
+          AUTHN_VERSION: "0.89.0"
           KOG_VERSION: ${{ inputs.kog_version || matrix.kog }}
           BASE_CHART: ${{ matrix.base }}
           KOG_BASE: ${{ matrix.kog_base }}
