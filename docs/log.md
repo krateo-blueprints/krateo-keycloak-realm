@@ -9,6 +9,10 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — `parentClient.baseUrl`: a way back to the portal from Keycloak's pages
+
+New value, empty by default (nothing rendered). With the portal's address in it, Keycloak's error and expired pages offer a link to start again.
+
 ## Unreleased — people from an identity provider reach level 2
 
 **What.** With `stepUpLadder.realmFlow`, every `identityProviders[]` entry gets `postBrokerLoginFlowAlias: <realmFlowAlias>-after-provider`, and that flow is rendered: the sign-in at the provider
