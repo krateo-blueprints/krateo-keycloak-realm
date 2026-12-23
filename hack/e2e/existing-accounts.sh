@@ -254,7 +254,7 @@ kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.
 kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.client-secret}' | base64 -d > $WK/boot-secret
 chmod 600 $WK/boot-id $WK/boot-secret
 pyenv() { # the scenario script's environment, then its arguments
-  env LOCAL=$LOCAL PUBLIC=$KC_PUBLIC_URL UPSTREAM_URL=$UPSTREAM_URL MAIL=http://127.0.0.1:$KC_PORT_MAIL EVENT_TYPES=$EVENT_TYPES_CSV STATE=$WK/state CALLBACK=$CALLBACK REALM=$REALM LADDER=$LADDER KCVER=$KCVER \
+  env LOCAL=$LOCAL PUBLIC=$KC_PUBLIC_URL UPSTREAM_URL=$UPSTREAM_URL MAIL=http://127.0.0.1:$KC_PORT_MAIL EVENT_TYPES=$EVENT_TYPES_CSV OFF="${OFF:-}" STATE=$WK/state CALLBACK=$CALLBACK REALM=$REALM LADDER=$LADDER KCVER=$KCVER \
     BOOT_ID_FILE=$WK/boot-id BOOT_SECRET_FILE=$WK/boot-secret PAGES=$OUT/pages python3 -I -u "$HERE/existing-accounts.py" "$@"
 }
 count_out() { # count_out LABEL: print what a scenario command printed, count its FAIL lines, a missing SUMMARY line is a failure
@@ -283,6 +283,7 @@ prefix_mapper() { # arm P: the user name mapper that gives each person the name 
   [ "$arm" = P ] || return 0
   printf '      - name: local-name\n        type: %s\n        syncMode: IMPORT\n        config:\n          template: "%s"\n          target: LOCAL\n' "$1" "$2"
 }
+off_line() { case " ${OFF:-} " in *" $1 "*) echo '    enabled: false';; esac; }  # the providers listed in OFF are disabled
 mkvalues() {
   local arm=$1 back=${2:-} trust sync fo ft
   case $arm in K) trust=true sync=FORCE;; F) trust=false sync=FORCE;; R|P) trust=false sync=IMPORT;; esac
@@ -333,6 +334,7 @@ YAML
 identityProviders:
   - alias: up-oidc
     providerId: oidc
+$(off_line up-oidc)
     trustEmail: $trust
     syncMode: $sync
 $fo
@@ -367,6 +369,7 @@ $fo
 $(prefix_mapper oidc-username-idp-mapper '${ALIAS}-${CLAIM.preferred_username}')
   - alias: up-saml
     providerId: saml
+$(off_line up-saml)
     trustEmail: $trust
     syncMode: $sync
 $ft
@@ -483,13 +486,19 @@ events_stable
 step "arm F: the same with trustEmail false"
 arm F F
 run_py rows-F rows F
-step "the switch from F to R while sign-ins run (rows g)"
+step "a confirmation mail is sent under Keycloak's own flow and not opened (rows mail)"
+run_py mail-before mail-before
+step "one provider is disabled, then the switch from F to R while sign-ins run (rows g)"
+OFF=up-saml arm Fd F
 pyenv g-window 240 > $WK/py-window.out 2>&1 &
 WIN=$!
 sleep 20
-arm R R
+OFF=up-saml arm Rd R
 wait $WIN
 count_out window
+step "the disabled provider is enabled after the mails have expired"
+arm R R
+run_py mail-refused mail-refused
 step "arm R: existingAccounts refuse, trustEmail false, provider syncMode IMPORT, group mappers FORCE"
 run_py g-switched g-switched
 run_py rows-R rows R

@@ -1162,6 +1162,56 @@ def g_window(secs):
              bool(done) and all(k == "error" and c_ == 409 for k, c_ in done))
 
 
+# ---- a confirmation mail sent before the switch ----------------------------------------------------------------------------------
+MAILFILE = os.path.join(STATE, "mail-before.json")
+LIFE = 60     # the realm's lifespan of the mails a person asks for, in seconds, while the mail is sent
+
+
+def set_lifespan(sec):
+    """the realm's lifespan of the mails a person asks for (actionTokenGeneratedByUserLifespan); the chart does not render it, so it is set through the admin API"""
+    api("PUT", "", dict(api("GET", ""), actionTokenGeneratedByUserLifespan=sec))
+    return api("GET", "").get("actionTokenGeneratedByUserLifespan")
+
+
+def mail_before():
+    """under Keycloak's own flow a clash sends a confirmation mail to the existing address, and nobody opens it"""
+    held = set_lifespan(LIFE)
+    key, alias = "saml", "up-saml"
+    em, ex, out = "mb-%s-same@example.com" % key, "mb-%s-ex" % key, "mb-%s-out" % key
+    got = clash(Ctx("F", alias, key), "mb-" + key, "a confirmation mail is sent and not opened", ex, em, out, em)
+    sent_at = time.time()
+    mails = mails_for(em)
+    m0 = got[2] if got else 0
+    held_now = api("GET", "").get("actionTokenGeneratedByUserLifespan")
+    passfail("R", "mail before the switch: a confirmation mail was sent to the existing address (message %s)" % (mails[m0].get("ID") if len(mails) > m0 else "none"), len(mails) > m0)
+    passfail("R", "mail before the switch: the realm's lifespan of the mails was %s s when the mail was sent (set to %s s)" % (held_now, held), held == LIFE and held_now == LIFE)
+    json.dump(dict(alias=alias, ex=ex, email=em, out=out, m0=m0, sent=sent_at, life=LIFE), open(MAILFILE, "w"))
+
+
+def mail_refused():
+    """the provider was disabled before the switch and is enabled again after the mail and its one-time proof have expired: the first sign-in is refused and nothing is linked"""
+    st = json.load(open(MAILFILE))
+    wait = st["sent"] + 2 * st["life"] + 10 - time.time()
+    fact("mail before the switch: seconds still to wait until the mail and its one-time proof have expired (twice the lifespan of %d s)" % st["life"], max(0, int(wait)))
+    if wait > 0:
+        time.sleep(wait)
+    lab = "mail before the switch, provider enabled after it expired"
+    n0 = user_count(REALM)
+    before = snapshot(REALM, st["ex"])
+    link, _n, _subj = mail_link(st["email"], st["m0"], wait=20)
+    if link:
+        fact("%s: the mail opened in a second browser leads to" % lab, follow_mail(Browser(), link, None).brief())
+    else:
+        fact("%s: the mail was not found" % lab)
+    _br, res = first_signin(st["alias"], st["out"])
+    after = snapshot(REALM, st["ex"])
+    fact("%s: the outside person signing in again ends at" % lab, "%s (HTTP %s) %s" % (res.kind, res.code, res.page.text[:120] if res.page else ""))
+    passfail("R", "%s: the first sign-in is refused (an error page, HTTP status 409)" % lab, res.kind == "error" and res.code == 409)
+    passfail("R", "%s: nothing is linked and the existing account is unchanged" % lab, after is not None and after["links"] == [] and after == before)
+    passfail("R", "%s: no new account (%d to %d) and none under the outside name" % (lab, n0, user_count(REALM)), user_count(REALM) == n0 and snapshot(REALM, st["out"]) is None)
+    set_lifespan(300)
+
+
 def left_out(arm):
     """What the first sign-in does when the provider leaves out a detail. The provider up-caps sends the user name, the address and the names from attributes of
     the outside user, so each case can leave one out. After the first sign-in the person signs in once more: which fields does the page ask for, can the user
@@ -1297,6 +1347,8 @@ def await_arm(arm):
                 if not p:
                     ok = False
                     continue
+                if bool(p.get("enabled")) == (alias in E.get("OFF", "").split()):
+                    ok = False
                 if str(p.get("trustEmail")).lower() != str(a["trust"]).lower() or p.get("config", {}).get("syncMode") != a["sync"]:
                     ok = False
                 if a["refuse"] and p.get("firstBrokerLoginFlowAlias") != FLOW:
@@ -1348,6 +1400,10 @@ def main():
                 if arm == "P" and kind == "caps":
                     continue
                 guarded(r, ROWS[r], Ctx(arm, alias, kind))
+    elif cmd == "mail-before":
+        guarded("mail", lambda c: mail_before(), Ctx("F", "up-saml", "saml"))
+    elif cmd == "mail-refused":
+        guarded("mail", lambda c: mail_refused(), Ctx("R", "up-saml", "saml"))
     elif cmd == "events-held":
         events_stay()
     elif cmd == "g-switched":
