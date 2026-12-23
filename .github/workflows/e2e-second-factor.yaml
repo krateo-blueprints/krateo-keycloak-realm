@@ -18,7 +18,7 @@ on:
         default: ""
       authn_version:
         description: "authn and authn-crds chart version that serves spec.secondFactor on the OIDCConfig"
-        default: "0.88.0"
+        default: "0.89.0"
 
 permissions:
   contents: read
@@ -40,10 +40,17 @@ jobs:
           - name: from 0.25.0 in one step
             base: "0.25.0"
             kog_base: "0.28.0"
-            # the way back of the provider: 0.28.0 cannot follow 0.31.0 (status fields can only be appended), 0.28.1 can; from its commit until it is published
+            # the way back of the provider: 0.28.0 cannot follow 0.31.0 (status fields can only be appended), 0.28.1 can
             kog_back: "0.28.1"
-            kog_back_ref: "1dd45e0ad8491e9fcdb2d108bec20b6570a85fee"
             kog: "0.31.0"
+          # the other order: this chart first, on the older keycloak-config-kog, which is upgraded afterwards; back in the opposite order
+          - name: from 0.25.0, the provider afterwards
+            base: "0.25.0"
+            kog_base: "0.28.0"
+            kog_back: "0.28.1"
+            kog: "0.31.0"
+            kog_late: "1"
+            kc: "0.16.0"
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,9 +72,10 @@ jobs:
           BASE_CHART: ${{ matrix.base }}
           KOG_BASE: ${{ matrix.kog_base }}
           KOG_BACK: ${{ matrix.kog_back }}
-          KOG_BACK_REF: ${{ matrix.kog_back_ref }}
+          KOG_LATE: ${{ matrix.kog_late }}
+          KC_CHART_VERSION: ${{ matrix.kc || '0.12.0' }}
           OASGEN_VERSION: "1.18.0"
-          AUTHN_VERSION: ${{ inputs.authn_version || '0.88.0' }}
+          AUTHN_VERSION: ${{ inputs.authn_version || '0.89.0' }}
           SNOWPLOW_VERSION: "1.12.96"
         run: hack/e2e/second-factor.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
 
@@ -84,6 +92,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: e2e-second-factor-${{ matrix.base || 'switches' }}
+          name: e2e-second-factor-${{ matrix.base || 'switches' }}${{ matrix.kog_late && '-late' }}
           path: ${{ runner.temp }}/out
           if-no-files-found: warn
