@@ -155,7 +155,7 @@ try:
         s = d["spec"]
         ok(s["flowAlias"] == FLOW and s["provider"] == prov and s["requirement"] == "REQUIRED" and s["priority"] == prio and s.get("config") == cfg
            and not s.get("subFlow"), f"render: step {prov} is {s}")
-    # nothing in the flow can confirm, verify, ask for a password or link: only these two steps, and no sub-flow
+    # nothing in the flow can confirm, verify, ask for a password or link: only this one step, and no sub-flow
     allowed = {"idp-create-user-if-unique"}
     ok({d["spec"].get("provider") for d in steps} == allowed and not any(d["spec"].get("subFlow") for d in steps),
        "render: the flow holds a step other than the one, or a sub-flow")

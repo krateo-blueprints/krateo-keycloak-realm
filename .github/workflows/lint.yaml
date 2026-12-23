@@ -116,7 +116,7 @@ jobs:
           python3 hack/check-allowed-groups-reserved.py
           # identityProviders[]: upstream OIDC/SAML brokering as KOG CRs. Off renders nothing (a difference from origin/main is shown as a notice), fields declared by the KOG's own schema, secret by reference only, every refusal with its message
           python3 hack/check-identity-providers.py
-          # identityProviders[].existingAccounts: off renders what the merge base renders (byte for byte, a difference fails); on renders ONE first sign-in flow of two steps (no step that confirms, verifies or links), the providers name it, the other flows and postBrokerLoginFlowAlias stay; every refusal fires
+          # identityProviders[].existingAccounts: off renders what the merge base renders (byte for byte, a difference fails); on renders ONE first sign-in flow of one step (no step that confirms, verifies or links), the providers name it, the other flows and postBrokerLoginFlowAlias stay; every refusal fires
           python3 hack/check-existing-accounts.py
           # groups[].children: KeycloakSubGroup per child, full-path parents, keep + deletion policy, schema as a chain of definitions (no recursive $ref, no $defs: crdgen), every refusal with its message. Off renders nothing (a difference from origin/main is shown as a notice)
           python3 hack/check-group-children.py
