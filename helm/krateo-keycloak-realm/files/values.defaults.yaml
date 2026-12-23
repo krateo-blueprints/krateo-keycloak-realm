@@ -380,6 +380,15 @@ identityProviders: []
 #          - key: groups
 #            value: team-a
 #        regex: false              # are the claim/attribute values regular expressions (default false)
+#      - name: local-name          # a name for the person here that carries the provider's alias: "<alias>-<name at the provider>". With
+#        type: oidc-username-idp-mapper          # saml-username-idp-mapper on a saml provider (template ${ALIAS}-${NAMEID})
+#        syncMode: IMPORT          # IMPORT: the name is made once, at the first sign-in, and stays when the provider later changes the name
+#        config:
+#          template: "${ALIAS}-${CLAIM.preferred_username}"
+#          target: LOCAL
+#        # With it, a name at the provider that equals a local name does not meet it (the address is still refused where it belongs to an
+#        # existing account). Two rules, checked at render for this chart's own providers and users: no alias is the beginning of another alias
+#        # followed by a hyphen, and no local account (users[] here, or made by other means) has a name that starts with an alias and a hyphen
 #      - name: team-a-to-subgroup  # includeAncestors: also make the user an EXPLICIT member of every ancestor of `group`
 #        type: oidc-advanced-group-idp-mapper
 #        syncMode: FORCE
@@ -515,6 +524,17 @@ resetCredentials:
   # true: after the link the person is not signed in; they sign in with the new password (and their code app where one is asked
   # for). false: Keycloak's original (the link signs the person in).
   forceLogin: null
+
+# Whether a person who is already signed in can link another identity provider to their own account on the account page
+# ("Linked accounts"). REALM-WIDE: it applies to every provider of the realm, not only to those with existingAccounts.
+# Three-state: null (the default) renders nothing and leaves Keycloak as it is; false disables Keycloak's required action
+# `idp_link` (the one that account page and applications call with kc_action=idp_link:<alias>), so nobody adds a provider to an
+# account themselves; true enables it (Keycloak's own state). Providers that are already linked keep working for sign-in.
+# Where no account should ever be linked, set this to false together with existingAccounts: refuse on the providers: the first is
+# about people who are signed in, the second about a first sign-in. Needs keycloak-config-kog with KeycloakRequiredAction (>= 0.19.0).
+# Removing the key from your values does NOT write the state back (the object is orphaned): set true to enable it again.
+accountLinking:
+  selfService: null
 
 # A second factor at every sign-in for the members of the given groups, by code (an authenticator app) or by security key. OFF by default: nothing
 # below is rendered and nothing in Keycloak changes while enabled is false. See docs/second-factor.md for the design and what was measured.

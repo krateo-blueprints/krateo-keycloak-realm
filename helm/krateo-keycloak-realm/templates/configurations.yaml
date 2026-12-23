@@ -60,6 +60,14 @@ Configuration by its kog.configurationRef. Rendered with identityLifecycle, so t
 {{- end }}
 {{- $kinds = append $kinds "KeycloakRealmFlowBindingConfiguration" }}
 {{- end }}
+{{- /* accountLinking.selfService: one KeycloakRequiredAction, unless the ladder already renders that kind. */ -}}
+{{- if and (not (kindIs "invalid" $v.accountLinking.selfService)) (not $v.stepUpLadder.enabled) }}
+{{- $kraApi := printf "%s/v1alpha1/KeycloakRequiredActionConfiguration" $v.resourceGroup }}
+{{- if not ($.Capabilities.APIVersions.Has $kraApi) }}
+{{- fail (printf "accountLinking.selfService needs the kind %s, which this cluster does not serve: install keycloak-config-kog >= 0.19.0 first. For an offline render (helm template) pass --api-versions %s" $kraApi $kraApi) }}
+{{- end }}
+{{- $kinds = append $kinds "KeycloakRequiredActionConfiguration" }}
+{{- end }}
 {{- /* resetCredentials: KeycloakAuthenticationExecutionConfiguration, when either setting is not null and the ladder (which renders it too) is off. */ -}}
 {{- if and (or (not (kindIs "invalid" $v.resetCredentials.disableOtpReset)) (not (kindIs "invalid" $v.resetCredentials.forceLogin))) (not $v.stepUpLadder.enabled) }}
 {{- $kaeApi := printf "%s/v1alpha1/KeycloakAuthenticationExecutionConfiguration" $v.resourceGroup }}

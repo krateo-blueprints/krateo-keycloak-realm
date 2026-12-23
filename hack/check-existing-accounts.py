@@ -232,6 +232,30 @@ try:
     for kind in ("KeycloakAuthenticationFlow", "KeycloakAuthenticationExecution"):
         refused(f"{kind}Configuration not served", cur, vals, kind + "Configuration", "keycloak-config-kog >= 0.26.0", apis=[a for a in APIS if not a.endswith("/" + kind + "Configuration")])
     ok(render(cur, vals).returncode == 0, "refusals: positive control: the valid input must render")
+
+    # accountLinking.selfService (realm-wide): null renders nothing, false and true one KeycloakRequiredAction idp_link
+    def links(v):
+        return [d for d in kinds(docs(render(cur, v)), "KeycloakRequiredAction") if d["spec"]["alias"] == "idp_link"]
+    ok(links({}) == [] and links({"accountLinking": {"selfService": None}}) == [], "accountLinking: null must render no idp_link action")
+    for val in (False, True):
+        a = links({"accountLinking": {"selfService": val}})
+        ok(len(a) == 1 and a[0]["spec"]["enabled"] is val and a[0]["spec"]["priority"] == 120 and a[0]["spec"]["name"] == "Linking Identity Provider"
+           and a[0]["metadata"]["annotations"]["krateo.io/deletion-policy"] == "orphan" and a[0]["spec"]["defaultAction"] is False, f"accountLinking: selfService {val} renders one idp_link action with Keycloak's own name and priority, orphaned")
+    ok(len(links(merge(LADDER, {"accountLinking": {"selfService": False}}))) == 1, "accountLinking: with the ladder the action is still rendered once")
+    refused("accountLinking.selfService: a kind that is not served", cur, {"accountLinking": {"selfService": False}}, "KeycloakRequiredActionConfiguration", apis=[a for a in APIS if not a.endswith("/KeycloakRequiredActionConfiguration")])
+    refused("accountLinking.selfService: not a boolean", cur, {"accountLinking": {"selfService": "no"}}, "selfService")
+
+    # user name prefix: no alias is the beginning of another (with a hyphen) where a provider uses ${ALIAS} in a user name mapper; no local user starts with such an alias
+    def pfx(a1, a2, tmpl="${ALIAS}-${CLAIM.preferred_username}", users=()):
+        m = [{"name": "pfx", "type": "oidc-username-idp-mapper", "syncMode": "IMPORT", "config": {"template": tmpl, "target": "LOCAL"}}]
+        return {"identityProviders": [{"alias": a1, "providerId": "oidc", "mappers": m}, {"alias": a2, "providerId": "oidc"}], "users": [{"username": u, "groups": []} for u in users]}
+    refused("alias prefix: one alias begins with another and a hyphen", cur, pfx("ab", "ab-c"), '"ab"', '"ab-c"', "${ALIAS}")
+    refused("alias prefix: the other one uses the template", cur, {"identityProviders": list(reversed(pfx("ab", "ab-c")["identityProviders"]))}, '"ab-c"')
+    ok(render(cur, pfx("ab", "ab-c", tmpl="${CLAIM.preferred_username}")).returncode == 0, "alias prefix: without ${ALIAS} in a template the same aliases must render")
+    ok(render(cur, pfx("ab", "abc")).returncode == 0, "alias prefix: aliases that do not overlap on a hyphen must render")
+    refused("alias prefix: a declared user begins with an alias and a hyphen", cur, pfx("ab", "xyz", users=("Ab-ada",)), "users[Ab-ada]", '"ab"')
+    ok(render(cur, pfx("ab", "xyz", users=("abada", "ada"))).returncode == 0, "alias prefix: other users must render")
+    ok(render(cur, pfx("ab", "xyz", tmpl="${CLAIM.x}", users=("ab-ada",))).returncode == 0, "alias prefix: a user named like that is fine where no provider uses ${ALIAS}")
 finally:
     shutil.rmtree(work, ignore_errors=True)
 

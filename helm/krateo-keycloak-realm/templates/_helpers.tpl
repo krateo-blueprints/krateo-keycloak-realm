@@ -172,6 +172,7 @@ satisfied by the password. Args: v, path, acrValues. */ -}}
 {{- end -}}
 {{- include "kr.checkIdentityProviders" . -}}
 {{- include "kr.checkExistingAccounts" . -}}
+{{- include "kr.checkAliasPrefix" . -}}
 {{- include "kr.checkRealmFlow" . -}}
 {{- include "kr.checkSecondFactor" . -}}
 {{- include "kr.checkGroupChildren" . -}}
@@ -1896,6 +1897,37 @@ step shows the "update profile" page only for a person whose profile lacks a req
 {{- end -}}
 {{- if $p.firstBrokerLoginFlowAlias -}}
 {{- fail (printf "identityProviders[%s]: existingAccounts and firstBrokerLoginFlowAlias are both set. existingAccounts: refuse names the provider's first sign-in flow itself; remove one of the two" $p.alias) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* A user name mapper whose template starts a local name with ${ALIAS} (oidc-username-idp-mapper, saml-username-idp-mapper and the like): the name is "<alias>-<outside name>".
+Two providers whose aliases overlap on a hyphen ("a" and "a-b") and a local account that already starts with such an alias and a hyphen could then meet in one
+name. Refused only where a provider USES such a template, so releases without one are not affected. */ -}}
+{{- define "kr.checkAliasPrefix" -}}
+{{- $v := include "kr.values" . | fromYaml -}}
+{{- $prefixed := list -}}
+{{- range $p := $v.identityProviders -}}
+{{- range $m := ($p.mappers | default list) -}}
+{{- if and (hasSuffix "username-idp-mapper" (toString $m.type)) (contains "${ALIAS}" (toString (($m.config | default dict).template | default ""))) -}}
+{{- if not (has $p.alias $prefixed) -}}{{- $prefixed = append $prefixed $p.alias -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $prefixed -}}
+{{- range $a := $v.identityProviders -}}
+{{- range $b := $v.identityProviders -}}
+{{- if and (ne $a.alias $b.alias) (hasPrefix (printf "%s-" $a.alias) $b.alias) (or (has $a.alias $prefixed) (has $b.alias $prefixed)) -}}
+{{- fail (printf "identityProviders: the alias %q followed by a hyphen is the beginning of the alias %q, and one of the two uses a user name mapper with ${ALIAS} in its template, so a local name made for one of them could also be a name made for the other. Rename one of the aliases so that none is the beginning of another" $a.alias $b.alias) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- range $u := $v.users -}}
+{{- range $a := $prefixed -}}
+{{- if hasPrefix (printf "%s-" ($a | lower)) ($u.username | lower) -}}
+{{- fail (printf "users[%s]: the name starts with the alias %q and a hyphen, which is how a user name mapper of that provider names its people (${ALIAS} in its template). Rename the user" $u.username $a) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

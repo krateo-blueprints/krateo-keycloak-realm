@@ -19,6 +19,12 @@ timestamp: 2026-11-11T00:00:00Z
 
 **Upgrading.** Switching the key on points the provider at the new flow once it exists (Keycloak refuses a flow that is not there); people already linked sign in as before. Switching it off removes the flow after the provider stops naming it.
 
+## Unreleased — `accountLinking.selfService` and a render check for the alias prefix
+
+**What.** New realm-wide key `accountLinking.selfService` (null renders nothing; false disables Keycloak's required action `idp_link`, so a signed-in person cannot add a provider to their own account; true enables it). One orphaned `KeycloakRequiredAction` with Keycloak's own name and priority. The render also refuses a provider whose alias plus a hyphen begins another provider's alias, and a `users[]` name that begins with such an alias and a hyphen, but only where a provider uses `${ALIAS}` in a user name mapper (the documented way to give people a local name that carries the provider's alias).
+
+**Needs.** keycloak-config-kog >= 0.19.0 (`KeycloakRequiredAction`) for the key. Nothing for the check.
+
 ## Unreleased — `secondFactor`: a code or a security key at every sign-in for the members of the given groups, in three switches
 
 **Why.** Some people (for example the administrators) must give a second factor at every sign-in, in every way in, with the proof visible in the token (`amr`).

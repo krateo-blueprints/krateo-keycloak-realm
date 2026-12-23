@@ -1822,6 +1822,23 @@
       },
       "additionalProperties": false
     },
+    "accountLinking": {
+      "type": "object",
+      "title": "Account linking",
+      "description": "Realm-wide. selfService: null renders nothing, false disables Keycloak's required action idp_link (a signed-in person cannot add a provider to their account), true enables it.",
+      "properties": {
+        "selfService": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "title": "Linking by signed-in people",
+          "description": "null: not touched. false: the required action idp_link is disabled. true: enabled (Keycloak's own state).",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
     "secondFactor": {
       "type": "object",
       "title": "Second factor",
