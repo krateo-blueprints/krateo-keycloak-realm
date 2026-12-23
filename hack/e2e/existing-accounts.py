@@ -23,15 +23,31 @@ import base64, hashlib, hmac, html as htmllib, html.parser, json, os, re, secret
 import urllib.error, urllib.parse, urllib.request
 
 E = os.environ
-LOCAL = E["LOCAL"].rstrip("/")
-PUBLIC = E["PUBLIC"].rstrip("/")
-UPSTREAM_URL = E["UPSTREAM_URL"].rstrip("/")
-MAIL = E["MAIL"].rstrip("/")
-STATE = E["STATE"]
-CALLBACK = E["CALLBACK"]
-REALM, UP, CLIENT = E.get("REALM", "down"), "upstream", E.get("CLIENT", "downstream-app")
+# Two ways to run it. (1) hack/e2e/existing-accounts.sh: a kind cluster where Keycloak is reached through a port-forward (LOCAL) and its public address (PUBLIC)
+# differs from it; the upstream realm is served at UPSTREAM_URL. (2) hack/e2e/existing-accounts-cases.sh against a platform that exists: KC_URL, UP_URL (https),
+# CA_FILE, no LOCAL: addresses are used as they are. See that script's header for what it assumes.
+KC_URL = E.get("KC_URL", "").rstrip("/")
+LOCAL = (E.get("LOCAL") or KC_URL).rstrip("/")
+PUBLIC = (E.get("PUBLIC") or KC_URL).rstrip("/")
+UPSTREAM_URL = (E.get("UPSTREAM_URL") or E.get("UP_URL", "")).rstrip("/")
+MAPPED = bool(E.get("LOCAL"))                       # addresses of PUBLIC and UPSTREAM_URL are rewritten to LOCAL only where a port-forward is in front
+MAIL = E.get("MAIL", "").rstrip("/")                # a mail sink; without it the rows that read mails say so and skip them
+STATE = E.get("STATE") or os.path.join(os.environ.get("TMPDIR", "/tmp"), "existing-accounts-state")
+os.makedirs(STATE, mode=0o700, exist_ok=True)
+CALLBACK = E.get("CALLBACK", "http://127.0.0.1:65500/callback")
+REALM, UP, CLIENT = E.get("REALM", "down"), E.get("UP_REALM", "upstream"), E.get("CLIENT", "downstream-app")
+ADMIN_URL = (E.get("ADMIN_URL") or LOCAL).rstrip("/")            # where the admin API of REALM is reached
+UP_ADMIN_URL = (E.get("UP_ADMIN_URL") or ADMIN_URL).rstrip("/")  # and that of the outside provider's realm
+ADMIN_REALM = E.get("ADMIN_REALM", "master")                     # the realm of the admin client (client credentials, read from BOOT_ID_FILE and BOOT_SECRET_FILE)
+GROUP_A, UP_GROUP_A = E.get("GROUP_A", "alpha"), E.get("UP_GROUP_A", "team-a")  # the group the outside group UP_GROUP_A maps to here
+import ssl
+CTX = ssl.create_default_context(cafile=E["CA_FILE"]) if E.get("CA_FILE") else None
+
+
+def urlopen(req, data=None, timeout=30):
+    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=CTX)).open(req, data, timeout)
 FLOW = "first-sign-in-new-account"
-PROVIDERS = [("up-oidc", "oidc"), ("up-saml", "saml"), ("up-caps", "caps")]
+PROVIDERS = [tuple(x.split(":")) for x in E["PROVIDERS"].split(",")] if E.get("PROVIDERS") else [("up-oidc", "oidc"), ("up-saml", "saml"), ("up-caps", "caps")]
 ARMS = {"K": dict(trust=True, sync="FORCE", refuse=False), "F": dict(trust=False, sync="FORCE", refuse=False), "R": dict(trust=False, sync="IMPORT", refuse=True),
         "P": dict(trust=False, sync="IMPORT", refuse=True, prefix=True)}
 ACCOUNT = PUBLIC + "/realms/%s/account" % REALM
@@ -63,25 +79,28 @@ def fact(label, value=""):
 
 
 # ---- admin API -------------------------------------------------------------------------------------------------------------------
-_tok = [0.0, ""]
+_tok = {}
 
 
-def token():
-    if time.time() - _tok[0] > 40:
+def token(base=None):
+    base = base or ADMIN_URL
+    t = _tok.setdefault(base, [0.0, ""])
+    if time.time() - t[0] > 40:
         d = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": open(E["BOOT_ID_FILE"]).read().strip(),
                                     "client_secret": open(E["BOOT_SECRET_FILE"]).read().strip()}).encode()
-        _tok[1] = json.load(urllib.request.urlopen(LOCAL + "/realms/master/protocol/openid-connect/token", d, timeout=30))["access_token"]
-        _tok[0] = time.time()
-    return _tok[1]
+        t[1] = json.load(urlopen(base + "/realms/%s/protocol/openid-connect/token" % ADMIN_REALM, d, timeout=30))["access_token"]
+        t[0] = time.time()
+    return t[1]
 
 
 def api(method, path, body=None, ok=(200, 201, 204), realm=None):
     realm = REALM if realm is None else realm
-    url = LOCAL + "/admin/realms" + ("/" + realm if realm != "" else "") + path
+    base = UP_ADMIN_URL if realm == UP and UP_ADMIN_URL != ADMIN_URL else ADMIN_URL
+    url = base + "/admin/realms" + ("/" + realm if realm != "" else "") + path
     req = urllib.request.Request(url, method=method, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Authorization": "Bearer " + token(), "Content-Type": "application/json"})
+                                 headers={"Authorization": "Bearer " + token(base), "Content-Type": "application/json"})
     try:
-        r = urllib.request.urlopen(req, timeout=60)
+        r = urlopen(req, timeout=60)
         code, raw = r.status, r.read()
     except urllib.error.HTTPError as e:
         code, raw = e.code, e.read()
@@ -128,7 +147,9 @@ def sessions(realm, username):
 
 # ---- mail sink -------------------------------------------------------------------------------------------------------------------
 def mails_for(addr):
-    j = json.loads(urllib.request.urlopen(MAIL + "/api/v1/messages?limit=500", timeout=30).read() or b"{}")
+    if not MAIL:
+        return []
+    j = json.loads(urlopen(MAIL + "/api/v1/messages?limit=500", timeout=30).read() or b"{}")
     return [m for m in (j.get("messages") or []) if any((t.get("Address") or "").lower() == addr.lower() for t in m.get("To") or [])]
 
 
@@ -144,7 +165,7 @@ def mail_link(addr, before, wait=90):
         return None, len(got), ""
     got.sort(key=lambda m: m.get("Created", ""))
     m = got[before]
-    msg = json.loads(urllib.request.urlopen(MAIL + "/api/v1/message/" + m["ID"], timeout=30).read())
+    msg = json.loads(urlopen(MAIL + "/api/v1/message/" + m["ID"], timeout=30).read())
     text = (msg.get("Text") or "") + " " + (msg.get("HTML") or "")
     links = re.findall(r"https?://[^\s\"'<>]+action-token[^\s\"'<>]*", text)
     return (htmllib.unescape(links[0]) if links else None), len(got), msg.get("Subject", "")
@@ -156,11 +177,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-OPENER = urllib.request.build_opener(NoRedirect)
+OPENER = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=CTX))
 
 
 def to_local(u):
-    for base in (PUBLIC, UPSTREAM_URL):
+    for base in ((PUBLIC, UPSTREAM_URL) if MAPPED else ()):
         if u.startswith(base):
             return LOCAL + u[len(base):]
     return u
@@ -502,7 +523,7 @@ def row_a(c):
     """a new outside person gets a new account in the mapped group; with trustEmail false the address is confirmed by mail, once"""
     name = c.n("a-new")
     em = c.mail(name)
-    up_user(name, em, "Newcomer", "Person", groups=["team-a"])
+    up_user(name, em, "Newcomer", "Person", groups=[UP_GROUP_A])
     n_before, mails_before = user_count(REALM), len(mails_for(em))
     show("%s a before: %s" % (c.label, name), snapshot(REALM, c.dn(name)))
     br, res = first_signin(c.alias, name)
@@ -522,7 +543,7 @@ def row_a(c):
     passfail(c.arm, "%s a: the person gets in (callback)" % c.label, res2.kind == "callback")
     passfail(c.arm, "%s a: a new account with this name and address, linked to this provider only" % c.label,
              bool(snap2) and snap2["links"] == [c.alias] and snap2["username"] == c.dn(name) and snap2["email"] == em)
-    passfail(c.arm, "%s a: the new account is in the mapped group" % c.label, bool(snap2) and snap2["groups"] == ["/alpha"])
+    passfail(c.arm, "%s a: the new account is in the mapped group" % c.label, bool(snap2) and snap2["groups"] == ["/" + GROUP_A])
     passfail(c.arm, "%s a: the address is confirmed afterwards" % c.label, bool(snap2) and snap2["emailVerified"] is True)
     if snap2 and snap2["links"]:
         remember_linked(c.alias, name, c.dn(name))
@@ -538,7 +559,7 @@ def clash_first_page(c, tag, ex_user, ex_email, out_user, out_email, up_attrs=No
     """an existing account here, an outside person whose name or address belongs to it, the outside person's first sign-in.
     Returns (browser, result, existing snapshot before, accounts before, mails to the existing address before)"""
     down_user(ex_user, ex_email, otp_secret=otp)
-    up_user(out_user, out_email, "Outside", "Person", groups=["team-a"], attrs=up_attrs)
+    up_user(out_user, out_email, "Outside", "Person", groups=[UP_GROUP_A], attrs=up_attrs)
     before = snapshot(REALM, ex_user)
     n0, m0 = user_count(REALM), len(mails_for(ex_email))
     show("%s %s before: existing account %s" % (c.label, tag, ex_user), before)
@@ -640,7 +661,7 @@ def row_c_prefixed(c, name):
     """with the user name mapper: an outside name equal to a local name does not meet it"""
     ex_user, em_ex, em_out = name, c.mail(c.n("c-ex")), c.mail(c.n("c-out"))
     down_user(ex_user, em_ex)
-    up_user(name, em_out, "Outside", "Person", groups=["team-a"])
+    up_user(name, em_out, "Outside", "Person", groups=[UP_GROUP_A])
     before, n0 = snapshot(REALM, ex_user), user_count(REALM)
     br, res = first_signin(c.alias, name)
     res = c.settle(br, res, em_out, name)
@@ -691,7 +712,7 @@ def row_f(c):
         return
     name = c.n("f-chg")
     em = c.mail(name)
-    up_user(name, em, "Before", "Name", groups=["team-a"])
+    up_user(name, em, "Before", "Name", groups=[UP_GROUP_A])
     br, res = first_signin(c.alias, name)
     c.settle(br, res, em, name)
     s0 = snapshot(REALM, c.dn(name))
@@ -720,7 +741,7 @@ def row_f(c):
     other, other_mail = c.n("f-other"), c.mail(c.n("f-other-mail"))
     down_user(other, other_mail)
     n2 = c.n("f-clash")
-    up_user(n2, c.mail(n2), "Before", "Name", groups=["team-a"])
+    up_user(n2, c.mail(n2), "Before", "Name", groups=[UP_GROUP_A])
     b3, r3 = first_signin(c.alias, n2)
     c.settle(b3, r3, c.mail(n2), n2)
     t0, o0 = snapshot(REALM, c.dn(n2)), snapshot(REALM, other)
@@ -741,12 +762,12 @@ def row_f(c):
         passfail("R" if c.dec else c.arm, "%s f: the person keeps the earlier address" % c.label, bool(t1) and t1["email"] == t0["email"])
     # groups follow the provider: a changed group arrives, a removed group goes away
     g = c.n("f-group")
-    up_user(g, c.mail(g), "Group", "Person", groups=["team-a"])
+    up_user(g, c.mail(g), "Group", "Person", groups=[UP_GROUP_A])
     bg, rg = first_signin(c.alias, g)
     c.settle(bg, rg, c.mail(g), g)
     gs = [(snapshot(REALM, c.dn(g)) or {}).get("groups")]
     i = uid(UP, g)
-    api("DELETE", "/users/%s/groups/%s" % (i, up_group("team-a")), realm=UP)
+    api("DELETE", "/users/%s/groups/%s" % (i, up_group(UP_GROUP_A)), realm=UP)
     api("PUT", "/users/%s/groups/%s" % (i, up_group("team-b")), realm=UP)
     first_signin(c.alias, g)
     gs.append((snapshot(REALM, c.dn(g)) or {}).get("groups"))
@@ -754,7 +775,7 @@ def row_f(c):
     first_signin(c.alias, g)
     gs.append((snapshot(REALM, c.dn(g)) or {}).get("groups"))
     fact("%s f: groups here after the first sign-in, after a move to another group at the provider, after removal from every group" % c.label, gs)
-    passfail(c.arm, "%s f: a changed group arrives and a removed group goes away (%s)" % (c.label, gs), gs == [["/alpha"], ["/beta"], []])
+    passfail(c.arm, "%s f: a changed group arrives and a removed group goes away (%s)" % (c.label, gs), gs == [["/" + GROUP_A], ["/beta"], []])
     remember_linked(c.alias, g, c.dn(g))
 
 
@@ -777,12 +798,12 @@ def login_local(br, username, wrong=False):
 def account_token(res):
     """the account page's own code exchange (a public client with PKCE): a bearer token for the account REST address of the signed-in person"""
     d = urllib.parse.urlencode({"grant_type": "authorization_code", "client_id": "account-console", "code": res.code, "code_verifier": VERIFIER, "redirect_uri": ACCOUNT + "/"}).encode()
-    return json.load(urllib.request.urlopen(LOCAL + "/realms/%s/protocol/openid-connect/token" % REALM, d, timeout=30))["access_token"]
+    return json.load(urlopen(LOCAL + "/realms/%s/protocol/openid-connect/token" % REALM, d, timeout=30))["access_token"]
 
 
 def http_status(method, url, headers=None, body=None):
     try:
-        r = urllib.request.urlopen(urllib.request.Request(url, method=method, headers=headers or {}, data=body), timeout=30)
+        r = urlopen(urllib.request.Request(url, method=method, headers=headers or {}, data=body), timeout=30)
         return r.status, r.read(300).decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         return e.code, e.read(300).decode("utf-8", "replace")
@@ -806,7 +827,7 @@ def row_h(c):
     show("%s h the new account after the first sign-in" % c.label, new)
     passfail("R", "%s h: after the old account is deleted the same person gets in (callback)" % c.label, res.kind == "callback")
     passfail("R", "%s h: a new account, linked to the provider, with the groups of the mapping and none of the old ones (%s)" % (c.label, new and new["groups"]),
-             bool(new) and new["links"] == [c.alias] and new["groups"] == ["/alpha"] and uid(REALM, c.dn(out)) != old_id)
+             bool(new) and new["links"] == [c.alias] and new["groups"] == ["/" + GROUP_A] and uid(REALM, c.dn(out)) != old_id)
     passfail("R", "%s h: control: the old account's own group was there before (%s)" % (c.label, old["groups"]), old["groups"] == ["/beta"])
     remember_linked(c.alias, out, c.dn(out))
 
@@ -897,7 +918,7 @@ def row_p(c):
     a, b = c.n("a.bc"), c.n("abc")
     ba = []
     for nm in (a, b):
-        up_user(nm, c.mail(nm.replace(".", "")), "Prefix", "Person", groups=["team-a"])
+        up_user(nm, c.mail(nm.replace(".", "")), "Prefix", "Person", groups=[UP_GROUP_A])
         br, res = first_signin(c.alias, nm)
         res = c.settle(br, res, c.mail(nm.replace(".", "")), nm)
         ba.append((res.kind, (snapshot(REALM, c.dn(nm)) or {}).get("username")))
@@ -910,7 +931,7 @@ def row_p(c):
     # the person cannot change the name on the account page
     if c.kind == "oidc":
         nm = c.n("p-edit")
-        up_user(nm, c.mail(nm), "Edit", "Person", groups=["team-a"])
+        up_user(nm, c.mail(nm), "Edit", "Person", groups=[UP_GROUP_A])
         br = Browser()
         res = drive(br, start(c.alias, account=True), (nm, PW[nm]))
         res = c.settle(br, res, c.mail(nm), nm)
@@ -1013,7 +1034,7 @@ def g_window(secs):
     while time.time() < t_end:
         rounds += 1
         nm = "gw-new-%d" % rounds
-        up_user(nm, "%s@example.com" % nm, "Window", "Person", groups=["team-a"])
+        up_user(nm, "%s@example.com" % nm, "Window", "Person", groups=[UP_GROUP_A])
         cl = "gw-out-%d" % rounds
         up_user(cl, ex_mail, "Window", "Clash")
         flow = idps().get("up-oidc", {}).get("firstBrokerLoginFlowAlias")
