@@ -14,7 +14,7 @@ Cases, each rendered with `helm template`:
   (f) schema: an unknown key under eventsReaderClient, a clientId over 255 characters and a Secret name over 253 are refused.
 Usage: hack/check-events-reader-client.py   (from the repo root; needs helm and pyyaml)
 """
-import shutil, subprocess, sys, tempfile
+import json, shutil, subprocess, sys, tempfile
 from pathlib import Path
 import yaml
 
@@ -26,7 +26,12 @@ BASE = ["--set", "parentClient.redirectUris[0]=https://x/auth", "--set", "oidcCo
 # The event types the reader writes a record for: the types of its table, with every _ERROR form, and the failures of a link.
 EXPECTED_TYPES = sorted(
     [b + s for b in ("LOGIN", "LOGOUT", "UPDATE_CREDENTIAL", "REMOVE_CREDENTIAL", "SEND_RESET_PASSWORD", "UPDATE_EMAIL", "VERIFY_EMAIL", "UPDATE_PROFILE") for s in ("", "_ERROR")]
-    + ["CODE_TO_TOKEN_ERROR", "EXECUTE_ACTIONS_ERROR", "EXECUTE_ACTION_TOKEN_ERROR", "RESET_PASSWORD_ERROR"])
+    + ["CODE_TO_TOKEN_ERROR", "EXECUTE_ACTIONS_ERROR", "EXECUTE_ACTION_TOKEN_ERROR", "RESET_PASSWORD_ERROR"]
+    + ["IDENTITY_PROVIDER_" + b + "_ERROR" for b in ("LOGIN", "FIRST_LOGIN", "POST_LOGIN", "RESPONSE")])
+# The types the DEFAULT realm stores, plus the ones the reader needs: what a realm that runs the reader sets.
+DEFAULT_TYPES = yaml.safe_load(open(CHART / "values.yaml"))["realm"]["events"]["types"]
+TYPES = sorted(set(DEFAULT_TYPES) | set(EXPECTED_TYPES))
+WITH_TYPES = ["--set-json", "realm.events.types=" + json.dumps(TYPES)]
 work = Path(tempfile.mkdtemp(prefix="eventsreader-"))
 dst = work / "c"
 shutil.copytree(CHART, dst)
@@ -64,7 +69,7 @@ try:
     else:
         print("(a) off: nothing of it renders")
 
-    rc, docs, err = render(["--set", "eventsReaderClient.enabled=true"])
+    rc, docs, err = render(["--set", "eventsReaderClient.enabled=true"] + WITH_TYPES)
     if rc:
         errors.append(f"(b) render failed: {err.strip()[:300]}")
     else:
@@ -87,7 +92,7 @@ try:
         else:
             print("(b) on: Secret, confidential service-account client, roles view-events + view-users, kc-admin-api, one Configuration of each kind")
 
-    rc, docs, err = render(["--set", "eventsReaderClient.enabled=true", "--set", "groupsClient.enabled=true", "--set", "identityLifecycle.enabled=true"], (KDC, UGM))
+    rc, docs, err = render(["--set", "eventsReaderClient.enabled=true", "--set", "groupsClient.enabled=true", "--set", "identityLifecycle.enabled=true"] + WITH_TYPES, (KDC, UGM))
     if rc:
         errors.append(f"(c) render failed: {err.strip()[:300]}")
     else:
@@ -99,26 +104,26 @@ try:
         else:
             print("(c) with the other two: three clients, three role mappings, still one Configuration of each kind")
 
-    rc, docs, err = render(["--set", "eventsReaderClient.enabled=true", "--set-json", "eventsReaderClient.extraDefaultClientScopes=[]"], ())
+    rc, docs, err = render(["--set", "eventsReaderClient.enabled=true", "--set-json", "eventsReaderClient.extraDefaultClientScopes=[]"] + WITH_TYPES, ())
     if rc or of(docs, "KeycloakClientDefaultClientScope") or of(docs, "KeycloakClientDefaultClientScopeConfiguration") or not of(docs, "KeycloakClient", "identity-lifecycle-events"):
         errors.append(f"(d) []: rc={rc} {err.strip()[:200]}")
     else:
         print("(d) []: no scope CR, no scope Configuration, the client still renders")
 
-    on = ["--set", "eventsReaderClient.enabled=true"]
-    # the default realm stores everything the reader writes records for
-    p = subprocess.run(["helm", "template", "r", str(dst), *BASE, "--set", "eventsReaderClient.enabled=true", "--api-versions", KDC], capture_output=True, text=True)
-    realm = [d for d in yaml.safe_load_all(p.stdout) if d and d.get("kind") == "KeycloakRealm"]
-    stored = set(realm[0]["spec"].get("enabledEventTypes", [])) if realm else set()
-    if p.returncode or not realm or not set(EXPECTED_TYPES) <= stored:
-        errors.append(f"(e0) the default realm does not store every type the reader writes records for: missing {sorted(set(EXPECTED_TYPES) - stored)} {p.stderr.strip()[:200]}")
+    on = ["--set", "eventsReaderClient.enabled=true"] + WITH_TYPES
+    # The default realm stores every type but the failures of a sign-in through an outside provider: with the reader on, the
+    # render names them. (Whether the default list grows is decided where the defaults are.)
+    rc, _, err = render(["--set", "eventsReaderClient.enabled=true"])
+    lacking = sorted(set(EXPECTED_TYPES) - set(DEFAULT_TYPES))
+    if rc == 0 or not all(t in err for t in lacking):
+        errors.append(f"(e0) the default list lacks {lacking}: want a refusal naming every one: rc={rc} {err.strip()[:300]}")
     else:
-        print(f"(e0) the default realm stores all {len(EXPECTED_TYPES)} types the reader writes records for")
+        print(f"(e0) the default realm lacks {len(lacking)} of the reader's {len(EXPECTED_TYPES)} types and the render is refused naming them")
     # the chart's own list is the reader's
     only = [t for t in EXPECTED_TYPES]
-    refused("(e1) a realm without one type", on + ["--set-json", "realm.events.types=" + str([t for t in only if t != "LOGIN_ERROR"]).replace("'", '"')], "LOGIN_ERROR")
-    refused("(e1b) the list is complete: dropping each type is refused naming it", on + ["--set-json", "realm.events.types=" + str(only[1:]).replace("'", '"')], only[0])
-    rc, _, err = render(on + ["--set-json", "realm.events.types=" + str(only).replace("'", '"')])
+    refused("(e1) a realm without one type", on + ["--set-json", "realm.events.types=" + json.dumps([t for t in only if t != "LOGIN_ERROR"])], "LOGIN_ERROR")
+    refused("(e1b) the list is complete: dropping each type is refused naming it", on + ["--set-json", "realm.events.types=" + json.dumps(only[1:])], only[0])
+    rc, _, err = render(on + ["--set-json", "realm.events.types=" + json.dumps(only)])
     if rc:
         errors.append(f"(e1c) a realm that stores exactly the types is refused: {err.strip()[:200]}")
     else:
