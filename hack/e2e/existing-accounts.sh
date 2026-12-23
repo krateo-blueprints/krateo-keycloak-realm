@@ -85,7 +85,7 @@ pull oci://ghcr.io/krateo-blueprints/charts/keycloak $KCCHARTV
 pull oci://ghcr.io/external-secrets/charts/external-secrets $ESOV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOGV
 # The published realm chart an installation updates from (arm K0).
-PUBV=${PUBLISHED_VERSION:-0.30.0}
+PUBV=${PUBLISHED_VERSION:-0.31.0}
 pull oci://ghcr.io/krateo-blueprints/charts/krateo-keycloak-realm $PUBV
 # This chart (the working tree), packaged from a COPY so the CHART_VERSION placeholder is stamped without touching the tree.
 cp -R "$CHART" $WK/realm-src
