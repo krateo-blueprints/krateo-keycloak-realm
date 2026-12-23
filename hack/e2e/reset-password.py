@@ -89,16 +89,19 @@ def totp_b32(b32, t=None):
     return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 10 ** 6)
 
 
-_used = set()
-
-
 def fresh(code_fn):
-    """a code Keycloak has not yet seen from this run (it refuses a code twice in the same 30 s step)"""
+    """a code Keycloak has not yet seen from this run (it refuses a code twice in the same 30 s step); the codes already used are kept in a
+    file of the state directory, because every command is its own process"""
+    path = "%s/used-codes.json" % STATE
+    used = set(json.load(open(path))) if os.path.exists(path) else set()
     c = code_fn()
-    while c in _used:
+    while c in used:
         time.sleep(3)
         c = code_fn()
-    _used.add(c)
+    used.add(c)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(sorted(used), f)
     return c
 
 
@@ -165,8 +168,12 @@ def listener():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
 
+LASTV = [None]
+
+
 def auth_url(realm, extra=None):
     v = base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=").decode()
+    LASTV[0] = v
     q = {"client_id": CLIENT, "response_type": "code", "scope": "openid", "redirect_uri": REDIRECT, "state": "s", "nonce": "n",
          "code_challenge": base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode(), "code_challenge_method": "S256"}
     q.update(extra or {})
@@ -475,6 +482,7 @@ def firstapp(realm, user):
         br.close()
         if registered:
             users[user]["b32"] = registered
+            users[user]["otp_ids"] = otp_ids(realm, user)
             save_users(realm, users)
         logout_all(realm, user)
         b2 = Browser(p, "%s-%s-nextstepup" % (realm, user))
@@ -482,6 +490,192 @@ def firstapp(realm, user):
         seen, reg2, asked = walk(b2, user, users[user]["pw"], None, b32=users[user].get("b32"))
         check(seen[-1] == "CALLBACK" and asked and "totp-setup" not in seen, "%s: the next step-up asks for the code of that app and it works, no set-up page (pages %s)" % (user, seen))
         b2.close()
+
+
+def declared(realm, user, email, last_name=None):
+    """a person declared in the chart's users[] (name and address, no groups, never a password): wait for the KOG to create it, check it has no
+    credential, and register it for the next commands; with last_name, wait until the declared last name is the one in Keycloak"""
+    users = load_users(realm)
+    for _ in range(60):
+        got = api("GET", "/%s/users?username=%s&exact=true" % (realm, user))
+        if got and (last_name is None or got[0].get("lastName") == last_name):
+            break
+        time.sleep(5)
+    got = api("GET", "/%s/users?username=%s&exact=true" % (realm, user))
+    if last_name is not None:
+        check(bool(got) and got[0].get("lastName") == last_name, "%s: the declared change reached Keycloak (lastName %s)" % (user, last_name))
+        return
+    check(bool(got) and (got[0].get("email") or "") == email and got[0].get("enabled") is True, "%s: the KOG created the declared person with the declared address (%s)" % (user, email or "none declared"))
+    if not got:
+        return
+    creds_ = api("GET", "/%s/users/%s/credentials" % (realm, got[0]["id"]))
+    say(scenario="declared", realm=realm, user=user, email_verified=got[0].get("emailVerified"), credentials=[c["type"] for c in creds_])
+    check(creds_ == [], "%s: the declared person has no credential at all" % user)
+    users[user] = {"pw": None, "raw": None}
+    save_users(realm, users)
+
+
+def still(realm, user):
+    """after an upgrade: the password and the code app are untouched (one app, the same id as before; the step-up asks for its code, no set-up page)"""
+    listener()
+    users = load_users(realm)
+    ids = otp_ids(realm, user)
+    check(len(ids) == 1 and ids == users[user].get("otp_ids"), "%s: the code app is the same one as before the upgrade (ids %s)" % (user, ids))
+    logout_all(realm, user)
+    with sync_playwright() as p:
+        b2 = Browser(p, "%s-%s-after-upgrade" % (realm, user))
+        b2.goto(auth_url(realm, {"acr_values": "gold"}))
+        seen, _, asked = walk(b2, user, users[user]["pw"], None, b32=users[user].get("b32"))
+        check(seen[-1] == "CALLBACK" and asked and "totp-setup" not in seen, "%s: after the upgrade the old password and the code app still work (pages %s)" % (user, seen))
+        b2.close()
+
+
+def mail_count():
+    j = json.loads(urllib.request.urlopen(MAIL + "/api/v1/messages", timeout=30).read() or b"{}")
+    return len(j.get("messages") or [])
+
+
+def forgot_page(p, tag, user):
+    """the sign-in page's Forgot password? with the user name sent; returns the browser and the text the person sees afterwards"""
+    a = Browser(p, tag)
+    a.goto(auth_url(user[0]))
+    try:
+        a.page.wait_for_selector("#username", timeout=30000)
+    except Exception:
+        a.goto(auth_url(user[0]))
+    a.page.get_by_text(re.compile(r"forgot", re.I)).first.click()
+    a.settle()
+    a.page.fill("#username", user[1])
+    a.page.keyboard.press("Enter")
+    a.settle()
+    return a
+
+
+def unverified(realm, user):
+    """a person declared without emailVerified: the mail goes out, its link first asks to confirm the address (a second mail), and only then the new-password form"""
+    listener()
+    users = load_users(realm)
+    email = "%s@example.com" % user
+    before = len(mails_for(email))
+    with sync_playwright() as p:
+        a = forgot_page(p, "%s-%s-unverified" % (realm, user), (realm, user))
+        link, n = mail_link(email, before, r"action-token|reset-credentials")
+        check(link is not None and n == before + 1, "%s: Forgot password? sends one mail although the address is not marked verified (mails %d -> %d)" % (user, before, n))
+        if not link:
+            return
+        a.goto(link)
+        body = re.sub(r"\s+", " ", a.page.inner_text("body")).strip()
+        say(scenario="unverified", realm=realm, user=user, first_page=body[:120])
+        check(re.search(r"verify|confirm", body, re.I) is not None and a.page.locator("input[name=password-new]").count() == 0,
+              "%s: the link first asks to confirm the address, not for a password (page: %s)" % (user, body[:80]))
+        link2, n2 = mail_link(email, n, r"action-token")
+        check(link2 is not None and n2 == n + 1, "%s: and a second mail (the confirmation) arrives (mails %d -> %d)" % (user, n, n2))
+        if not link2:
+            return
+        a.goto(link2)
+        seen, _, _ = after_link(a, users, user, None, short_first=False)
+        save_users(realm, users)
+        check("update-password" in seen, "%s: following the second mail leads to the new-password form (pages %s)" % (user, seen))
+        got = api("GET", "/%s/users?username=%s&exact=true" % (realm, user))
+        check(got and got[0].get("emailVerified") is True, "%s: the address is verified afterwards" % user)
+        a.close()
+
+
+def noemail(realm, user):
+    """a person declared without an address: what the person sees after Forgot password?, and that no mail is sent"""
+    listener()
+    before = mail_count()
+    with sync_playwright() as p:
+        a = forgot_page(p, "%s-%s-noemail" % (realm, user), (realm, user))
+        body = re.sub(r"\s+", " ", a.page.inner_text("body")).strip()
+        a.shot("noemail")
+        time.sleep(8)
+        after = mail_count()
+        say(scenario="noemail", realm=realm, user=user, page=body[:200], mails_before=before, mails_after=after)
+        check(after == before, "%s: a person declared without an address gets no mail (mails %d -> %d)" % (user, before, after))
+        a.close()
+
+
+def b64json(part):
+    return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+
+
+def claims(tok):
+    out = {}
+    for k in ("access_token", "id_token"):
+        if tok.get(k):
+            out[k] = b64json(tok[k].split(".")[1])
+    return out
+
+
+def summary(tok):
+    c = claims(tok)
+    pick = lambda k: (c.get("access_token", {}).get(k) if k in c.get("access_token", {}) else c.get("id_token", {}).get(k))
+    return {"groups": pick("groups"), "acr": pick("acr"), "amr": pick("amr")}
+
+
+def token_call(form):
+    try:
+        r = urllib.request.urlopen(urllib.request.Request(LOCAL + "/realms/%s/protocol/openid-connect/token" % TOKREALM[0], data=urllib.parse.urlencode(form).encode()), timeout=30)
+        return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, {}
+
+
+TOKREALM = [None]
+
+
+def exchange(secret):
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(CB["last"] or "").query)
+    if "code" not in q:
+        return None
+    c, t = token_call({"grant_type": "authorization_code", "code": q["code"][0], "redirect_uri": REDIRECT, "client_id": CLIENT, "code_verifier": LASTV[0], **({"client_secret": secret} if secret else {})})
+    return t if c == 200 else None
+
+
+def plain_signin(p, realm, user, pw, tag, secret):
+    br = Browser(p, tag)
+    br.goto(auth_url(realm))
+    seen, _, asked = walk(br, user, pw, None)
+    return br, seen, exchange(secret)
+
+
+def groupcase(realm, user, group):
+    """what the token holds before and after the person is added to a group (through the admin API, which is what a membership does in the end; the way
+    through the values is covered by identity-lifecycle's own suite): groups empty before; after a change of groups every session of the person is
+    ended, and the next sign-in carries exactly the group; the old refresh token is refused"""
+    listener()
+    TOKREALM[0] = realm
+    users = load_users(realm)
+    pw = users[user]["pw"]
+    cid = api("GET", "/%s/clients?clientId=%s" % (realm, CLIENT))[0]["id"]
+    secret = (api("GET", "/%s/clients/%s/client-secret" % (realm, cid)) or {}).get("value")  # none for a public client
+    api("POST", "/%s/groups" % realm, {"name": group})
+    gid = [g["id"] for g in api("GET", "/%s/groups?search=%s&exact=true" % (realm, group)) if g["name"] == group][0]
+    u_ = uid(realm, user)
+    names = lambda g: sorted(x.strip("/") for x in (g or []))
+    otp0 = otp_ids(realm, user)
+    with sync_playwright() as p:
+        logout_all(realm, user)
+        br, seen, t1 = plain_signin(p, realm, user, pw, "%s-%s-grp1" % (realm, user), secret)
+        check(t1 is not None and seen[-1] == "CALLBACK", "%s: a sign-in with the password alone works and a token is issued (pages %s)" % (user, seen))
+        s1 = summary(t1 or {})
+        check(names(s1["groups"]) == [], "%s: before the group is added the token's groups are empty (%s)" % (user, s1["groups"]))
+        br.close()
+        # end every session, open a new one, end it, add the group
+        logout_all(realm, user)
+        br, seen, t4 = plain_signin(p, realm, user, pw, "%s-%s-grp2" % (realm, user), secret)
+        check(t4 is not None and names(summary(t4)["groups"]) == [], "%s: a new session without the group holds no group" % user)
+        br.close()
+        logout_all(realm, user)
+        api("PUT", "/%s/users/%s/groups/%s" % (realm, u_, gid))
+        c, _ = token_call({"grant_type": "refresh_token", "refresh_token": t4["refresh_token"], "client_id": CLIENT, **({"client_secret": secret} if secret else {})})
+        check(c != 200, "%s: after ending every session the old refresh token is refused (HTTP %s)" % (user, c))
+        br, seen, t5 = plain_signin(p, realm, user, pw, "%s-%s-grp3" % (realm, user), secret)
+        s5 = summary(t5 or {})
+        check(t5 is not None and names(s5["groups"]) == [group], "%s: at the next sign-in the token holds exactly the added group (%s)" % (user, s5["groups"]))
+        br.close()
+    check(otp_ids(realm, user) == otp0 and len(otp0) == 1, "%s: the code app is untouched by the group (ids %s)" % (user, otp_ids(realm, user)))
 
 
 def removeapp(realm, user):
@@ -582,6 +776,16 @@ if __name__ == "__main__":
         signin(sys.argv[2], sys.argv[3], sys.argv[4])
     elif cmd == "firstapp":
         firstapp(sys.argv[2], sys.argv[3])
+    elif cmd == "declared":
+        declared(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] if len(sys.argv) > 5 else None)
+    elif cmd == "still":
+        still(sys.argv[2], sys.argv[3])
+    elif cmd == "unverified":
+        unverified(sys.argv[2], sys.argv[3])
+    elif cmd == "noemail":
+        noemail(sys.argv[2], sys.argv[3])
+    elif cmd == "groupcase":
+        groupcase(sys.argv[2], sys.argv[3], sys.argv[4])
     elif cmd == "removeapp":
         removeapp(sys.argv[2], sys.argv[3])
     elif cmd == "newperson":
