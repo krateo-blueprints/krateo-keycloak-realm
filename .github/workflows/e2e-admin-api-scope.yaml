@@ -11,6 +11,7 @@ on:
     paths:
       - "helm/krateo-keycloak-realm/**"
       - "hack/e2e/admin-api-scope.sh"
+      - "hack/admin-roles.sql"
       - ".github/workflows/e2e-admin-api-scope.yaml"
   workflow_dispatch:
     inputs:

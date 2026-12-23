@@ -9,6 +9,11 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-23 — `hack/admin-roles.sql`: who holds administration rights in a realm
+
+A read-only query for Keycloak's database, numbers only: administration roles on a named group, on groups, on people, on programs and in the default role, whether fine-grained admin
+permissions are on, and the number of people in `master`. The chart gives such roles to programs only, and nothing compares the roles of groups and people with a declaration. Proven in `e2e-admin-api-scope`, with each kind given by hand as the control.
+
 ## Unreleased — `parentClient.baseUrl`: a way back to the portal from Keycloak's pages
 
 New value, empty by default (nothing rendered). With the portal's address in it, Keycloak's error and information pages link back to it, while Keycloak still knows which client the person came from (not once the sign-in's cookies are gone).
