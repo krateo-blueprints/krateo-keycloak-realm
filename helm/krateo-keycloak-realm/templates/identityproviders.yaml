@@ -41,6 +41,11 @@ spec:
   {{- end }}
   {{- with $p.firstBrokerLoginFlowAlias }}
   firstBrokerLoginFlowAlias: {{ . | quote }}
+  {{- else }}
+  {{- /* existingAccounts: the flow of firstsignin.yaml (a name that belongs to an existing account is refused, never linked) */}}
+  {{- if $p.existingAccounts }}
+  firstBrokerLoginFlowAlias: {{ include "kr.fsAlias" $ | quote }}
+  {{- end }}
   {{- end }}
   {{- if $v.secondFactor.enabled }}
   postBrokerLoginFlowAlias: {{ include "kr.sfPblAlias" (list $v.stepUpLadder.realmFlowAlias $p.alias) | quote }}

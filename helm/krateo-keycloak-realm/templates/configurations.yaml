@@ -93,6 +93,16 @@ Configuration by its kog.configurationRef. Rendered with identityLifecycle, so t
 {{- $kinds = append $kinds "KeycloakIdentityProviderMapperConfiguration" }}
 {{- end }}
 {{- end }}
+{{- /* identityProviders[].existingAccounts: the first sign-in flow is KeycloakAuthenticationFlow and KeycloakAuthenticationExecution objects (served long before this setting; the chart's own floor is enough). */ -}}
+{{- if eq (include "kr.fsUsed" .) "true" }}
+{{- range $k := list "KeycloakAuthenticationFlowConfiguration" "KeycloakAuthenticationExecutionConfiguration" }}
+{{- $api := printf "%s/v1alpha1/%s" $v.resourceGroup $k }}
+{{- if not ($.Capabilities.APIVersions.Has $api) }}
+{{- fail (printf "identityProviders[].existingAccounts needs the kind %s, which this cluster does not serve: install keycloak-config-kog >= 0.26.0 first. For an offline render (helm template) pass --api-versions %s" $api $api) }}
+{{- end }}
+{{- $kinds = append $kinds $k }}
+{{- end }}
+{{- end }}
 {{- /* groups[].children: KeycloakSubGroupConfiguration, only when a group declares children. KeycloakSubGroup is served since keycloak-config-kog 0.27.0 (kr.checkGroupChildren refuses a cluster that does not serve it). */ -}}
 {{- $anyChildren := false }}
 {{- range $v.groups }}{{- if .children }}{{- $anyChildren = true }}{{- end }}{{- end }}

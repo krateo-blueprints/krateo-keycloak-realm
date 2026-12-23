@@ -171,6 +171,7 @@ satisfied by the password. Args: v, path, acrValues. */ -}}
 {{- end -}}
 {{- end -}}
 {{- include "kr.checkIdentityProviders" . -}}
+{{- include "kr.checkExistingAccounts" . -}}
 {{- include "kr.checkRealmFlow" . -}}
 {{- include "kr.checkSecondFactor" . -}}
 {{- include "kr.checkGroupChildren" . -}}
@@ -1835,6 +1836,67 @@ secondFactor:
 {{- $_ := set $seen $u.alias true -}}
 {{- if ne (get $aliases $u.alias).providerId "oidc" -}}{{- fail (printf "secondFactor.upstreams[%d]: %q is a %s provider; only OIDC providers can confirm a factor (a SAML provider is always asked for ours: leave it out of upstreams)" $i $u.alias (get $aliases $u.alias).providerId) -}}{{- end -}}
 {{- if not $u.acceptedValues -}}{{- fail (printf "secondFactor.upstreams[%d].acceptedValues needs at least one value" $i) -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* ---- identityProviders[].existingAccounts (docs/configuration.md): a first sign-in through the provider always gets a NEW account; a name or an address that belongs to an existing account is refused, never linked. ---- */ -}}
+
+{{- /* The alias of the first sign-in flow the chart renders for it, one flow for every provider that uses it. */ -}}
+{{- define "kr.fsAlias" -}}first-sign-in-new-account{{- end -}}
+
+{{- /* "true" when some provider sets existingAccounts. */ -}}
+{{- define "kr.fsUsed" -}}
+{{- $v := include "kr.values" . | fromYaml -}}
+{{- $u := false -}}
+{{- range $v.identityProviders -}}{{- if .existingAccounts -}}{{- $u = true -}}{{- end -}}{{- end -}}
+{{- $u -}}
+{{- end -}}
+
+{{- /* The two steps of the flow, a JSON list for kr.lvExec. Keycloak's authenticator for a first sign-in that has no account here, as REQUIRED: when the name
+or the address belongs to an existing account it answers with an error page and creates and links nothing (IdpCreateUserIfUniqueAuthenticator, "Only show
+error message if the authenticator was required"). There is no step that confirms, verifies or links, so no state of the flow, however half-built, can link. The first
+step shows the "update profile" page only for a person whose profile lacks a required attribute. */ -}}
+{{- define "kr.fsSteps" -}}
+{{- $F := include "kr.fsAlias" . -}}
+{{- $s := list -}}
+{{- $s = append $s (dict "n" "review" "flow" $F "provider" "idp-review-profile" "req" "REQUIRED" "prio" 10 "del" true "config" (dict "update.profile.on.first.login" "missing")) -}}
+{{- $s = append $s (dict "n" "create" "flow" $F "provider" "idp-create-user-if-unique" "req" "REQUIRED" "prio" 20 "del" true) -}}
+{{- $s | toJson -}}
+{{- end -}}
+
+{{- /* Preconditions of identityProviders[].existingAccounts. */ -}}
+{{- define "kr.checkExistingAccounts" -}}
+{{- $v := include "kr.values" . | fromYaml -}}
+{{- if eq (include "kr.fsUsed" .) "true" -}}
+{{- $A := include "kr.fsAlias" . -}}
+{{- $taken := dict -}}
+{{- range $b := list "registration" "registration form" "browser" "direct grant" "reset credentials" "forms" "saml ecp" "clients" "first broker login" "docker auth" "http challenge" -}}{{- $_ := set $taken $b "a built-in flow of Keycloak" -}}{{- end -}}
+{{- $s := $v.stepUpLadder -}}
+{{- if $s.enabled -}}
+{{- $_ := set $taken $s.flowAlias "stepUpLadder.flowAlias" -}}
+{{- $_ := set $taken (include "kr.ladderAlias" .) "stepUpLadder's portal flow" -}}
+{{- if $s.realmFlow -}}
+{{- $_ := set $taken $s.realmFlowAlias "stepUpLadder.realmFlowAlias" -}}
+{{- $_ := set $taken (include "kr.lvAfterProviderAlias" .) "the flow after a sign-in through a provider" -}}
+{{- end -}}
+{{- end -}}
+{{- if $v.secondFactor.enabled -}}
+{{- $_ := set $taken $v.secondFactor.directGrantFlowAlias "secondFactor.directGrantFlowAlias" -}}
+{{- range $v.identityProviders -}}{{- $_ := set $taken (include "kr.sfPblAlias" (list $s.realmFlowAlias .alias)) "a post broker login flow of secondFactor" -}}{{- end -}}
+{{- end -}}
+{{- if hasKey $taken $A -}}
+{{- fail (printf "identityProviders[].existingAccounts renders the flow %q, which is already %s. Change that alias" $A (get $taken $A)) -}}
+{{- end -}}
+{{- end -}}
+{{- range $i, $p := $v.identityProviders -}}
+{{- if $p.existingAccounts -}}
+{{- if ne (toString $p.existingAccounts) "refuse" -}}
+{{- fail (printf "identityProviders[%s].existingAccounts %q is not supported: the only value is refuse" $p.alias (toString $p.existingAccounts)) -}}
+{{- end -}}
+{{- if $p.firstBrokerLoginFlowAlias -}}
+{{- fail (printf "identityProviders[%s]: existingAccounts and firstBrokerLoginFlowAlias are both set. existingAccounts: refuse names the provider's first sign-in flow itself; remove one of the two" $p.alias) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

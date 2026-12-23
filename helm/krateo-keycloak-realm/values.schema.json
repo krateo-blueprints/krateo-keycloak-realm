@@ -1428,6 +1428,13 @@
           "firstBrokerLoginFlowAlias": {
             "type": "string"
           },
+          "existingAccounts": {
+            "type": "string",
+            "enum": [
+              "refuse"
+            ],
+            "description": "refuse: a person who signs in through this provider for the first time always gets a new account, and a name or an address that belongs to an existing account is refused, never linked. The chart renders the first sign-in flow itself; not with firstBrokerLoginFlowAlias."
+          },
           "syncMode": {
             "type": "string",
             "enum": [

@@ -1,0 +1,14 @@
+{{- $v := include "kr.values" . | fromYaml }}
+{{- include "kr.check" . }}
+{{- if eq (include "kr.fsUsed" .) "true" }}
+{{- $p := printf "%s-fs" (include "kr.objName" $v.realm.name) | trunc 24 | trimSuffix "-" }}
+{{- $F := include "kr.fsAlias" . }}
+# identityProviders[].existingAccounts: refuse. ONE first sign-in flow for every provider that sets it (a provider names it in firstBrokerLoginFlowAlias, identityproviders.yaml):
+#   - idp-review-profile, REQUIRED, "update profile" only when a required attribute is missing;
+#   - idp-create-user-if-unique, REQUIRED: a person with no account here gets one; a name or an address that belongs to an existing account gets Keycloak's error page and nothing is created or linked.
+# No step confirms, verifies or links, so the flow cannot link in any state. Objects carry the delete policy: switching the setting off (or uninstalling) takes the flow out of Keycloak, after the providers stop naming it.
+{{- include "kr.lvFlow" (dict "root" . "v" $v "p" $p "name" "flow" "alias" $F "description" "First sign-in through an identity provider: a new account, never linked to an existing one" "del" true) }}
+{{- range $st := (include "kr.fsSteps" . | fromJsonArray) }}
+{{- include "kr.lvExec" (dict "root" $ "v" $v "p" $p "step" $st) }}
+{{- end }}
+{{- end }}

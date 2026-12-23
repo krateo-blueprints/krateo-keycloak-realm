@@ -313,7 +313,7 @@ users: []
 # fails, naming them, where it does not); the mapper Configuration is rendered only when some provider declares a mapper.
 # Refused at render: a duplicate alias, a duplicate mapper name within a provider, a providerId other than oidc or saml, a
 # mapper group that is neither a declared groups[] name nor a full path under one, `oidc` on a saml provider (and the reverse),
-# `claims` on a saml provider and `attributes` on an oidc one.
+# `claims` on a saml provider and `attributes` on an oidc one, existingAccounts together with firstBrokerLoginFlowAlias, and a first sign-in flow whose alias another flow of the chart already has.
 # Both kinds are rendered with krateo.io/deletion-policy: delete whatever deletionPolicy says: they grant access, so removing a provider
 # or a mapper from here (or uninstalling) deletes it in Keycloak too (a provider's delete removes users' federated links, not the users).
 # A mapper's full-path group (/tenants/sub) should exist in Keycloak (declare it under groups[].children, or create it in Keycloak). If it does not,
@@ -323,12 +323,21 @@ identityProviders: []
 #    providerId: oidc              # required: oidc | saml
 #    displayName: Upstream (OIDC)
 #    enabled: true                 # optional, default true
-#    trustEmail: true              # optional, Keycloak's own default when unset
+#    trustEmail: false             # optional, Keycloak's own default when unset. true counts every address the provider sends as confirmed: set it
+#                                  # only when the provider confirms the addresses of its people. With false, Keycloak asks the person to confirm the
+#                                  # address by mail at the first sign-in (realm.verifyEmail)
 #    storeToken: false             # optional
 #    linkOnly: false               # optional
 #    hideOnLogin: false            # optional
-#    firstBrokerLoginFlowAlias: first broker login   # optional
-#    syncMode: FORCE               # optional: IMPORT | LEGACY | FORCE; the provider's default for its mappers
+#    firstBrokerLoginFlowAlias: first broker login   # optional: the flow Keycloak runs at the first sign-in. Not together with existingAccounts
+#    existingAccounts: refuse      # optional, the only value for now. A first sign-in through this provider always gets a NEW account, and a name or an
+#                                  # address that belongs to an existing account is refused (Keycloak's error page), never linked. The chart renders the
+#                                  # first sign-in flow itself (one for every provider that sets it: "first-sign-in-new-account", with Keycloak's
+#                                  # steps idp-review-profile and idp-create-user-if-unique, both REQUIRED, and no step that confirms or links).
+#                                  # Needs keycloak-config-kog >= 0.26.0. Unset: the provider keeps Keycloak's own first sign-in flow, the render is unchanged
+#    syncMode: IMPORT              # optional: IMPORT | LEGACY | FORCE; the provider's default for its mappers. IMPORT: name, first and last name and
+#                                  # address are taken once, at the first sign-in; FORCE would take them again at every sign-in. Mappers that set
+#                                  # their own syncMode (the group mappers below: FORCE) keep it, so groups stay current
 #    clientSecretRef:              # oidc client credential, by reference only
 #      name: upstream-oidc-client  # a Secret in the release namespace
 #      key: clientSecret

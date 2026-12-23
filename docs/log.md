@@ -9,6 +9,16 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — `identityProviders[].existingAccounts`: a first sign-in never links to an existing account
+
+**What.** New optional key per provider, the only value `refuse` (unset renders exactly what it did, `hack/check-existing-accounts.py` compares byte for byte with the merge base). The chart renders one first sign-in flow of its own, `first-sign-in-new-account`, once for every provider that sets it: `idp-review-profile` (REQUIRED, update profile only when a required attribute is missing), then `idp-create-user-if-unique` (REQUIRED). With that step REQUIRED, Keycloak answers a name or an address that belongs to an existing account with an error page and creates and links nothing. The flow has no step that confirms, verifies or links. The provider names it in `firstBrokerLoginFlowAlias`; the two keys together are refused, and so is an alias another flow of the chart already has.
+
+**Needs.** keycloak-config-kog 0.26.0 (the chart's floor); the render names the kind where it is not served. Works with and without `stepUpLadder.realmFlow` and `secondFactor`, whose flows are unchanged.
+
+**Examples.** The commented provider example now shows `trustEmail: false`, `syncMode: IMPORT` on the provider and `FORCE` on the group mappers, and says what each does.
+
+**Upgrading.** Switching the key on points the provider at the new flow once it exists (Keycloak refuses a flow that is not there); people already linked sign in as before. Switching it off removes the flow after the provider stops naming it.
+
 ## Unreleased — `secondFactor`: a code or a security key at every sign-in for the members of the given groups, in three switches
 
 **Why.** Some people (for example the administrators) must give a second factor at every sign-in, in every way in, with the proof visible in the token (`amr`).
