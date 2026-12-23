@@ -14,7 +14,7 @@ sign-in button with.
   schema     no if/then/anyOf/oneOf/not in the values schema; every string of the new keys has maxLength; values.yaml equals files/values.defaults.yaml.
 Usage: hack/check-internationalization.py   (from the repo root; needs helm, git and pyyaml)
 """
-import copy, json, shutil, subprocess, sys, tempfile
+import copy, json, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 import yaml
 
@@ -148,13 +148,21 @@ try:
         return {"spec": {"versions": [{"name": "v1alpha1", "served": True, "schema": {"openAPIV3Schema": {"properties": {"spec": {"properties": {
             "graphics": {"properties": {k: {} for k in gprops}}}}}}}}]}}
 
+    helpers = (CHART / "templates/_helpers.tpl").read_text()
+    m = re.search(r'define "kr\.kogSupportedLocalesFloor" -}}([^{]+)\{\{-', helpers)
+    ok(m is not None, "crd: kr.kogSupportedLocalesFloor is not defined in _helpers.tpl")
+    floor = m.group(1).strip() if m else ""
+    ok(floor != "", "crd: kr.kogSupportedLocalesFloor is empty")
     rr = ('{{- include "kr.requireRealmFields" (dict "crd" (fromJson `@CRD@`) "keys" (list "supportedLocales") "group" "keycloak.ogen.krateo.io" '
           '"what" "realm.internationalization.supportedLocales" "fix" (printf "upgrade keycloak-config-kog to the first release that declares KeycloakRealm.spec.supportedLocales (>= %s)" (include "kr.kogSupportedLocalesFloor" .))) -}}\n')
     e = with_fake_crd(rr, realm_crd(["realm", "defaultLocale"]))
-    ok("supportedLocales" in e and "realm.internationalization.supportedLocales" in e and "NEXT-RELEASE" in e, f"crd: a KeycloakRealm CRD without supportedLocales was not refused with the key and the release: {e[:200]}")
+    ok("supportedLocales" in e and "realm.internationalization.supportedLocales" in e and floor in e, f"crd: a KeycloakRealm CRD without supportedLocales was not refused with the key and the release {floor!r}: {e[:200]}")
     ok(not with_fake_crd(rr, realm_crd(["realm", "supportedLocales"])), "crd: a KeycloakRealm CRD that declares supportedLocales was refused")
-    ok(len(Path(CHART / "templates/_helpers.tpl").read_text().split("NEXT-RELEASE")) == 2, "crd: the release the chart names must be written in exactly one place (kr.kogSupportedLocalesFloor)")
-    ok("NEXT-RELEASE" not in (CHART / "templates/realm.yaml").read_text(), "crd: realm.yaml must not carry the release number itself")
+    # the number is written once: realm.yaml names the helper, never the value, and no other chart file carries the value next to supportedLocales
+    ok("kr.kogSupportedLocalesFloor" in (CHART / "templates/realm.yaml").read_text() and floor not in (CHART / "templates/realm.yaml").read_text(), "crd: realm.yaml must call the helper and not carry the release itself")
+    others = [str(f) for f in CHART.rglob("*") if f.is_file() and f.name != "_helpers.tpl" and re.search(re.escape(floor) + r"[^\n]*supportedLocales|supportedLocales[^\n]*" + re.escape(floor), f.read_text(errors="ignore"))]
+    ok(not others, f"crd: the release {floor!r} stands next to supportedLocales outside the helper: {others}")
+    ok(len(helpers.split(floor)) - 1 >= 1, "crd: the helper does not carry its own value")
     gk = '{{- include "kr.requireOidcGraphicsKey" (dict "crd" (fromJson `@CRD@`) "what" "oidcConfig.graphics.displayNameKey") -}}\n'
     e = with_fake_crd(gk, oidc_crd(["displayName", "icon"]))
     ok("graphics.displayNameKey" in e and "oidcConfig.graphics.displayNameKey" in e, f"crd: an OIDCConfig CRD without graphics.displayNameKey was not refused naming it: {e[:200]}")

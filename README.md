@@ -47,7 +47,7 @@ How Keycloak chooses, read from the source of Keycloak 26.8.3 (not run here):
 - A mail sent from the admin side to someone who has never signed in (an invitation, a set-password link) ignores the caller's `Accept-Language`; it uses the account's `locale` attribute if there is one, otherwise `defaultLocale`, otherwise English. A "Forgot password" mail asked for on the sign-in page follows the person's own browser as above.
 - The `locale` attribute is written when a person picks a language in the page's language menu and signs in, not by opening a page in that language: the browser's language is never stored.
 
-So to send invitations in Italian, set `defaultLocale: it` or create the accounts with `locale: it`; with `defaultLocale: en` they are English until the person picks Italian once.
+So to send invitations in Italian, set `defaultLocale: it` or have whatever creates the account set its `locale` attribute to `it`; with `defaultLocale: en` they are English until the person picks Italian once.
 
 ## Step-up ladder
 
