@@ -17,7 +17,7 @@ on:
         default: ""
       authn_version:
         description: "authn and authn-crds chart version that serves spec.secondFactor on the OIDCConfig"
-        default: "0.83.0"
+        default: "0.88.0"
 
 permissions:
   contents: read
@@ -58,11 +58,11 @@ jobs:
         env:
           OUT: ${{ runner.temp }}/out
           KOG_VERSION: ${{ inputs.kog_version || matrix.kog }}
-          KOG_REF: ${{ matrix.kog == '0.31.0' && 'bb35aadf687f7af8073668dc8d9d930cea4eecba' || '' }}
+          KOG_REF: ${{ matrix.kog == '0.31.0' && '243f3e8759d4ddf97f1e7994e2130268533da006' || '' }}
           BASE_CHART: ${{ matrix.base }}
           KOG_BASE: ${{ matrix.kog_base }}
           OASGEN_VERSION: "1.18.0"
-          AUTHN_VERSION: ${{ inputs.authn_version || '0.83.0' }}
+          AUTHN_VERSION: ${{ inputs.authn_version || '0.88.0' }}
           SNOWPLOW_VERSION: "1.12.96"
         run: hack/e2e/second-factor.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
 
