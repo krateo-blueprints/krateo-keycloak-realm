@@ -118,12 +118,12 @@ try:
         errors.append(f"(e0) the default realm lacks {lacking}: rc={rc} {err.strip()[:300]}")
     else:
         print(f"(e0) the default realm stores all {len(EXPECTED_TYPES)} types the reader writes records for")
-    # The default list also holds the account-linking types, stored ahead of the reader version that records them; the render does not require them.
-    LINKING = ["FEDERATED_IDENTITY_LINK", "FEDERATED_IDENTITY_LINK_ERROR", "FEDERATED_IDENTITY_OVERRIDE_LINK", "REMOVE_FEDERATED_IDENTITY"]
+    # The default list also holds the account-linking and account-creation types, stored ahead of the reader version that records them; the render does not require them.
+    LINKING = ["FEDERATED_IDENTITY_LINK", "FEDERATED_IDENTITY_LINK_ERROR", "FEDERATED_IDENTITY_OVERRIDE_LINK", "REMOVE_FEDERATED_IDENTITY", "REGISTER", "REGISTER_ERROR"]
     if not set(LINKING) <= set(DEFAULT_TYPES):
         errors.append(f"(e0c) the default list lacks {sorted(set(LINKING) - set(DEFAULT_TYPES))}")
     else:
-        print("(e0c) the default list also stores the account-linking types")
+        print("(e0c) the default list also stores the account-linking and account-creation types")
     rc, _, err = render(["--set", "eventsReaderClient.enabled=true", "--set-json", "realm.events.types=" + json.dumps(EXPECTED_TYPES)])
     if rc:
         errors.append(f"(e0d) a list with only the types of this version is refused: {err.strip()[:200]}")

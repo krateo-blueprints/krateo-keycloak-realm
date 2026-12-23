@@ -184,6 +184,10 @@ realm:
       - FEDERATED_IDENTITY_LINK_ERROR
       - FEDERATED_IDENTITY_OVERRIDE_LINK
       - REMOVE_FEDERATED_IDENTITY
+      # An account that came into being through a sign-in through an outside provider or by self-registration, and the failed attempts at
+      # the latter. An account made by an administrator is an admin event. Stored ahead of the reader that records them.
+      - REGISTER
+      - REGISTER_ERROR
     listeners:
       - jboss-logging
   # Admin events: what administrators and service accounts change through the Admin API (e.g. a
