@@ -45,6 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: read # list this repo's lint runs
+      contents: read # check out the chart, so the placeholder check does not depend on the repository being public
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The release of keycloak-config-kog that declares supportedLocales is written in one place, kr.kogSupportedLocalesFloor, as NEXT-RELEASE until
