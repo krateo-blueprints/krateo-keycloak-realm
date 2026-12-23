@@ -252,15 +252,16 @@ The ExternalSecret carries `helm.sh/resource-policy: keep`: identity-lifecycle r
 (External Secrets Operator 2.15.0, read from its source), an existing Secret that no other controller owns is updated in place,
 keeping its UID, and gets the owner reference; a Secret owned by another ExternalSecret is refused. The realm keeps referencing the same Secret name, so it stays Ready.
 
-**Rotating.** ESO re-reads the store every `refreshInterval` and updates the Secret in place, which the controller does not pick up
-(see Rotating credentials below). Rotate by changing `credentialsSecret.name` (the new ExternalSecret produces the new Secret), then delete
+**Rotating.** ESO re-reads the store every `refreshInterval` and updates the Secret in place; the controller notices that and sends the
+realm again (see Rotating credentials below). The measured way is changing `credentialsSecret.name` (the new ExternalSecret produces the new Secret), then delete
 the old ExternalSecret and Secret yourself: both are kept on removal.
 
 ## Rotating credentials
 
 Create a new Secret, set `realm.smtp.credentialsSecret.name` to it, upgrade, send a test email, then
-delete the old Secret. The controller re-sends within about a minute (measured). Editing the
-referenced Secret in place is never picked up (krateo-platformops/oasgen-provider#598). Microsoft
+delete the old Secret. The controller re-sends within about a minute (measured). Since oasgen-provider
+0.65.0 it also notices a write to the referenced Secret itself and re-sends at its next resync, about 3
+minutes (read from its code, not measured with a realm's SMTP Secret). Microsoft
 Entra client secrets expire (at most 24 months), so plan the rotation.
 
 ## Verifying
