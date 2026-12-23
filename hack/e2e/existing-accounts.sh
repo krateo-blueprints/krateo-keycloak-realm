@@ -434,6 +434,7 @@ $ft
         claims:
           - key: groups
             value: team-a
+$(prefix_mapper oidc-username-idp-mapper '${ALIAS}-${CLAIM.preferred_username}')
 YAML
 }
 live_ready() { # every KOG object of the release (not the *Configuration kinds, which carry no condition) HAS Ready=True; the list must hold the realm
@@ -469,10 +470,11 @@ count_out window
 step "arm R: existingAccounts refuse, trustEmail false, provider syncMode IMPORT, group mappers FORCE"
 run_py g-switched g-switched
 run_py rows-R rows R
-step "what the first sign-in does when the provider leaves out a detail, with and without the review step"
-run_py review review
+step "what the first sign-in does when the provider leaves out a detail"
+run_py left-out-R left-out R
 step "arm P: R plus a user name mapper that gives each person the name <alias>-<name at the provider>"
 arm P P
+run_py left-out-P left-out P
 run_py rows-P rows P a b c f p
 step "the way back: the OIDC provider names no flow, the others name Keycloak's own"
 arm back K back

@@ -1854,15 +1854,14 @@ secondFactor:
 {{- $u -}}
 {{- end -}}
 
-{{- /* The two steps of the flow, a JSON list for kr.lvExec. Keycloak's authenticator for a first sign-in that has no account here, as REQUIRED: when the name
+{{- /* The one step of the flow, a JSON list for kr.lvExec. Keycloak's authenticator for a first sign-in that has no account here, as REQUIRED: when the name
 or the address belongs to an existing account it answers with an error page and creates and links nothing (IdpCreateUserIfUniqueAuthenticator, "Only show
-error message if the authenticator was required"). There is no step that confirms, verifies or links, so no state of the flow, however half-built, can link. The first
-step shows the "update profile" page only for a person whose profile lacks a required attribute. */ -}}
+error message if the authenticator was required"). There is no step that confirms, verifies or links, so no state of the flow, however half-built, can link.
+There is no "review profile" step either: that page lets the person edit the user name, so the name, the address and the other details come from the provider only. */ -}}
 {{- define "kr.fsSteps" -}}
 {{- $F := include "kr.fsAlias" . -}}
 {{- $s := list -}}
-{{- $s = append $s (dict "n" "review" "flow" $F "provider" "idp-review-profile" "req" "REQUIRED" "prio" 10 "del" true "config" (dict "update.profile.on.first.login" "missing")) -}}
-{{- $s = append $s (dict "n" "create" "flow" $F "provider" "idp-create-user-if-unique" "req" "REQUIRED" "prio" 20 "del" true) -}}
+{{- $s = append $s (dict "n" "create" "flow" $F "provider" "idp-create-user-if-unique" "req" "REQUIRED" "prio" 10 "del" true) -}}
 {{- $s | toJson -}}
 {{- end -}}
 

@@ -4,8 +4,7 @@ that belongs to an existing account is refused, never linked.
 
   default    a render without the key is byte-for-byte what the merge base with origin/main renders (a plain provider, a provider with
              firstBrokerLoginFlowAlias, with and without stepUpLadder.realmFlow and secondFactor); a render with the key differs (positive control).
-  render     with `refuse` the chart renders ONE flow (also for two providers), two steps (idp-review-profile REQUIRED with update.profile.on.first.login
-             "missing", then idp-create-user-if-unique REQUIRED), the delete policy on all three, and the two Configurations; each provider that sets it names
+  render     with `refuse` the chart renders ONE flow (also for two providers), one step (idp-create-user-if-unique REQUIRED), the delete policy on both, and the two Configurations; each provider that sets it names
              the flow, a provider that does not keeps what it had. No step of the flow confirms, verifies, asks for a password or links.
   ladder     with stepUpLadder.realmFlow and secondFactor.enabled the other flows and every postBrokerLoginFlowAlias are exactly what they are without the key.
   off        removing the key renders what a render without it renders (the flow objects are gone).
@@ -150,18 +149,18 @@ try:
     ok(len(flows) == 1 and flows[0]["spec"]["alias"] == FLOW and flows[0]["spec"]["topLevel"] is True and flows[0]["spec"]["providerId"] == "basic-flow",
        f"render: expected exactly one top-level flow {FLOW}, got {[f['spec']['alias'] for f in flows]}")
     steps = sorted(kinds(ds, "KeycloakAuthenticationExecution"), key=lambda d: d["spec"]["priority"])
-    ok(len(steps) == 2, f"render: expected two steps, got {len(steps)}")
-    want = [("idp-review-profile", 10, {"update.profile.on.first.login": "missing"}), ("idp-create-user-if-unique", 20, None)]
+    ok(len(steps) == 1, f"render: expected one step, got {len(steps)}")
+    want = [("idp-create-user-if-unique", 10, None)]
     for d, (prov, prio, cfg) in zip(steps, want):
         s = d["spec"]
         ok(s["flowAlias"] == FLOW and s["provider"] == prov and s["requirement"] == "REQUIRED" and s["priority"] == prio and s.get("config") == cfg
            and not s.get("subFlow"), f"render: step {prov} is {s}")
     # nothing in the flow can confirm, verify, ask for a password or link: only these two steps, and no sub-flow
-    allowed = {"idp-review-profile", "idp-create-user-if-unique"}
+    allowed = {"idp-create-user-if-unique"}
     ok({d["spec"].get("provider") for d in steps} == allowed and not any(d["spec"].get("subFlow") for d in steps),
-       "render: the flow holds a step other than the two, or a sub-flow")
+       "render: the flow holds a step other than the one, or a sub-flow")
     # a control that shows the whitelist rejects every step that links or proves
-    ok(not any(x in allowed for x in ("idp-confirm-link", "idp-email-verification", "idp-auto-link", "idp-username-password-form", "idp-detect-existing-broker-user")),
+    ok(not any(x in allowed for x in ("idp-confirm-link", "idp-email-verification", "idp-auto-link", "idp-username-password-form", "idp-detect-existing-broker-user", "idp-review-profile")),
        "render: the whitelist lets a linking step through")
     for d in flows + steps:
         ok(d["metadata"]["annotations"].get("krateo.io/deletion-policy") == "delete", f"render: {d['metadata']['name']} lacks the delete policy")

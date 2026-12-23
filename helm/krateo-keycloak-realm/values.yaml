@@ -349,7 +349,7 @@ identityProviders: []
 #    existingAccounts: refuse      # optional, the only value for now. A first sign-in through this provider always gets a NEW account, and a name or an
 #                                  # address that belongs to an existing account is refused (Keycloak's error page), never linked. The chart renders the
 #                                  # first sign-in flow itself (one for every provider that sets it: "first-sign-in-new-account", with Keycloak's
-#                                  # steps idp-review-profile and idp-create-user-if-unique, both REQUIRED, and no step that confirms or links).
+#                                  # step idp-create-user-if-unique, REQUIRED, and no step that confirms, reviews or links).
 #                                  # Needs keycloak-config-kog >= 0.26.0. Unset: the provider keeps Keycloak's own first sign-in flow, the render is unchanged
 #    syncMode: IMPORT              # optional: IMPORT | LEGACY | FORCE; the provider's default for its mappers. IMPORT: name, first and last name and
 #                                  # address are taken once, at the first sign-in; FORCE would take them again at every sign-in. Mappers that set

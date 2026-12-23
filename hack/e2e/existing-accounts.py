@@ -47,7 +47,7 @@ CTX = ssl.create_default_context(cafile=E["CA_FILE"]) if E.get("CA_FILE") else N
 def urlopen(req, data=None, timeout=30):
     return urllib.request.build_opener(urllib.request.HTTPSHandler(context=CTX)).open(req, data, timeout)
 FLOW = "first-sign-in-new-account"
-REQUIRED_PAIR = [("idp-create-user-if-unique", "REQUIRED"), ("idp-review-profile", "REQUIRED")]
+REQUIRED_PAIR = [("idp-create-user-if-unique", "REQUIRED")]
 PROVIDERS = [tuple(x.split(":")) for x in E["PROVIDERS"].split(",")] if E.get("PROVIDERS") else [("up-oidc", "oidc"), ("up-saml", "saml"), ("up-caps", "caps")]
 ARMS = {"K": dict(trust=True, sync="FORCE", refuse=False), "F": dict(trust=False, sync="FORCE", refuse=False), "R": dict(trust=False, sync="IMPORT", refuse=True),
         "P": dict(trust=False, sync="IMPORT", refuse=True, prefix=True)}
@@ -1033,8 +1033,8 @@ def providers_hold(expect_flow, label):
     fact("%s: the first sign-in flow each provider names in Keycloak" % label, got)
     if expect_flow:
         passfail("R", "%s: every provider names the chart's flow" % label, got and all(v == FLOW for v in got.values()))
-        passfail("R", "%s: the flow holds exactly idp-review-profile and idp-create-user-if-unique, both REQUIRED (%s)" % (label, flow_state()),
-                 flow_state() == [("idp-create-user-if-unique", "REQUIRED"), ("idp-review-profile", "REQUIRED")])
+        passfail("R", "%s: the flow holds exactly idp-create-user-if-unique, REQUIRED (%s)" % (label, flow_state()),
+                 flow_state() == REQUIRED_PAIR)
     else:
         passfail("R", "%s: no provider names the chart's flow" % label, got and all(v != FLOW for v in got.values()))
 
@@ -1095,69 +1095,64 @@ def g_window(secs):
     done = [(k, c_) for st, k, c_ in last_clash if st]
     part = [(k, c_) for st, k, c_ in last_clash if not st and k == "error"]
     fact("g window: rounds while the flow was still being built that ended at an error page (nobody got in, nothing was created or linked)", len(part))
-    passfail("R", "g window: once the provider named the chart's flow with both steps REQUIRED, every clash ended at the error page with status 409 (%d rounds)" % len(done),
+    passfail("R", "g window: once the provider named the chart's flow with its step REQUIRED, every clash ended at the error page with status 409 (%d rounds)" % len(done),
              bool(done) and all(k == "error" and c_ == 409 for k, c_ in done))
 
 
-def review_experiment():
-    """What the first sign-in does when the provider leaves out a detail, with the chart's flow (review step, then create) and with a flow that has only the create
-    step (no review page). The second provider and its flow are made through the admin API here (a fixture, removed at the end); the chart does not render them.
-    A provider whose client sends the name, the address and the names from attributes of the outside user, so each case can leave one out."""
-    NOREV = "exp-no-review"
-    api("POST", "/authentication/flows", {"alias": NOREV, "providerId": "basic-flow", "topLevel": True, "builtIn": False, "description": "test fixture"})
-    api("POST", "/authentication/flows/%s/executions/execution" % NOREV, {"provider": "idp-create-user-if-unique"})
-    ex = api("GET", "/authentication/flows/%s/executions" % NOREV)[0]
-    ex["requirement"] = "REQUIRED"
-    api("PUT", "/authentication/flows/%s/executions" % NOREV, ex)
-    base = api("GET", "/identity-provider/instances/up-caps")
-    base.update(alias="exp-caps", displayName="exp-caps", firstBrokerLoginFlowAlias=NOREV, internalId=None)
-    base.pop("internalId", None)
-    base["config"] = dict(base["config"], clientSecret=open(os.path.join(STATE, "up-secret-caps")).read())
-    api("POST", "/identity-provider/instances", base)
-    cl = api("GET", "/clients?clientId=caps-broker", realm=UP)[0]
-    cl["redirectUris"] = cl["redirectUris"] + ["%s/realms/%s/broker/exp-caps/endpoint" % (PUBLIC, REALM)]
-    api("PUT", "/clients/" + cl["id"], cl, realm=UP)
-    try:
-        cases = [("all details present (control)", dict(caps_first="Ex", caps_last="Person")),
-                 ("the last name is left out", dict(caps_first="Ex")),
-                 ("the first name is left out", dict(caps_last="Person")),
-                 ("the user name is left out", dict(caps_first="Ex", caps_last="Person", _noname=True)),
-                 ("the user name is longer than allowed (300 characters)", dict(caps_first="Ex", caps_last="Person", _long=True))]
-        for alias in ("up-caps", "exp-caps"):
-            flowname = "the chart's flow (review, then create)" if alias == "up-caps" else "a flow with only the create step"
-            for n, (label, d) in enumerate(cases):
-                nm = "rev-%s-%d" % (alias[:3], n)
-                mail = "%s@example.com" % nm
-                uname = None if d.get("_noname") else ("x" * 300 if d.get("_long") else nm)
-                attrs = dict(caps_username=uname, caps_email=mail, caps_first=d.get("caps_first"), caps_last=d.get("caps_last"))   # None: left out
-                up_user(nm, mail, "A", "B", groups=[UP_GROUP_A], attrs=attrs)
-                t0 = time.time()
-                br, res = first_signin(alias, nm)
-                dt = time.time() - t0
-                acc = users_by_email(REALM, mail)
-                snap = snapshot(REALM, acc[0]) if acc else None
-                fact("review: %s, %s: ends at %s after %.1f s; fields on that page %s; account %s" % (flowname, label, res.brief()[:200], dt,
-                     sorted(res.page.names()) if res.page else None, ("%s %s" % (snap["username"][:30], snap["requiredActions"])) if snap else "none"))
-                if res.kind == "verify-email":
-                    res, _ = through_mail(br, res, mail, nm)
-                    fact("review: %s, %s: after the mailed link" % (flowname, label), res.brief()[:200])
-                    if acc or users_by_email(REALM, mail):
-                        b2, r2 = first_signin(alias, nm)
-                        fact("review: %s, %s: the next sign-in ends at %s; fields %s" % (flowname, label, r2.brief()[:160], sorted(r2.page.names()) if r2.page else None))
-                        if r2.kind in ("update-profile", "page") and r2.page:
-                            fact("review: %s, %s: that page lets the person edit the user name" % (flowname, label), "yes" if "username" in r2.page.names() else "no")
-                if res.kind == "update-profile" and res.page:
-                    fact("review: %s, %s: the page lets the person edit the user name" % (flowname, label), "yes" if "username" in res.page.names() else "no")
-                global FAILS
-                if dt > 20 or res.kind == "stuck":
-                    say("FAIL  review: %s, %s: the sign-in did not end quickly (%.1f s, %s)" % (flowname, label, dt, res.kind))
-                    FAILS += 1
-    finally:
-        for call in (("DELETE", "/identity-provider/instances/exp-caps"), ("DELETE", "/authentication/flows/" + api("GET", "/authentication/flows")[[f["alias"] for f in api("GET", "/authentication/flows")].index(NOREV)]["id"])):
-            try:
-                api(*call)
-            except RuntimeError as e:
-                say("FACT  review: cleanup %s: %s" % (call[1], e))
+def left_out(arm):
+    """What the first sign-in does when the provider leaves out a detail. The provider up-caps sends the user name, the address and the names from attributes of
+    the outside user, so each case can leave one out. After the first sign-in the person signs in once more: which fields does the page ask for, can the user
+    name be edited there, and is an address that belongs to an existing account refused when it is typed there."""
+    ex_user, ex_mail = "lo-%s-existing" % arm.lower(), "lo-%s-existing@example.com" % arm.lower()
+    down_user(ex_user, ex_mail)
+    cases = [("all details present (control)", dict(first="Ex", last="Person"), True),
+             ("the last name is left out", dict(first="Ex"), True),
+             ("the first name is left out", dict(last="Person"), True),
+             ("the address is left out", dict(first="Ex", last="Person", noaddr=True), True),
+             ("the user name is left out", dict(first="Ex", last="Person", noname=True), True),
+             ("the user name is left out, a second person", dict(first="Ex", last="Person", noname=True), True),
+             ("the user name is longer than allowed (300 characters)", dict(first="Ex", last="Person", long=True), True)]
+    global FAILS
+    for n, (label, d, _) in enumerate(cases):
+        if arm == "P" and "user name is left out" not in label:
+            continue
+        nm = "lo-%s-%d" % (arm.lower(), n)
+        mail = None if d.get("noaddr") else "%s@example.com" % nm
+        uname = None if d.get("noname") else ("x" * 300 if d.get("long") else nm)
+        up_user(nm, mail or "unused-%s@example.com" % nm, "A", "B", groups=[UP_GROUP_A],
+                attrs=dict(caps_username=uname, caps_email=mail, caps_first=d.get("first"), caps_last=d.get("last")))   # None: left out
+        n0 = user_count(REALM)
+        t0 = time.time()
+        br, res = first_signin("up-caps", nm)
+        dt = time.time() - t0
+        made = api("GET", "/users?email=%s&exact=true" % urllib.parse.quote(mail)) if mail else []
+        if not made and uname and len(uname) < 200:
+            made = api("GET", "/users?username=%s&exact=true" % urllib.parse.quote(uname))
+        acc = made[0] if made else None
+        fact("%s first sign-in, %s: ends at %s after %.1f s; fields on that page %s; accounts %d to %d; new account %s" % (
+            arm, label, res.brief()[:150], dt, sorted(res.page.names()) if res.page else None, n0, user_count(REALM),
+            ("named %r, required actions %s" % (acc["username"][:40], acc.get("requiredActions"))) if acc else "none found by its address"))
+        if dt > 20 or res.kind == "stuck":
+            say("FAIL  %s first sign-in, %s: it did not end quickly (%.1f s, %s)" % (arm, label, dt, res.kind))
+            FAILS += 1
+        if res.kind == "verify-email" and mail:
+            res, _ = through_mail(br, res, mail, nm)
+            fact("%s first sign-in, %s: after the confirmation of the address" % (arm, label), res.brief()[:150])
+        if acc:
+            b2, r2 = first_signin("up-caps", nm)
+            names = sorted(r2.page.names()) if r2.page else None
+            fact("%s next sign-in, %s: ends at %s; fields %s" % (arm, label, r2.brief()[:150], names))
+            if r2.page and r2.page.forms and names and ({"firstName", "lastName", "email", "username"} & set(names)):
+                fact("%s next sign-in, %s: the page lets the person edit the user name" % (arm, label), "yes" if "username" in names else "no")
+                f = r2.page.forms[0]
+                extra = {k: "Typed" for k in ("firstName", "lastName") if k in names}
+                if "email" in names:
+                    extra["email"] = ex_mail          # an address that belongs to another account here
+                before = snapshot(REALM, ex_user)
+                r3 = drive(b2, f["action"], None, "POST", fields_of(f, extra, f["buttons"][0] if f["buttons"] else None))
+                fact("%s next sign-in, %s: an address of another account typed on that page: %s" % (arm, label, r3.brief()[:150]))
+                passfail("R", "%s next sign-in, %s: the address of another account is not taken (accounts with it: %s)" % (arm, label, users_by_email(REALM, ex_mail)),
+                         users_by_email(REALM, ex_mail) == [ex_user] and snapshot(REALM, ex_user) == before)
 
 
 # ---- setup and waits ------------------------------------------------------------------------------------------------------------
@@ -1246,14 +1241,14 @@ def await_arm(arm):
                 if not a["refuse"] and p.get("firstBrokerLoginFlowAlias") in (FLOW,):
                     ok = False
             fs = flow_state()
-            if a["refuse"] and fs != [("idp-create-user-if-unique", "REQUIRED"), ("idp-review-profile", "REQUIRED")]:
+            if a["refuse"] and fs != REQUIRED_PAIR:
                 ok = False
             if not a["refuse"] and want_flow is None and fs is not None and arm != "R":
                 pass
             if ok:
                 if arm == "F":
                     json.dump(ra_now(), open(os.path.join(STATE, "ra-F.json"), "w"))
-                say("PASS  Keycloak holds arm %s: trustEmail %s, syncMode %s, first sign-in flow %s" % (arm, a["trust"], a["sync"], "the chart's, REQUIRED review + create" if a["refuse"] else "Keycloak's own"))
+                say("PASS  Keycloak holds arm %s: trustEmail %s, syncMode %s, first sign-in flow %s" % (arm, a["trust"], a["sync"], "the chart's, REQUIRED create" if a["refuse"] else "Keycloak's own"))
                 return
         except RuntimeError:
             pass
@@ -1296,8 +1291,8 @@ def main():
         guarded("g", lambda c: g_back(), Ctx("R", "up-oidc", "oidc"))
     elif cmd == "g-window":
         guarded("g", lambda c: g_window(int(sys.argv[2])), Ctx("R", "up-oidc", "oidc"))
-    elif cmd == "review":
-        guarded("review", lambda c: review_experiment(), Ctx("R", "up-caps", "caps"))
+    elif cmd == "left-out":
+        guarded("left-out", lambda c: left_out(sys.argv[2]), Ctx(sys.argv[2], "up-caps", "caps"))
     elif cmd == "gone":
         guarded("gone", lambda c: gone(), Ctx("R", "up-oidc", "oidc"))
     else:
