@@ -1219,13 +1219,13 @@ protocolMappers:
   {{- end }}
 {{- end -}}
 
-{{- /* The KeycloakClient object name of a client of this chart. */ -}}
 {{- /* The event types the identity provider events reader writes a record for (the user events), as a JSON list. A type missing from
-realm.events.types is not stored by Keycloak, so the reader never sees it. Kept equal to the reader's own list by hack/check-events-reader-client.py. */ -}}
+realm.events.types is not stored by Keycloak, so the reader never sees it. The list is written in two repositories (here, and WantedTypes() in identity-lifecycle's internal/idpevents/mapping.go, which a test pins to the same names): whoever changes the reader's table of event types changes both. hack/check-events-reader-client.py pins this copy only. */ -}}
 {{- define "kr.eventsReaderTypes" -}}
 {{- list "CODE_TO_TOKEN_ERROR" "IDENTITY_PROVIDER_FIRST_LOGIN_ERROR" "IDENTITY_PROVIDER_LOGIN_ERROR" "IDENTITY_PROVIDER_POST_LOGIN_ERROR" "IDENTITY_PROVIDER_RESPONSE_ERROR" "EXECUTE_ACTIONS_ERROR" "EXECUTE_ACTION_TOKEN_ERROR" "LOGIN" "LOGIN_ERROR" "LOGOUT" "LOGOUT_ERROR" "REMOVE_CREDENTIAL" "REMOVE_CREDENTIAL_ERROR" "RESET_PASSWORD_ERROR" "SEND_RESET_PASSWORD" "SEND_RESET_PASSWORD_ERROR" "UPDATE_CREDENTIAL" "UPDATE_CREDENTIAL_ERROR" "UPDATE_EMAIL" "UPDATE_EMAIL_ERROR" "UPDATE_PROFILE" "UPDATE_PROFILE_ERROR" "VERIFY_EMAIL" "VERIFY_EMAIL_ERROR" | toJson -}}
 {{- end -}}
 
+{{- /* The KeycloakClient object name of a client of this chart. */ -}}
 {{- define "kr.clientObjName" -}}
 {{- printf "%s-%s" (include "kr.objName" .realm) (include "kr.objName" .clientId) | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
