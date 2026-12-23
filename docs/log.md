@@ -9,6 +9,12 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — people from an identity provider reach level 2
+
+**What.** With `stepUpLadder.realmFlow`, every `identityProviders[]` entry gets `postBrokerLoginFlowAlias: <realmFlowAlias>-after-provider`, and that flow is rendered: the sign-in at the provider
+counts as level 1, and level 2 is code or key, or the set-up of a code app. Before, a person without a password in the realm was shown a password form for a critical action and could not go on.
+**Changes an existing realm** that has both `realmFlow` and a provider: one flow with its steps is new, and each provider gets the one field. Needs no new value. Proven with keycloak-upstream-realm's `e2e-brokered-signin`.
+
 ## Unreleased — `realm.bruteForce.preset`: one named set of brute-force values
 
 **What.** `realm.bruteForce.preset` (`""` by default, enum `""` and `standard`) expands to `enabled: true`, `failureFactor: 10`, `waitIncrementSeconds: 300`,

@@ -1503,6 +1503,22 @@ Args: flow (alias), t (name prefix), ordinary (bool). Returns a JSON list of ste
 {{- $s | toJson -}}
 {{- end -}}
 
+{{- /* The flow Keycloak runs after EVERY sign-in through an identity provider (postBrokerLoginFlowAlias of each provider, with realmFlow). Such a sign-in passes by the forms of the ladder, so without it no level is
+recorded: a request for level 2 would start at level 1, a password this person does not have here. The sign-in at the provider counts as level 1; when the client asked for level 2 the same "code or key, or set up a code app" follows.
+The first step always lets the person through: a flow of conditional steps alone ends in an error when none of them applies. */ -}}
+{{- define "kr.lvAfterProviderAlias" -}}{{- $v := include "kr.values" . | fromYaml -}}{{ printf "%s-after-provider" $v.stepUpLadder.realmFlowAlias }}{{- end -}}
+{{- define "kr.lvAfterProvider" -}}
+{{- $F := .flow -}}{{- $t := .t -}}{{- $s := list -}}
+{{- $s = append $s (dict "n" (printf "%s-pass" $t) "flow" $F "provider" "allow-access-authenticator" "req" "REQUIRED" "prio" 10) -}}
+{{- $s = append $s (dict "n" (printf "%s-loa1" $t) "flow" $F "sub" (printf "%s-loa1" $F) "req" "CONDITIONAL" "prio" 20) -}}
+{{- $s = append $s (dict "n" (printf "%s-loa1-cond" $t) "flow" (printf "%s-loa1" $F) "provider" "conditional-level-of-authentication" "req" "REQUIRED" "prio" 10 "config" (dict "loa-condition-level" "1" "loa-max-age" "36000")) -}}
+{{- $s = append $s (dict "n" (printf "%s-loa1-pass" $t) "flow" (printf "%s-loa1" $F) "provider" "allow-access-authenticator" "req" "REQUIRED" "prio" 20) -}}
+{{- $s = append $s (dict "n" (printf "%s-loa2" $t) "flow" $F "sub" (printf "%s-loa2" $F) "req" "CONDITIONAL" "prio" 30) -}}
+{{- $s = append $s (dict "n" (printf "%s-loa2-cond" $t) "flow" (printf "%s-loa2" $F) "provider" "conditional-level-of-authentication" "req" "REQUIRED" "prio" 10 "config" (dict "loa-condition-level" "2" "loa-max-age" "0")) -}}
+{{- $s = concat $s (include "kr.lvHaveSetup" (dict "flow" (printf "%s-loa2" $F) "t" (printf "%s-l2" $t)) | fromJsonArray) -}}
+{{- $s | toJson -}}
+{{- end -}}
+
 {{- /* waitFor of a binding, computed from the steps that are rendered (never typed): the number of steps of the flow tree and the number of them that carry a config. Args: steps (list). Returns JSON {executions, configured}. */ -}}
 {{- define "kr.lvWaitFor" -}}
 {{- $n := 0 -}}{{- $m := 0 -}}
