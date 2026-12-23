@@ -8,6 +8,7 @@
 # inside this run and never printed. Exit status: the number of FAIL lines.
 # Order: install this tree with realmFlow (all switches off) -> rows -> switch 1 (amr) -> rows -> switch 2 (oidcConfig) -> rows, the OIDCConfig block ->
 # switch 3 (enabled) -> rows, one browser binding -> back out 3, 2, 1 with the rows of each state.
+# LEG=required-groups runs hack/e2e/required-groups.sh instead, after the same installation.
 # With BASE_CHART (a published version that has stepUpLadder.realmFlow) and KOG_BASE instead: install both with realmFlow on and keys off -> rows -> upgrade
 # keycloak-config-kog in place -> upgrade to this tree with switches 1 and 2 in ONE step (stepUp Record where authn serves it) -> rows -> Require -> back to BASE_CHART.
 set -uo pipefail
@@ -302,7 +303,7 @@ rel() { # rel install|upgrade AMR OIDC SF ; the log is $WK/rel.log
   else hm upgrade sf "${CH:-$CHARTTGZ}" -n $NS -f $WK/sf-values.yaml > $WK/rel.log 2>&1; fi
 }
 py() { mkdir -p $OUT/shots; env SHOTS=$OUT/shots PUBLIC=$KC_PUBLIC_URL LOCAL=$LOCAL TLS_PORT=$TLS_PORT REALM=$REALM PORTAL=$CLIENT APPCLIENT=$APPC CALLBACK=$CALLBACK \
-  BOOT_ID_FILE=$WK/boot-id BOOT_SECRET_FILE=$WK/boot-secret WORK=$WK "$WK/venv/bin/python" -I -u $HERE/realm-flow.py "$@"; }
+  AUTHN_URL=$AUTHN_LOCAL OIDC_NAME=$OIDCNAME BOOT_ID_FILE=$WK/boot-id BOOT_SECRET_FILE=$WK/boot-secret WORK=$WK "$WK/venv/bin/python" -I -u $HERE/realm-flow.py "$@"; }
 state() { py state 2>/dev/null | tr '\n' ' '; }
 want_state() { # retry while the realm does not exist yet (exit 3); stop at once on anything that cannot heal (exit 4)
   local want=$1 out rc
@@ -369,6 +370,12 @@ roll() { # roll LABEL AMR OIDC SF PHASE : upgrade while sign-ins run, wait for e
   PREV_SF=$4
   srows "$5" $([ "$5" = off ] && echo after)
 }
+
+# LEG=required-groups: authn's secondFactor.requiredGroups against this chart's levels (the three switches of the other legs are not rolled here)
+if [ "${LEG:-}" = required-groups ]; then
+  . "$HERE/required-groups.sh"
+  exit $FAILS
+fi
 
 crd_has() { kc get crd oidcconfigs.oidc.authn.krateo.io -o json | jq -e "[.spec.versions[]|select(.served)|(.schema.openAPIV3Schema.properties.spec.properties.secondFactor.properties // {})|has(\"$1\")]|any" >/dev/null; }
 step_up_field() { kc -n $NS get oidcconfig $OIDCNAME -o json | jq -r '.spec.secondFactor.stepUp // "absent"'; }
