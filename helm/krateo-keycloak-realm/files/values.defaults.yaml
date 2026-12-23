@@ -419,8 +419,8 @@ parentClient:
   clientId: krateo-portal
   name: Krateo portal
   rootUrl: ""
-  # The portal's address, e.g. https://cmp.example.com. Keycloak's pages link back to it ("Start again", "Back to application") where a
-  # sign-in cannot go on; without it those pages have no way back. "" = not rendered.
+  # The portal's address, e.g. https://cmp.example.com. Keycloak's error and information pages link back to it ("Back to
+  # application") while Keycloak still knows which client the person came from. "" = not rendered, no link.
   baseUrl: ""
   # REQUIRED when enabled: the PORTAL FRONTEND's OIDC callback page (it receives Keycloak's redirect and
   # hands the code to authn), not an authn URL; authn never receives the browser redirect. E.g. with

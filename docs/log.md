@@ -11,7 +11,7 @@ timestamp: 2026-11-11T00:00:00Z
 
 ## Unreleased — `parentClient.baseUrl`: a way back to the portal from Keycloak's pages
 
-New value, empty by default (nothing rendered). With the portal's address in it, Keycloak's error and expired pages offer a link to start again.
+New value, empty by default (nothing rendered). With the portal's address in it, Keycloak's error and information pages link back to it, while Keycloak still knows which client the person came from (not once the sign-in's cookies are gone).
 
 ## Unreleased — people from an identity provider reach level 2
 
