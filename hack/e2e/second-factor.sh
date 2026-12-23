@@ -382,6 +382,7 @@ cmp_steps() {
 }
 step_config_id() { api GET "/authentication/flows/$(jq -rn --arg f "$1" '$f|@uri')/executions" | jq -r --arg p "$2" '[.[]|select(.providerId==$p and .level==0)][0].authenticationConfig // empty'; }
 step_config() { api GET "/authentication/config/$1"; }
+# (Keycloak shows a setting it has no name for as "**********", so for "by.hand" only its presence is read here)
 steps_before() { # one declared setting changed by hand and one undeclared added on step A; one undeclared added on step B
   cmp_steps before; local rc=$?
   [ $rc = 0 ] && grep -qE 'with-settings-compared=([2-9]|[1-9][0-9])' $OUT/steps-before.txt && pass "step settings: nothing differs before anything is changed by hand" || { fail "step settings before the change: exit $rc"; return; }
@@ -392,7 +393,7 @@ steps_before() { # one declared setting changed by hand and one undeclared added
   [ -n "$A_ID" ] && [ -n "$B_ID" ] && [ "$A_ID" != "$B_ID" ] || { fail "step settings: the settings of $A_NAME and $B_NAME were not found in Keycloak"; return; }
   A_OLD=$(step_config "$A_ID" | jq -r --arg k "$A_KEY" '.config[$k]')
   step_config "$A_ID" | jq --arg k "$A_KEY" '.config[$k]="4242"|.config["by.hand"]="4343"' | api PUT "/authentication/config/$A_ID" -d @- ; step_config "$B_ID" | jq '.config["by.hand"]="4343"' | api PUT "/authentication/config/$B_ID" -d @-
-  [ "$(step_config "$A_ID" | jq -r --arg k "$A_KEY" '.config[$k]+" "+.config["by.hand"]')" = "4242 4343" ] && [ "$(step_config "$B_ID" | jq -r '.config["by.hand"]')" = 4343 ] && pass "step settings: changed by hand: $A_KEY of $A_NAME" || { fail "step settings: the change by hand did not take"; return; }
+  [ "$(step_config "$A_ID" | jq -r --arg k "$A_KEY" '.config[$k]+" "+(.config|has("by.hand")|tostring)')" = "4242 true" ] && [ "$(step_config "$B_ID" | jq -r '.config|has("by.hand")')" = true ] && pass "step settings: changed by hand: $A_KEY of $A_NAME" || { fail "step settings: the change by hand did not take"; return; }
   sleep 210
   cmp_steps changed; rc=$?
   [ $rc = 1 ] && [ "$(grep -c '^WOULD BE CORRECTED' $OUT/steps-changed.txt)" = 1 ] && grep -qF "WOULD BE CORRECTED $A_NAME " $OUT/steps-changed.txt && grep -qE "settings that differ: $A_KEY\$" $OUT/steps-changed.txt && pass "step settings: exactly the changed step and its setting are named" || fail "step settings after the change: exit $rc"
