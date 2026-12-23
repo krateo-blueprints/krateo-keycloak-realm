@@ -9,6 +9,22 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — `identityProviders[].existingAccounts`: a first sign-in never links to an existing account
+
+**What.** New optional key per provider, the only value `refuse` (unset renders exactly what it did, `hack/check-existing-accounts.py` compares byte for byte with the merge base). The chart renders one first sign-in flow of its own, `first-sign-in-new-account`, once for every provider that sets it: `idp-create-user-if-unique` (REQUIRED, the only step; name, address and the other details come from the provider). With that step REQUIRED, Keycloak answers a name or an address that belongs to an existing account with an error page and creates and links nothing. The flow has no step that confirms, verifies or links. The provider names it in `firstBrokerLoginFlowAlias`; the two keys together are refused, and so is an alias another flow of the chart already has.
+
+**Needs.** keycloak-config-kog 0.26.0 (the chart's floor); the render names the kind where it is not served. Works with and without `stepUpLadder.realmFlow` and `secondFactor`, whose flows are unchanged.
+
+**Examples.** The commented provider example now shows `trustEmail: false`, `syncMode: IMPORT` on the provider and `FORCE` on the group mappers, and says what each does.
+
+**Upgrading.** Switching the key on points the provider at the new flow once it exists (Keycloak refuses a flow that is not there); people already linked sign in as before. Switching it off removes the flow after the provider stops naming it.
+
+## Unreleased — `accountLinking.selfService` and a render check for the alias prefix
+
+**What.** New realm-wide key `accountLinking.selfService` (null renders nothing; false disables Keycloak's required action `idp_link`, so a signed-in person cannot add a provider to their own account; true enables it). One orphaned `KeycloakRequiredAction` with Keycloak's own name and priority. The render also refuses a provider whose alias plus a hyphen begins another provider's alias, and a `users[]` name that begins with such an alias and a hyphen, but only where a provider uses `${ALIAS}` in a user name mapper (the documented way to give people a local name that carries the provider's alias).
+
+**Needs.** keycloak-config-kog >= 0.19.0 (`KeycloakRequiredAction`) for the key. Nothing for the check.
+
 ## 2026-12-23 — `e2e-second-factor`: a leg for authn's `secondFactor.requiredGroups`, and `hack/second-factor-count.sql`
 
 The new leg `required groups` runs authn's list of groups that must prove a second factor against this chart's levels (`secondFactor.enabled` stays false), with the rows of a member with and without a code app, a group below a listed one, two listed groups, the way back, the wrong order (list on, `secondFactor.oidcConfig` off: 403 `SignInMethodNotAllowed`), the clients that do not go through authn, and security keys on and off again (docs/second-factor.md). `hack/second-factor-count.sql` counts, as numbers only, who in a group could give a second factor today; proven in the same leg.

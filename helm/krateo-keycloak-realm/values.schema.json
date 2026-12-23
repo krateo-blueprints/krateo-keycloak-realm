@@ -1428,6 +1428,13 @@
           "firstBrokerLoginFlowAlias": {
             "type": "string"
           },
+          "existingAccounts": {
+            "type": "string",
+            "enum": [
+              "refuse"
+            ],
+            "description": "refuse: a person who signs in through this provider for the first time always gets a new account, and a name or an address that belongs to an existing account is refused, never linked. The chart renders the first sign-in flow itself; not with firstBrokerLoginFlowAlias."
+          },
           "syncMode": {
             "type": "string",
             "enum": [
@@ -1810,6 +1817,23 @@
           ],
           "title": "Force login after reset",
           "description": "true: after the link the person is not signed in. false: Keycloak's original. null: not touched.",
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "accountLinking": {
+      "type": "object",
+      "title": "Account linking",
+      "description": "Realm-wide. selfService: null renders nothing, false disables Keycloak's required action idp_link (a signed-in person cannot add a provider to their account), true enables it.",
+      "properties": {
+        "selfService": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "title": "Linking by signed-in people",
+          "description": "null: not touched. false: the required action idp_link is disabled. true: enabled (Keycloak's own state).",
           "default": null
         }
       },

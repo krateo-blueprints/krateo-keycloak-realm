@@ -329,7 +329,7 @@ users: []
 # fails, naming them, where it does not); the mapper Configuration is rendered only when some provider declares a mapper.
 # Refused at render: a duplicate alias, a duplicate mapper name within a provider, a providerId other than oidc or saml, a
 # mapper group that is neither a declared groups[] name nor a full path under one, `oidc` on a saml provider (and the reverse),
-# `claims` on a saml provider and `attributes` on an oidc one.
+# `claims` on a saml provider and `attributes` on an oidc one, existingAccounts together with firstBrokerLoginFlowAlias, and a first sign-in flow whose alias another flow of the chart already has.
 # Both kinds are rendered with krateo.io/deletion-policy: delete whatever deletionPolicy says: they grant access, so removing a provider
 # or a mapper from here (or uninstalling) deletes it in Keycloak too (a provider's delete removes users' federated links, not the users).
 # A mapper's full-path group (/tenants/sub) should exist in Keycloak (declare it under groups[].children, or create it in Keycloak). If it does not,
@@ -339,12 +339,21 @@ identityProviders: []
 #    providerId: oidc              # required: oidc | saml
 #    displayName: Upstream (OIDC)
 #    enabled: true                 # optional, default true
-#    trustEmail: true              # optional, Keycloak's own default when unset
+#    trustEmail: false             # optional, Keycloak's own default when unset. true counts every address the provider sends as confirmed: set it
+#                                  # only when the provider confirms the addresses of its people. With false, Keycloak asks the person to confirm the
+#                                  # address by mail at the first sign-in (realm.verifyEmail)
 #    storeToken: false             # optional
 #    linkOnly: false               # optional
 #    hideOnLogin: false            # optional
-#    firstBrokerLoginFlowAlias: first broker login   # optional
-#    syncMode: FORCE               # optional: IMPORT | LEGACY | FORCE; the provider's default for its mappers
+#    firstBrokerLoginFlowAlias: first broker login   # optional: the flow Keycloak runs at the first sign-in. Not together with existingAccounts
+#    existingAccounts: refuse      # optional, the only value for now. A first sign-in through this provider always gets a NEW account, and a name or an
+#                                  # address that belongs to an existing account is refused (Keycloak's error page), never linked. The chart renders the
+#                                  # first sign-in flow itself (one for every provider that sets it: "first-sign-in-new-account", with Keycloak's
+#                                  # step idp-create-user-if-unique, REQUIRED, and no step that confirms, reviews or links).
+#                                  # Needs keycloak-config-kog >= 0.26.0. Unset: the provider keeps Keycloak's own first sign-in flow, the render is unchanged
+#    syncMode: IMPORT              # optional: IMPORT | LEGACY | FORCE; the provider's default for its mappers. IMPORT: name, first and last name and
+#                                  # address are taken once, at the first sign-in; FORCE would take them again at every sign-in. Mappers that set
+#                                  # their own syncMode (the group mappers below: FORCE) keep it, so groups stay current
 #    clientSecretRef:              # oidc client credential, by reference only
 #      name: upstream-oidc-client  # a Secret in the release namespace
 #      key: clientSecret
@@ -387,6 +396,15 @@ identityProviders: []
 #          - key: groups
 #            value: team-a
 #        regex: false              # are the claim/attribute values regular expressions (default false)
+#      - name: local-name          # a name for the person here that carries the provider's alias: "<alias>-<name at the provider>". With
+#        type: oidc-username-idp-mapper          # saml-username-idp-mapper on a saml provider (template ${ALIAS}-${NAMEID})
+#        syncMode: IMPORT          # IMPORT: the name is made once, at the first sign-in, and stays when the provider later changes the name
+#        config:
+#          template: "${ALIAS}-${CLAIM.preferred_username}"
+#          target: LOCAL
+#        # With it, a name at the provider that equals a local name does not meet it (the address is still refused where it belongs to an
+#        # existing account). Two rules, checked at render for this chart's own providers and users: no alias is the beginning of another alias
+#        # followed by a hyphen, and no local account (users[] here, or made by other means) has a name that starts with an alias and a hyphen
 #      - name: team-a-to-subgroup  # includeAncestors: also make the user an EXPLICIT member of every ancestor of `group`
 #        type: oidc-advanced-group-idp-mapper
 #        syncMode: FORCE
@@ -522,6 +540,17 @@ resetCredentials:
   # true: after the link the person is not signed in; they sign in with the new password (and their code app where one is asked
   # for). false: Keycloak's original (the link signs the person in).
   forceLogin: null
+
+# Whether a person who is already signed in can link another identity provider to their own account on the account page
+# ("Linked accounts"). REALM-WIDE: it applies to every provider of the realm, not only to those with existingAccounts.
+# Three-state: null (the default) renders nothing and leaves Keycloak as it is; false disables Keycloak's required action
+# `idp_link` (the one that account page and applications call with kc_action=idp_link:<alias>), so nobody adds a provider to an
+# account themselves; true enables it (Keycloak's own state). Providers that are already linked keep working for sign-in.
+# Where no account should ever be linked, set this to false together with existingAccounts: refuse on the providers: the first is
+# about people who are signed in, the second about a first sign-in. Needs keycloak-config-kog with KeycloakRequiredAction (>= 0.19.0).
+# Removing the key from your values does NOT write the state back (the object is orphaned): set true to enable it again.
+accountLinking:
+  selfService: null
 
 # A second factor at every sign-in for the members of the given groups, by code (an authenticator app) or by security key. OFF by default: nothing
 # below is rendered and nothing in Keycloak changes while enabled is false. See docs/second-factor.md for the design and what was measured.
