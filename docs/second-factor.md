@@ -47,6 +47,19 @@ Every step that proves a factor carries `default.reference.value` and `default.r
 * Mailed links (set password, e-mail confirmation) open in a foreign browser without a session and without a way into the portal; in a browser that holds another account's session they are refused and keep that session.
 * `amr` is `[pwd]`, `[pwd, otp]` or `[pwd, pop]`; after the reference max age it is `[]`; the first set-up says `[pwd]` only.
 
+## With authn's `secondFactor.requiredGroups` (measured: authn 0.88.0, Keycloak 26.8.3, keycloak-config-kog 0.30.0)
+
+The leg `required groups` of `e2e-second-factor` sets `groupsFullPath`, `stepUpLadder.realmFlow`, `secondFactor.amr`, `secondFactor.oidcConfig` (`stepUp: Require`) and `oidcConfig.stepUp` (`gold`), with `secondFactor.enabled` **false**, and authn's `secondFactor.requiredGroups`. Every sign-in goes through the portal client, a real browser and authn's `/oidc/login`.
+
+* A listed group (`["/admins"]`): a member with a code app gets 403 `SecondFactorRequired` with the password only; the address `extensions.secondFactorAuthCodeURL` of `GET /strategies` asks for the code only (no password) and gives 200; a second sign-in in the same browser session shows no page and gives 200. A member without a code app gets the set-up of an app at that address and 403 `SecondFactorRequired` once more (no proof in that round); with the next code it is 200. A member of a group below a listed one (`/admins/ops`) behaves the same. A person in no listed group gets 200 with the password only, never a code page.
+* Two listed groups (`["/admins", "/approvers"]`): a member of either, or of both, behaves as above; a person in neither gets 200.
+* The list emptied in a roll of authn alone: members get 200 with the password only.
+* Wrong order, the list on and `secondFactor.oidcConfig` off: `/strategies` offers no `secondFactorAuthCodeURL`, members are refused with 403 `SignInMethodNotAllowed`, others get 200. Emptying the list repairs it.
+* A client that does not go through authn, with `secondFactor.enabled` false: a member with a code app is asked for the code at the account console and at a plain client (realm flow), and for the password only at the portal client; a member without an app is asked for the password only everywhere. The chart's own block (`secondFactor.enabled`) is what asks members at every client.
+* Security keys (`stepUpLadder.realmFlowSecurityKeys` true): a member with a key gets 403 with the password only, then 200 with the key alone, and the token's `amr` is `[pwd, pop]` (the OIDCConfig maps `pop` to `security_key`). With keys switched off again the key credential stays in Keycloak, Keycloak **still accepts the key** at the code address, and authn answers 403 `SecondFactorRequired` (`pop` is no longer mapped); the same person's code still gives 200. Switch keys off only after people with a key have been told, or remove their keys first.
+
+`hack/second-factor-count.sql` (numbers only, read-only) was proven in the same leg against known people: with an app, with none, one disabled, one in a subgroup, one in the group and its subgroup (counted once), a service account (left out), the people with a key, and a client bound to a named flow (counted, and not under another alias, and not after the binding is removed).
+
 ## Every Keycloak update
 
 The silent `upstream_mfa` step puts a configuration on `allow-access-authenticator`, which Keycloak documents as not configurable (the factory says so); it is honoured on 26.8.3. The end-to-end arm takes the Keycloak image as an input and **fails loudly** if a Keycloak stops honouring it (the `upstream_mfa` value would no longer appear in `amr`). Run it with the new image at every Keycloak update.
