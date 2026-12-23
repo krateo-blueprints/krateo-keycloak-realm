@@ -272,7 +272,14 @@ def cmd_dump(alias):
 
 
 def cmd_state():
-    r = api("GET", "")
+    try:
+        r = api("GET", "")
+    except RuntimeError as e:
+        if "404" in str(e):
+            say("pending: the realm does not exist yet"); sys.exit(3)      # can heal: the caller retries
+        say("cannot read the realm: %s" % str(e)[:200]); sys.exit(4)         # cannot heal: the caller stops
+    except Exception as e:
+        say("cannot read the realm: %s" % str(e)[:200]); sys.exit(4)
     flows = {f["id"]: f["alias"] for f in api("GET", "/authentication/flows")}
     c = api("GET", "/clients?clientId=" + PORTAL)[0]
     ov = (c.get("authenticationFlowBindingOverrides") or {}).get("browser")
@@ -380,6 +387,97 @@ def shot(br, name):
     except Exception: pass
 
 
+def dump_amr(client):
+    """After a red amr row: the client's mappers and the reference configs of the live flows, so that the row explains itself."""
+    try:
+        c = api("GET", "/clients?clientId=" + client)[0]
+        say("DUMP client %s mappers: %s" % (client, [(m["name"], m["protocolMapper"]) for m in c.get("protocolMappers") or []]))
+        for f in api("GET", "/authentication/flows"):
+            if not f["alias"].endswith("-levels") and "-pbl-" not in f["alias"]: continue
+            for e in api("GET", "/authentication/flows/%s/executions" % urllib.parse.quote(f["alias"])):
+                if e.get("authenticationConfig"):
+                    cfg = api("GET", "/authentication/config/" + e["authenticationConfig"])
+                    say("DUMP %s | %s | %s | %s" % (f["alias"], e.get("providerId") or e.get("displayName"), cfg["alias"], cfg["config"].get("default.reference.value")))
+    except Exception as x:
+        say("DUMP failed: %s" % str(x)[:120])
+
+
+def cmd_sf(phase):
+    """secondFactor rows: phase off | amr | oidc | on (the state of the three switches); fresh people in every row, members of the group `admins` where named."""
+    listen()
+    gid = api("GET", "/group-by-path/admins")["id"]
+    if not api("GET", "/clients?clientId=sf-direct"):
+        api("POST", "/clients", {"clientId": "sf-direct", "enabled": True, "publicClient": True, "standardFlowEnabled": False, "directAccessGrantsEnabled": True})
+    def person(app, member):
+        u = fresh(app)
+        if member: api("PUT", "/users/%s/groups/%s" % (uid(u), gid))
+        return u
+    def amr_of(tok): return (jwt(tok["id_token"]).get("amr") if tok else None) or []
+    def direct(u):
+        d = urllib.parse.urlencode({"grant_type": "password", "client_id": "sf-direct", "username": u, "password": st()["pw"][u], "scope": "openid"}).encode()
+        try: return urllib.request.urlopen(LOCAL + "/realms/%s/protocol/openid-connect/token" % REALM, d).status
+        except urllib.error.HTTPError as e: return e.code
+    amr_on = phase in ("amr", "oidc", "on")
+    with sync_playwright() as p:
+        for client in (APPC, PORTAL):
+            for member in (False, True):
+                who = "member" if member else "other person"
+                # with a code app
+                u = person(True, member); br = Browser(p); tr, tok = go(br, client, {}, u); br.close()
+                a = amr_of(tok); ncode = list(tr).count("CODE"); need_code = ncode > 0
+                ok = bool(tok) and (("pwd" in a and ("otp" in a) == need_code) if amr_on else not a)
+                want_code = (client == APPC) or (phase == "on" and member)
+                verdict(ok and need_code == want_code and ncode <= 1, "%s with a code app through %s (%s): amr %s, code %s" % (who, client, phase, a, ("asked %d time(s)" % ncode) if need_code else "not asked"), str(tr))
+                if not ok: dump_amr(client)
+                if tok:
+                    gc = jwt(tok["id_token"]).get("groups") or []
+                    verdict(gc == (["admins"] if member else []), "%s through %s (%s): the groups claim is %s, the same in every state" % (who, client, phase, gc))
+                # without a factor
+                u = person(False, member); br = Browser(p); tr, tok = go(br, client, {}, u); br.close()
+                a = amr_of(tok); setup = "SET-UP-APP" in tr
+                want_setup = phase == "on" and member
+                verdict(bool(tok) and setup == want_setup and (("pwd" in a) if amr_on else not a), "%s with no factor through %s (%s): %s, amr %s" % (who, client, phase, "set-up offered" if setup else "password only", a), str(tr))
+                if bool(tok) and amr_on and "pwd" not in a: dump_amr(client)
+        # a critical action (acr_values=gold) in a session that began with the password only: its token proves the code once the switch is on, and only then
+        def gold(u, **kw):
+            br = Browser(p); t0, _ = go(br, PORTAL, {}, u); tr, tok = go(br, PORTAL, {"acr_values": "gold"}, u, **kw); br.close()
+            return t0, tr, tok, (jwt(tok["id_token"]).get("acr") if tok else None), sorted(amr_of(tok))
+        t0, tr, tok, acr, a = gold(person(True, False))
+        verdict(acr == "gold" and "CODE" not in t0 and list(tr).count("CODE") == 1 and a == (["otp", "pwd"] if amr_on else []), "a critical action with the code (%s): acr %s, amr %s" % (phase, acr, a), "sign-in %s, action %s" % (t0, tr))
+        t0, tr, tok, acr, a = gold(person(True, False), nocode=True)
+        verdict(tok is None and "CODE-ASKED" in tr, "a critical action without the code (%s): no token" % phase, str(tr))
+        t0, tr, tok, acr, a = gold(person(False, False))
+        verdict(acr == "gold" and "SET-UP-APP" in tr and "SET-UP-APP" not in t0 and a == (["pwd"] if amr_on else []), "a critical action of a person with no factor (%s): the set-up is offered, acr %s, amr %s (no proof in that round)" % (phase, acr, a), "sign-in %s, action %s" % (t0, tr))
+        # removal stays protected in every state: with a password-only session the REST removal of a code app is refused (403), through the account console and the portal
+        for client in ("account-console", PORTAL):
+            u = person(True, phase == "on"); br = Browser(p); go(br, PORTAL, {}, u, nocode=True)
+            tr, tok = go(br, client, {}, u, nocode=True)
+            if not tok:
+                verdict(True, "removal through %s (%s): no token without the code" % (client, phase), str(tr)[:80])
+            else:
+                c, _b = acct("DELETE", "/credentials/" + creds(u)[0][1], tok["access_token"])
+                verdict(c == 403 and n_of(u, "otp") == 1, "removal through %s (%s): REST refused" % (client, phase), "status %s" % c)
+            br.close()
+        # the direct grant flow: members are refused with the second factor on, everybody else as before
+        u = person(False, True); c1 = direct(u); u = person(False, False); c2 = direct(u)
+        verdict((c1 != 200) == (phase == "on") and c2 == 200, "direct grant (%s): member %s, other person %s" % (phase, c1, c2))
+    # what each switch put into Keycloak is gone when it is backed out: the reference values on the steps (switch 1), the direct grant and post broker login flows (switch 3)
+    flows = [f["alias"] for f in api("GET", "/authentication/flows")]
+    refs = 0
+    for a in flows:
+        if not a.endswith("-levels"): continue
+        for e in api("GET", "/authentication/flows/%s/executions" % urllib.parse.quote(a)):
+            if e.get("authenticationConfig") and api("GET", "/authentication/config/" + e["authenticationConfig"])["config"].get("default.reference.value"): refs += 1
+    # pinned both ways: the provider does not delete a config the spec drops (an omitted field says nothing), so after backing out switch 1 exactly the 9 reference
+    # values of the base steps remain (none of the block's 6), and no token has amr because the clients lose the mapper
+    after = len(sys.argv) > 3
+    want = {"off": 9 if after else 0, "amr": 9, "oidc": 9, "on": 15}[phase]
+    verdict(refs == want, "reference values on the steps (%s%s): %d, expected %d" % (phase, ", after backing out" if after else "", refs, want))
+    own = [a for a in flows if a.endswith("-direct") or "-pbl-" in a]
+    verdict(bool(own) == (phase == "on"), "direct grant and post broker login flows (%s): %s" % (phase, own))
+    return FAILS
+
+
 def cmd_keycheck(client):
     """Registering a key through CLIENT: refused (nothing offered) while webauthn-register is disabled, asks the existing factor first once it is enabled."""
     listen()
@@ -449,18 +547,24 @@ def cmd_keyrows():
     return FAILS
 
 
-def cmd_loop(stop, log):
+def cmd_loop(stop, log, members=""):
+    """Sign-ins until STOP exists. Each line: time client who(app|none|member) OK|FAIL trace. With MEMBERS the loop also signs in a member of the group
+    `admins` (who = member) through the portal, which is where a second factor is or is not asked of a member."""
     listen(); n = 0
+    gid = api("GET", "/group-by-path/admins")["id"] if members else None
+    plan = [(PORTAL, "app"), (APPC, "app"), (PORTAL, "none"), (APPC, "none")] + ([(PORTAL, "member")] if members else [])
     with sync_playwright() as p, open(log, "a") as lf:
         while not os.path.exists(stop):
-            for client, app in ((PORTAL, True), (APPC, True), (PORTAL, False), (APPC, False)):
+            for client, who in plan:
                 if os.path.exists(stop): break
                 n += 1; u = None
                 try:
-                    u = fresh(app); br = Browser(p); t0 = time.time(); tr, tok = go(br, client, {}, u); br.close()
-                    lf.write("%s %s %s %s %s\n" % (time.strftime("%H:%M:%S", time.gmtime(t0)), client, "app" if app else "none", "OK" if tok else "FAIL", ",".join(tr)[:80])); lf.flush()
+                    u = fresh(who != "none")
+                    if who == "member": api("PUT", "/users/%s/groups/%s" % (uid(u), gid))
+                    br = Browser(p); t0 = time.time(); tr, tok = go(br, client, {}, u); br.close()
+                    lf.write("%s %s %s %s %s\n" % (time.strftime("%H:%M:%S", time.gmtime(t0)), client, who, "OK" if tok else "FAIL", ",".join(tr)[:80])); lf.flush()
                 except Exception as e:
-                    lf.write("%s %s %s ERROR %s\n" % (time.strftime("%H:%M:%S", time.gmtime()), client, "app" if app else "none", str(e)[:80])); lf.flush()
+                    lf.write("%s %s %s ERROR %s\n" % (time.strftime("%H:%M:%S", time.gmtime()), client, who, str(e)[:80])); lf.flush()
 
 
 def cmd_session(what):
@@ -489,9 +593,10 @@ def main():
     elif c == "state": cmd_state()
     elif c == "dump": cmd_dump(sys.argv[2])
     elif c == "rows": sys.exit(rows(sys.argv[2]))
+    elif c == "sf": sys.exit(cmd_sf(sys.argv[2]))
     elif c == "keycheck": sys.exit(cmd_keycheck(sys.argv[2]))
     elif c == "keyrows": sys.exit(cmd_keyrows())
-    elif c == "loop": cmd_loop(sys.argv[2], sys.argv[3])
+    elif c == "loop": cmd_loop(*sys.argv[2:5])
     elif c == "session": cmd_session(sys.argv[2]); sys.exit(FAILS)
     else: sys.exit("unknown command")
 

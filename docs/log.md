@@ -9,6 +9,16 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — `secondFactor`: a code or a security key at every sign-in for the members of the given groups, in three switches
+
+**Why.** Some people (for example the administrators) must give a second factor at every sign-in, in every way in, with the proof visible in the token (`amr`).
+
+**What.** `secondFactor` (off by default; `docs/second-factor.md`), built into the one realm flow of `stepUpLadder.realmFlow`: `amr.enabled` (reference values on the steps that prove a factor), `oidcConfig.enabled` (`spec.secondFactor` in every OIDCConfig) and `enabled` (the block for the groups, the direct grant flow, a post broker login flow per identity provider). Each switch is refused without the one before it; `enabled` also needs `resetCredentials.disableOtpReset` and `forceLogin` both true. There is one realm browser binding (never two on one field); every binding carries `waitFor`, and so does the block itself (it stays switched off in Keycloak until its own steps are there). `oidcConfig.stepUp` (`Record` or `Require`) says what authn does with a step-up whose token proves no factor.
+
+**Needs.** Switch 1: nothing newer than before. Switch 2: authn-crds newer than 0.81.0, and 0.88.0 or later for `oidcConfig.stepUp`. Switch 3: keycloak-config-kog 0.31.0 or later. The render refuses each switch, with the reason, where the installed CRD lacks the field.
+
+**Upgrading.** All switches off, the render is the previous release's (`hack/check-second-factor.py`). Roll the switches one after the other, each after the previous one is Ready (1 and 2 may go together with `stepUp: Record`); back out in the opposite order. Backing out switch 1 leaves the reference values on the existing steps; they have no effect without the mapper.
+
 ## 2026-12-23 — `hack/admin-roles.sql`: who holds administration rights in a realm
 
 A read-only query for Keycloak's database, numbers only: administration roles on a named group, on groups, on people, on programs and in the default role, whether fine-grained admin

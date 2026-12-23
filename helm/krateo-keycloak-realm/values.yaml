@@ -523,6 +523,59 @@ resetCredentials:
   # for). false: Keycloak's original (the link signs the person in).
   forceLogin: null
 
+# A second factor at every sign-in for the members of the given groups, by code (an authenticator app) or by security key. OFF by default: nothing
+# below is rendered and nothing in Keycloak changes while enabled is false. See docs/second-factor.md for the design and what was measured.
+# What it renders (keycloak-config-kog objects only):
+#   - a group attribute (attribute.name: attribute.value) on every group named in groups; Keycloak's "user attribute" condition with "include group
+#     attributes" reads it for subgroups too, so a member of a subgroup is covered;
+#   - ONE block, used in every way in: [member?] -> has a code app or a key: ask for one of them -> has none: set up a code app now;
+#   - (switch 1) a reference value on every step that proves a factor, in the realm's flow and the portal's flow of stepUpLadder.realmFlow;
+#   - (switch 2) spec.secondFactor in every OIDCConfig, so authn knows which amr values prove a factor;
+#   - (switch 3) the block in those two flows (level 1 = password + the block; level 2 LAST = code or key, always asked), the direct grant flow
+#     (directGrantFlowAlias; members are refused, with its own KeycloakRealmFlowBinding), a post broker login flow per identityProviders[] entry
+#     (the block, skipped only for a provider listed in upstreams whose token confirmed a factor), and a group attribute on every group in groups.
+# There is ONE realm browser binding, the one of stepUpLadder.realmFlow, which also carries the block.
+# Needs: stepUpLadder.enabled and stepUpLadder.realmFlow (all three switches), userProfile.enabled (switch 3), realm.attributes["acr.loa.map"] with a level 1 and a level 2 acr.
+secondFactor:
+  # Three switches, rolled one after the other on a running installation (back out in the opposite order):
+  #   amr.enabled         1. the steps that prove a factor carry a reference value, so Keycloak puts pwd, otp (and pop with keys) in amr. Needs
+  #                          stepUpLadder.realmFlow and nothing else. Nobody notices; every step-up then says otp in amr.
+  #   oidcConfig.enabled  2. spec.secondFactor in every OIDCConfig (authn reads which amr values prove a factor; needs authn-crds newer than 0.81.0).
+  #                          Refused without 1. From here on every step-up needs a proving value, unless oidcConfig.stepUp says Record.
+  #   enabled             3. the second factor itself (below). Refused without 1 and 2, and without resetCredentials.disableOtpReset and
+  #                          resetCredentials.forceLogin both true.
+  amr:
+    enabled: false
+  oidcConfig:
+    enabled: false
+    # What authn does with a step-up whose token has no proving value: "" (the field is left out: authn's default, Require), Require (refused) or
+    # Record (it goes through, and authn's log says whether a factor was proven). Record needs authn-crds >= 0.88.0 and may be rolled together
+    # with switch 1; go to Require once the log says that the step-ups prove a factor.
+    stepUp: ""
+  enabled: false
+  # Names of groups declared in groups[] whose members give a second factor. Required when enabled.
+  groups: []
+  # The group attribute the condition reads. The chart sets it on every group named above.
+  attribute:
+    name: second-factor
+    value: required
+  # The direct grant flow this renders; not a Keycloak built-in alias. (The browser flow is stepUpLadder.realmFlowAlias.)
+  directGrantFlowAlias: krateo-second-factor-direct
+  # The reference max age of every step that proves a factor is not a value: it is derived, the longest session the realm can hold
+  # (realm.sessions.ssoSessionMaxLifespan, Keycloak's 10 h when unset; the larger of that and realm.rememberMeSessions.maxLifespan with
+  # remember-me). A shorter age would drop the factor from amr, and refuse an administrator, in the middle of a session.
+  # Providers (aliases of identityProviders[], OIDC only) whose own second factor counts. Everything else, and a SAML provider, always gets ours.
+  #   alias           the provider's alias
+  #   claim           amr (default) or acr: the claim of the provider's token that says what was confirmed
+  #   acceptedValues  plain values (no regular expression): one of them in the claim counts. The chart escapes them and builds one anchored expression.
+  # A confirmed sign-in puts the value upstream_mfa into amr for that session only.
+  upstreams: []
+  # - alias: upstream
+  #   claim: amr
+  #   acceptedValues:
+  #     - otp
+  #     - mfa
+
 # The client that names the landing page of Keycloak's emailed account-action links (identity-lifecycle's
 # PUT /users/{id}/execute-actions-email with client_id + redirect_uri, after an access request is approved).
 # Keycloak accepts that redirect_uri only if it is one of the client's redirect URIs, and the portal client must not

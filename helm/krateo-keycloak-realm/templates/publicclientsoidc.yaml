@@ -33,6 +33,9 @@ spec:
   allowedGroups:
     {{- toYaml . | nindent 4 }}
   {{- end }}
+  {{- if $v.secondFactor.oidcConfig.enabled }}
+  {{- include "kr.sfOidcConfig" $ | nindent 2 }}
+  {{- end }}
   {{- with $p.stepUp }}
   stepUp:
     acrValues:

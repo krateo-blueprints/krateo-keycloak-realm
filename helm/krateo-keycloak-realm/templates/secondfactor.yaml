@@ -1,0 +1,98 @@
+{{- $v := include "kr.values" . | fromYaml }}
+{{- include "kr.check" . }}
+{{- $sf := $v.secondFactor }}
+{{- if $sf.enabled }}
+{{- $age := include "kr.sfMaxAge" . }}
+{{- $p := printf "%s-sf" (include "kr.objName" $v.realm.name) | trunc 24 | trimSuffix "-" }}
+{{- $F := $v.stepUpLadder.realmFlowAlias }}
+{{- $D := $sf.directGrantFlowAlias }}
+# The second factor for the members of the configured groups (secondFactor.enabled; docs/second-factor.md). The block itself sits in the realm's flow and in the
+# portal's flow, which realmflow.yaml renders (one realm browser binding, one step list); this file renders the other ways in:
+# the direct grant flow (refused for members, with its own binding of type directGrant), and a post broker login flow per identity provider.
+{{- /* the direct grant flow: members are refused, the others as before */}}
+{{- include "kr.lvFlow" (dict "root" . "v" $v "p" $p "name" "direct" "alias" $D "description" "Direct grant: refused for members of the configured groups" "del" true) }}
+{{- $dg := list }}
+{{- $dg = append $dg (dict "n" "d-user" "flow" $D "provider" "direct-grant-validate-username" "req" "REQUIRED" "prio" 10) }}
+{{- $dg = append $dg (dict "n" "d-pwd" "flow" $D "provider" "direct-grant-validate-password" "req" "REQUIRED" "prio" 20) }}
+{{- $dg = append $dg (dict "n" "d-deny" "flow" $D "sub" (printf "%s-deny" $D) "req" "CONDITIONAL" "prio" 30) }}
+{{- $dg = append $dg (dict "n" "d-deny-grp" "flow" (printf "%s-deny" $D) "provider" "conditional-user-attribute" "req" "REQUIRED" "prio" 10 "config" (include "kr.sfGroupCond" (dict "v" $v "not" false) | fromJson)) }}
+{{- $dg = append $dg (dict "n" "d-deny-no" "flow" (printf "%s-deny" $D) "provider" "deny-access-authenticator" "req" "REQUIRED" "prio" 20 "config" (dict "denyErrorMessage" "A second factor is required: sign in through the browser")) }}
+{{- $dg = append $dg (dict "n" "d-otp" "flow" $D "sub" (printf "%s-otp" $D) "req" "CONDITIONAL" "prio" 40) }}
+{{- $dg = append $dg (dict "n" "d-otp-conf" "flow" (printf "%s-otp" $D) "provider" "conditional-user-configured" "req" "REQUIRED" "prio" 10) }}
+{{- $dg = append $dg (dict "n" "d-otp-form" "flow" (printf "%s-otp" $D) "provider" "direct-grant-validate-otp" "req" "REQUIRED" "prio" 20) }}
+{{- range $st := $dg }}
+{{- $_ := set $st "del" true }}
+{{- include "kr.lvExec" (dict "root" $ "v" $v "p" $p "step" $st) }}
+{{- end }}
+{{- /* a post broker login flow per identity provider */}}
+{{- range $i, $ip := $v.identityProviders }}
+{{- $u := dict }}
+{{- range $sf.upstreams }}{{- if eq .alias $ip.alias }}{{- $u = . }}{{- end }}{{- end }}
+{{- $pf := include "kr.sfPblAlias" (list $F $ip.alias) }}
+{{- $t := printf "u%s" ($ip.alias | sha256sum | trunc 8) }}
+{{- $extra := list }}
+{{- $attr := include "kr.sfUpstreamAttr" $ip.alias }}
+{{- if $u }}
+{{- $extra = append $extra (dict "n" "notconf" "provider" "conditional-user-attribute" "config" (dict "attribute_name" $attr "attribute_expected_value" (include "kr.sfAccepted" $u.acceptedValues) "regex" "true" "not" "true")) }}
+{{- end }}
+{{- include "kr.lvFlow" (dict "root" $ "v" $v "p" $p "name" (printf "%s-pbl" $t) "alias" $pf "description" (printf "Post broker login of %s: the second factor, skipped only when the provider confirmed one" $ip.alias) "del" true) }}
+{{- /* The same flow as every provider has with realmFlow (kr.lvAfterProvider: level 1 is the sign-in at the provider, level 2 the code or key a critical action asks for), and inside level 1 the block. */}}
+{{- $l1 := printf "%s-loa1" $pf }}
+{{- $inner := include "kr.sfBlock" (dict "v" $v "flow" $l1 "t" $t "prio" 25 "age" $age "extra" $extra) | fromJsonArray }}
+{{- if $u }}
+{{- /* The silent step: runs only for a member whose provider confirmed a factor (the provider's mapper has just rewritten the attribute), and puts upstream_mfa into amr for this session. The config on this step is not documented by Keycloak (the factory says isConfigurable=false); hack/e2e guards it. */}}
+{{- $c := printf "%s-confirmed" $pf }}
+{{- $inner = append $inner (dict "n" (printf "%s-conf" $t) "flow" $l1 "sub" $c "req" "CONDITIONAL" "prio" 30) }}
+{{- $inner = append $inner (dict "n" (printf "%s-conf-grp" $t) "flow" $c "provider" "conditional-user-attribute" "req" "REQUIRED" "prio" 10 "config" (include "kr.sfGroupCond" (dict "v" $v "not" false) | fromJson)) }}
+{{- $inner = append $inner (dict "n" (printf "%s-conf-attr" $t) "flow" $c "provider" "conditional-user-attribute" "req" "REQUIRED" "prio" 20 "config" (dict "attribute_name" $attr "attribute_expected_value" (include "kr.sfAccepted" $u.acceptedValues) "regex" "true")) }}
+{{- $inner = append $inner (dict "n" (printf "%s-conf-ref" $t) "flow" $c "provider" "allow-access-authenticator" "req" "REQUIRED" "prio" 30 "config" (include "kr.sfRef" (dict "value" "upstream_mfa" "age" $age) | fromJson)) }}
+{{- end }}
+{{- $steps := include "kr.lvAfterProvider" (dict "flow" $pf "t" $t "age" ($age | int) "atLevel1" $inner) | fromJsonArray }}
+{{- range $st := $steps }}
+{{- $_ := set $st "del" true }}
+{{- include "kr.lvExec" (dict "root" $ "v" $v "p" $p "step" $st) }}
+{{- end }}
+{{- if $u }}
+---
+# The provider's claim ({{ $u.claim | default "amr" }}) is written at EVERY sign-in into an attribute of this provider's own (admin-only in the user profile); a missing claim empties it.
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakIdentityProviderMapper
+metadata:
+  name: {{ include "kr.idpObjName" (list $v.realm.name "idpmapper" $ip.alias "second-factor") }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $ | nindent 4 }}
+  annotations:
+    krateo.io/deletion-policy: delete
+spec:
+  {{- include "kr.configurationRef" $ | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  alias: {{ $ip.alias | quote }}
+  name: second-factor-confirmation
+  identityProviderAlias: {{ $ip.alias | quote }}
+  identityProviderMapper: oidc-user-attribute-idp-mapper
+  config:
+    claim: {{ $u.claim | default "amr" | quote }}
+    user.attribute: {{ $attr | quote }}
+    syncMode: FORCE
+{{- end }}
+{{- end }}
+{{- /* the direct grant flow, bound to the realm (its own field: the browser binding is realmflow.yaml's); removing the binding puts Keycloak's own flow back */}}
+---
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakRealmFlowBinding
+metadata:
+  name: {{ $p }}-bind-directgrant
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $ | nindent 4 }}
+  annotations:
+    krateo.io/deletion-policy: delete
+spec:
+  {{- include "kr.configurationRef" $ | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  type: directGrant
+  flowAlias: {{ $D | quote }}
+  waitFor:
+    {{- include "kr.lvWaitFor" (dict "steps" $dg) | fromJson | toYaml | nindent 4 }}
+{{- end }}

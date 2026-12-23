@@ -56,6 +56,8 @@ annotations:
   # resetCredentials (off by default) renders KeycloakAuthenticationExecution objects that adopt steps of Keycloak's built-in flow "reset credentials".
   # They work with the minimum below. Only resetCredentials.forceLogin: false needs a keycloak-config-kog that compares authenticator config
   # values (krateo-blueprints/keycloak-provider-kog#158): the render refuses it against an installed CRD without status.configValues.
+  # secondFactor (off by default): secondFactor.enabled needs keycloak-config-kog >= 0.31.0 (KeycloakAuthenticationExecution.spec.waitFor),
+  # secondFactor.oidcConfig needs authn-crds newer than 0.81.0 (0.88.0 for stepUp); the render fails, naming it, where the installed CRD lacks the field.
   krateo.io/requires-keycloak-config-kog: ">= 0.26.0"
   krateo.io/requires-oasgen-provider: ">= 0.67.0"
   # core-provider >= 2.13.172 renders the chart with this file (relative to the chart root, as `helm template -f`) to record its

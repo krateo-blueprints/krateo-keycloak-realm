@@ -15,7 +15,11 @@ spec:
   {{- include "kr.configurationRef" $ | nindent 2 }}
   realm: {{ $v.realm.name | quote }}
   name: {{ .name | quote }}
-  {{- with .attributes }}
+  {{- $attrs := .attributes | default dict | deepCopy }}
+  {{- if and $v.secondFactor.enabled (has .name $v.secondFactor.groups) }}
+  {{- $_ := set $attrs $v.secondFactor.attribute.name (list $v.secondFactor.attribute.value) }}
+  {{- end }}
+  {{- with $attrs }}
   attributes:
     {{- toYaml . | nindent 4 }}
   {{- end }}

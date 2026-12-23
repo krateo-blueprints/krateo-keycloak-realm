@@ -291,7 +291,14 @@ rel() { # rel install|upgrade DIR REALMFLOW KEYS ; the log is $WK/rel.log
 state() { py state 2>/dev/null | tr '\n' ' '; }
 py() { mkdir -p $OUT/shots; env SHOTS=$OUT/shots PUBLIC=$KC_PUBLIC_URL LOCAL=$LOCAL TLS_PORT=$TLS_PORT REALM=$REALM PORTAL=$CLIENT APPCLIENT=$APPC CALLBACK=$CALLBACK \
   BOOT_ID_FILE=$WK/boot-id BOOT_SECRET_FILE=$WK/boot-secret WORK=$WK OLD_ALIAS=krateo-portal-stepup "$WK/venv/bin/python" -I -u $HERE/realm-flow.py "$@"; }
-want_state() { local want=$1; for _ in $(seq 1 90); do [ "$(state)" = "$want " ] && return 0; sleep 5; done; echo "state is: $(state)"; return 1; }
+want_state() { # retry while the realm does not exist yet (exit 3); stop at once on anything that cannot heal (exit 4)
+  local want=$1 out rc
+  for _ in $(seq 1 90); do
+    out=$(py state 2>$WK/state.err); rc=$?; out=$(printf '%s' "$out" | tr '\n' ' ')
+    [ "${out% }" = "${want% }" ] && return 0
+    [ "$rc" = 4 ] && { echo "state cannot be read: $(tail -3 $WK/state.err | tr '\n' ' ')"; return 1; }
+    sleep 5
+  done; echo "state is: $(state)"; return 1; }
 count() { grep -c "$1" $OUT/$2 2>/dev/null || true; }
 rows() { py rows $1 2>&1 | tee -a $OUT/rows-$1.log | grep -E '^(PASS|FAIL|INFO)'; FAILS=$((FAILS + $(grep -c '^FAIL' $OUT/rows-$1.log))); }
 
@@ -318,6 +325,8 @@ crd_waits() { # both flow binding kinds are served with spec.waitFor
   local k; for k in keycloakclientflowbindings keycloakrealmflowbindings; do
     kc get crd $k.keycloak.ogen.krateo.io -o json 2>/dev/null | jq -e '[.spec.versions[]|select(.served)|(.schema.openAPIV3Schema.properties.spec.properties // {})|has("waitFor")]|any' >/dev/null || return 1
   done; kc get crd keycloakrealmflowbindingconfigurations.keycloak.ogen.krateo.io >/dev/null 2>&1; }
+# one named object, Ready=True (a new object has no Ready until the provider has read it back from Keycloak)
+ready_named() { kc -n $NS get keycloakclientflowbinding "$1" -o json | jq -e '[.status.conditions[]?|select(.type=="Ready" and .status=="True")]|length==1' >/dev/null 2>&1; }
 ready_binding() { kc -n $NS get keycloakclientflowbinding -o json | jq -e '[.items[]|.status.conditions[]?|select(.type=="Ready")|.status]|length>0 and all(.=="True")' >/dev/null; }
 
 step "1. the base chart ($BASE) with the step-up ladder: Keycloak's own browser flow for the realm, the old ladder for the portal"
@@ -357,6 +366,13 @@ py session check | tee -a $OUT/session.log; FAILS=$((FAILS + $(grep -c '^FAIL' $
 KEYCLOAK_TOKEN=$(admin_token) python3 $ROOT/hack/check-old-flow-clients.py --url $LOCAL --realm $REALM --alias krateo-portal-stepup > $OUT/old-flow-clients.txt 2>&1
 [ $? = 0 ] && pass "no client is bound to the old flow: $(head -1 $OUT/old-flow-clients.txt)" || { fail "clients still on the old flow"; cat $OUT/old-flow-clients.txt; }
 
+# Read-only queries on Keycloak's own database (the session is read only): table names of Keycloak 26.8.3's JPA entities.
+dbq() { kc -n keycloak-system exec deploy/keycloak-postgres -- env PGOPTIONS='-c default_transaction_read_only=on' psql -U keycloak -d keycloak -tA -c "$1" 2>$WK/dbq.err; }
+# (a) the clients of a realm whose browser flow is the flow with this alias
+clients_on_flow() { dbq "select c.client_id from client_auth_flow_bindings b join authentication_flow f on f.id=b.flow_id join client c on c.id=b.client_id join realm r on r.id=c.realm_id where r.name='$REALM' and b.binding_name='browser' and f.alias='$1' order by 1" | tr '\n' ' '; }
+# (b) the number of people of the realm with a security key
+people_with_key() { dbq "select count(distinct u.id) from credential k join user_entity u on u.id=k.user_id join realm r on r.id=u.realm_id where r.name='$REALM' and k.type in ('webauthn','webauthn-passwordless')" | tr -d ' \n'; }
+
 step "3. a second client bound to the old flow by its own binding object"
 c=$(api POST /clients -o /dev/null -w '%{http_code}' -d '{"clientId":"rf-other","enabled":true,"publicClient":true,"standardFlowEnabled":true,"redirectUris":["'$CALLBACK'"],"attributes":{"pkce.code.challenge.method":"S256"}}')
 [ "$c" = 201 ] && pass "client rf-other created" || { fail "client rf-other not created (HTTP $c)"; }
@@ -375,15 +391,25 @@ spec:
   type: browser
   flowAlias: krateo-portal-stepup
 YAML
-waitfor 60 ready_binding && pass "the second binding is Ready (old flow)" || fail "second binding not Ready"
+waitfor 60 ready_named rf-other-old && pass "the second binding (rf-other-old) is Ready" || fail "second binding not Ready"
+CO=$(clients_on_flow krateo-portal-stepup)
+[ "$CO" = "rf-other " ] && pass "database: the clients bound to the old flow: $CO" || fail "database: clients bound to the old flow: '$CO' ($(tail -1 $WK/dbq.err))"
 py keycheck rf-other 2>&1 | tee -a $OUT/keys.log | grep -E '^(PASS|FAIL|INFO)'; FAILS=$((FAILS + $(grep -c '^FAIL' $OUT/keys.log)))
 rel upgrade "$CHARTTGZ" true true; rc=$?
 if [ $rc != 0 ] && grep -q "rf-other" $WK/rel.log; then pass "realmFlowSecurityKeys is refused and names the binding: $(grep -o 'KeycloakClientFlowBinding[^:]*:[^.]*' $WK/rel.log | head -1 | cut -c1-200)"; else fail "realmFlowSecurityKeys was not refused (rc $rc)"; fi
 kc -n $NS patch keycloakclientflowbinding rf-other-old --type merge -p '{"spec":{"flowAlias":"krateo-portal-stepup-levels"}}' >/dev/null
-sleep 20
+# Ready carries no observedGeneration, so it cannot tell that the patch was applied: read the database until it shows the new binding, and say how long that took
+T_REB=$SECONDS
+for _ in $(seq 1 24); do CO=$(clients_on_flow krateo-portal-stepup); NEW=$(clients_on_flow krateo-portal-stepup-levels); [ -z "$CO" ] && case " $NEW" in *" rf-other "*) break;; esac; sleep 5; done
+W_REB=$((SECONDS - T_REB)); [ "$W_REB" -le 60 ] && pass "the database showed the rebinding within 60 s of the patch ($W_REB s)" || fail "the database showed the rebinding only $W_REB s after the patch"
+echo "INFO  the database showed the rebinding $W_REB s after the patch (the binding object stays Ready through an update: its conditions carry no observedGeneration)"
+[ -z "$CO" ] && case " $NEW" in *" rf-other "*) true;; *) false;; esac && [ ! -s $WK/dbq.err ] && pass "database: after the rebinding no client is bound to the old flow; the new flow holds: $NEW" || fail "database: clients bound to the old flow after the rebinding: '$CO' ($(tail -1 $WK/dbq.err))"
 rel upgrade "$CHARTTGZ" true true && pass "after rebinding to the new flow the chart renders with realmFlowSecurityKeys" || { fail "keys render after rebinding"; tail -5 $WK/rel.log; }
 sleep 30
+K0=$(people_with_key)
 rows keys
+K1=$(people_with_key); [ -n "$K0" ] && [ -n "$K1" ] && [ $((K1 - K0)) = 1 ] && pass "database: exactly one more person has a security key after the registration ($K0 -> $K1)" || fail "database: people with a key $K0 -> $K1 ($(tail -1 $WK/dbq.err))"
+
 py keyrows > $OUT/keyrows.log 2>&1; rc=$?; grep -E '^(PASS|FAIL|INFO)' $OUT/keyrows.log; n=$(grep -cE '^(PASS|FAIL)' $OUT/keyrows.log)
 [ "$rc" = 0 ] || FAILS=$((FAILS + rc)); [ "$n" = 16 ] || { fail "the key rows did not run to the end ($n of 16 verdicts)"; tail -5 $OUT/keyrows.log; }
 py keycheck rf-other 2>&1 | tee -a $OUT/keys.log | grep -E '^(PASS|FAIL|INFO)'; FAILS=$((FAILS + $(grep -c '^FAIL' $OUT/keys.log)))

@@ -11,12 +11,12 @@
 #   - the realm is bound to its flow through KeycloakRealmFlowBinding, which waits until every step below exists (waitFor is computed from what is rendered);
 #   - the credential types no flow accepts (passwordless key, recovery codes) are disabled as required actions, and so is the key (webauthn-register) until stepUpLadder.realmFlowSecurityKeys is on, so nobody can add a factor that has no level.
 {{- include "kr.lvFlow" (dict "root" . "v" $v "p" $p "name" "realm" "alias" $R "description" "Realm browser flow with levels: the standard flow, and level 2 for the actions that change a factor") }}
-{{- $realmSteps := include "kr.lvLadder" (dict "flow" $R "t" "r" "ordinary" true) | fromJsonArray }}
+{{- $realmSteps := include "kr.lvSteps" (dict "root" . "kind" "r") | fromJsonArray }}
 {{- range $st := $realmSteps }}
 {{- include "kr.lvExec" (dict "root" $ "v" $v "p" $p "step" $st) }}
 {{- end }}
 {{- include "kr.lvFlow" (dict "root" . "v" $v "p" $p "name" "portal" "alias" $P "description" "Portal browser flow: level 1 password, level 2 code or key") }}
-{{- $portalSteps := include "kr.lvLadder" (dict "flow" $P "t" "p" "ordinary" false) | fromJsonArray }}
+{{- $portalSteps := include "kr.lvSteps" (dict "root" . "kind" "p") | fromJsonArray }}
 {{- range $st := $portalSteps }}
 {{- include "kr.lvExec" (dict "root" $ "v" $v "p" $p "step" $st) }}
 {{- end }}
@@ -24,7 +24,7 @@
 {{- if $v.identityProviders }}
 {{- $B := include "kr.lvAfterProviderAlias" . }}
 {{- include "kr.lvFlow" (dict "root" . "v" $v "p" $p "name" "after-provider" "alias" $B "description" "After a sign-in through an identity provider: it counts as level 1; level 2 is code or key") }}
-{{- range $st := (include "kr.lvAfterProvider" (dict "flow" $B "t" "b") | fromJsonArray) }}
+{{- range $st := (include "kr.lvAfterProvider" (dict "flow" $B "t" "b" "age" (include "kr.lvSf" $ | fromJson).age) | fromJsonArray) }}
 {{- include "kr.lvExec" (dict "root" $ "v" $v "p" $p "step" $st) }}
 {{- end }}
 {{- end }}
