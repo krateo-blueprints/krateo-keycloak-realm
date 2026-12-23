@@ -7,6 +7,8 @@
     realm-flow.py loop STOPFILE LOG     sign in through the portal and through a realm-flow client until STOPFILE exists, one line per sign-in
     realm-flow.py session save|check    a session opened before a switch: does a refresh still work after it?
     realm-flow.py state                 realm browser flow alias and the portal's flow alias, from Keycloak
+    realm-flow.py rg a|e|f1|f2|h ...    authn's secondFactor.requiredGroups against this chart's levels (hack/e2e/required-groups.sh); needs AUTHN_URL, OIDC_NAME
+    realm-flow.py sqlfix setup|key|bind|unbind   the people and the client hack/second-factor-count.sql is proven against
 
 Environment: PUBLIC (https public URL), LOCAL (http admin/base URL), TLS_PORT, REALM, PORTAL, APPCLIENT, CALLBACK, BOOT_ID_FILE, BOOT_SECRET_FILE, WORK, OLD_ALIAS.
 Prints verdicts and page kinds only: never a code, a password, a token or a secret. The accounts' passwords and the code app's seed are generated per run.
@@ -176,8 +178,12 @@ def walk(br, user, secret, nocode=False, prefer=None, max_steps=9):
                 if prefer == "key" and pg.locator("#try-another-way").count(): tr.append("try-another-way"); pg.click("#try-another-way"); br.settle(); continue
                 if nocode: tr.append("CODE-ASKED"); break
                 tr.append("CODE")
+                devices = pg.locator("div[id^=kc-otp-credential]")
                 if secret != st()["seed"]:
-                    t = pg.locator("div[id^=kc-otp-credential]", has_text="app-")
+                    t = devices.filter(has_text="app-")
+                    if t.count(): t.first.click()
+                elif devices.count() > 1:                       # two apps: the first one is the one without the name "app-..." of an added one
+                    t = devices.filter(has_not_text="app-")
                     if t.count(): t.first.click()
                 pg.fill("input[name=otp]", fresh_totp(secret)); pg.click("#kc-login")
             elif k == "totp-setup":
@@ -587,6 +593,260 @@ def cmd_session(what):
                 except urllib.error.HTTPError as e: verdict(False, "a %s session open before the switch still refreshes" % k, str(e.read()[:100]))
 
 
+# ---------- required groups: authn's secondFactor.requiredGroups against this chart's levels (hack/e2e/required-groups.sh) ----------
+AUTHN = E.get("AUTHN_URL", "").rstrip("/")
+OIDCN = E.get("OIDC_NAME", "keycloak")
+
+
+def strategy():
+    """The extensions of the OIDCConfig's entry in GET /strategies: the addresses authn offers."""
+    for s in json.load(urllib.request.urlopen(AUTHN + "/strategies", timeout=30)):
+        if s.get("kind") == "oidc" and s.get("name") == OIDCN:
+            return s.get("extensions") or {}
+    return {}
+
+
+def authn_login(code, verifier):
+    """Calls authn as the portal does: GET /oidc/login with the code and the verifier. Returns (status, cause); never the body."""
+    r = urllib.request.Request("%s/oidc/login?name=%s" % (AUTHN, urllib.parse.quote(OIDCN)), headers={"X-Auth-Code": code, "X-Code-Verifier": verifier})
+    try:
+        x = urllib.request.urlopen(r, timeout=90); c, b = x.status, x.read()
+    except urllib.error.HTTPError as e:
+        c, b = e.code, e.read()
+    try:
+        j = json.loads(b)
+    except Exception:
+        j = {}
+    cause = (((j.get("details") or {}).get("causes") or [{}])[0].get("reason") or j.get("reason") or "") if c != 200 else ""
+    return c, cause
+
+
+def via(br, user, key, secret=None, peek=None, **kw):
+    """A sign-in in the browser BR at the address authn offers under KEY (authCodeURL or secondFactorAuthCodeURL), then authn's answer. Returns (what was asked, status, cause)."""
+    url = strategy().get(key)
+    if not url:
+        return ["NO-ADDRESS:" + key], None, ""
+    v, c = pkce()
+    url += ("&" if "?" in url else "?") + urllib.parse.urlencode({"code_challenge": c, "code_challenge_method": "S256"})
+    br.goto(url)
+    if peek: peek(br)
+    tr = walk(br, user, secret or st()["seed"], **kw)
+    if CB["last"] and "code=" in CB["last"]:
+        code = urllib.parse.parse_qs(urllib.parse.urlsplit(CB["last"]).query)["code"][0]
+        s, cause = authn_login(code, v)
+        return tr, s, cause
+    return tr, None, ""
+
+
+def person_in(app, *paths):
+    u = fresh(app)
+    for p in paths:
+        api("PUT", "/users/%s/groups/%s" % (uid(u), api("GET", "/group-by-path/" + p.strip("/"))["id"]))
+    return u
+
+
+def refused_for_code(tr, s, cause):
+    return s == 403 and cause == "SecondFactorRequired" and "password" in tr and "CODE" not in tr and "SET-UP-APP" not in tr and "KEY" not in tr
+
+
+def like_a(p, label, *paths, app=True):
+    """Row a: password only -> 403 SecondFactorRequired -> the address of secondFactorAuthCodeURL asks ONLY for the code -> 200; the same browser again: no page, 200."""
+    u = person_in(app, *paths); br = Browser(p)
+    t1, s1, c1 = via(br, u, "authCodeURL")
+    verdict(refused_for_code(t1, s1, c1), "%s: password only -> authn 403 SecondFactorRequired" % label, "asked %s, authn %s %s" % (t1, s1, c1))
+    if app:
+        t2, s2, c2 = via(br, u, "secondFactorAuthCodeURL")
+        verdict(t2[:1] == ["CODE"] and "password" not in t2 and "SET-UP-APP" not in t2 and s2 == 200, "%s: secondFactorAuthCodeURL asks ONLY for the code -> authn 200" % label, "asked %s, authn %s %s" % (t2, s2, c2))
+        t3, s3, c3 = via(br, u, "authCodeURL")
+        verdict(t3 == ["CALLBACK"] and s3 == 200, "%s: a second sign-in in the same browser session: no page at all, authn 200" % label, "asked %s, authn %s %s" % (t3, s3, c3))
+    else:
+        t2, s2, c2 = via(br, u, "secondFactorAuthCodeURL")
+        secret = getattr(br, "new_secret", None)
+        verdict("SET-UP-APP" in t2 and "password" not in t2 and s2 == 403 and c2 == "SecondFactorRequired", "%s: the same address offers the set-up of an app; authn 403 once more (no proof in that round)" % label, "asked %s, authn %s %s" % (t2, s2, c2))
+        t3, s3, c3 = via(br, u, "secondFactorAuthCodeURL", secret=secret)
+        verdict(secret is not None and t3[:1] == ["CODE"] and "SET-UP-APP" not in t3 and s3 == 200, "%s: once more with the next code -> authn 200" % label, "asked %s, authn %s %s" % (t3, s3, c3))
+    br.close()
+    return u
+
+
+def like_c(p, label, *paths, app=True):
+    """Row c: a person outside the list: the password only, authn 200, never sent for a code."""
+    u = person_in(app, *paths); br = Browser(p)
+    t, s, c = via(br, u, "authCodeURL")
+    verdict(s == 200 and "CODE" not in t and "SET-UP-APP" not in t and "KEY" not in t, "%s: password only -> authn 200, never sent for a code" % label, "asked %s, authn %s %s" % (t, s, c))
+    br.close()
+
+
+def cmd_rg(what, *args):
+    listen()
+    with sync_playwright() as p:
+        if what == "a":                      # list ["/admins"]: rows a, b, c, d and the facts of g
+            like_a(p, "(a) member with a code app", "admins")
+            like_a(p, "(b) member without a code app", "admins", app=False)
+            like_c(p, "(c) person outside the list, with an app", "devs")
+            like_c(p, "(c) person outside the list, no app", "devs", app=False)
+            like_a(p, "(d) member of a group below a listed one (/admins/ops)", "admins/ops")
+            like_a(p, "(d) member of a group below a listed one, no app", "admins/ops", app=False)
+            say("INFO  (g) secondFactor.enabled is false: the pages a member meets at clients that do not go through authn")
+            for app in (True, False):
+                for client in ("account-console", APPC, PORTAL):
+                    u = person_in(app, "admins"); br = Browser(p); tr, tok = go(br, client, {}, u); br.close()
+                    say("INFO  (g) member %s at %s: asked %s, token %s" % ("with an app" if app else "without an app", client, tr, "yes" if tok else "no"))
+        elif what == "e":                    # list ["/admins", "/approvers"]
+            like_a(p, "(e) member of /admins", "admins")
+            like_a(p, "(e) member of /approvers", "approvers")
+            like_a(p, "(e) member of both /admins and /approvers", "admins", "approvers")
+            like_c(p, "(e) person in neither", "devs")
+        elif what == "f1":                   # the list emptied: members get 200 with the password only
+            for label, paths, app in (("member of /admins with an app", ("admins",), True), ("member of /admins without an app", ("admins",), False), ("member of /approvers", ("approvers",), True), ("member of /admins/ops", ("admins/ops",), True)):
+                like_c(p, "(f) the list is empty: " + label, *paths, app=app)
+        elif what == "f2":                   # list on, secondFactor.oidcConfig off: the wrong order
+            say("INFO  (f) wrong order: strategies offer secondFactorAuthCodeURL: %s" % ("yes" if strategy().get("secondFactorAuthCodeURL") else "no"))
+            for label, paths in (("member of /admins", ("admins",)), ("member of /approvers", ("approvers",))):
+                u = person_in(True, *paths); br = Browser(p); t, s, c = via(br, u, "authCodeURL"); br.close()
+                verdict(s == 403 and c == "SignInMethodNotAllowed", "(f) wrong order: %s is refused with 403 SignInMethodNotAllowed" % label, "asked %s, authn %s %s" % (t, s, c))
+                say("INFO  (f) wrong order: %s: authn answers %s, cause %s" % (label, s, c))
+            like_c(p, "(f) wrong order: person in neither", "devs")
+        elif what == "h":                    # h1 (keys on), then wait for the realm to be rolled to keys off, then h2
+            done, go_file, hkfile = args
+            hk = person_in(True, "admins"); open(hkfile, "w").write(hk)
+            br = Browser(p); u = hk
+            br.ctx.clear_cookies(); go(br, PORTAL, {}, u, nocode=True)
+            tr, _ = go(br, PORTAL, {"kc_action": "webauthn-register"}, u)
+            ks = n_of(u, "webauthn")
+            hk2 = person_in(True, "admins"); open(hkfile + "2", "w").write(hk2)       # a person whose only factor is a key: the key is registered, then the app is removed
+            br.ctx.clear_cookies(); go(br, PORTAL, {}, hk2, nocode=True); tr2, _ = go(br, PORTAL, {"kc_action": "webauthn-register"}, hk2)
+            say("INFO  (h) a person whose only factor is a key: key registration asked %s, keys %d" % (tr2, n_of(hk2, "webauthn")))
+            for cid in [i for t, i in creds(hk2) if t == "otp"]: api("DELETE", "/users/%s/credentials/%s" % (uid(hk2), cid))
+            br.ctx.clear_cookies()
+            verdict(tr[:2] == ["CODE", "REGISTER-KEY"] and ks == 1, "(h) keys on: a member registers a key, after the code", "asked %s, keys %d" % (tr, ks))
+            br.ctx.clear_cookies()
+            t1, s1, c1 = via(br, u, "authCodeURL")
+            verdict(refused_for_code(t1, s1, c1), "(h) keys on: password only -> authn 403 SecondFactorRequired", "asked %s, authn %s %s" % (t1, s1, c1))
+            t2, s2, c2 = via(br, u, "secondFactorAuthCodeURL", prefer="key")
+            verdict("KEY" in t2 and "CODE" not in t2 and "password" not in t2 and s2 == 200, "(h) keys on: the key alone -> authn 200", "asked %s, authn %s %s" % (t2, s2, c2))
+            br.ctx.clear_cookies(); go(br, PORTAL, {}, u, nocode=True)
+            tr, tok = go(br, PORTAL, {"acr_values": "gold"}, u, prefer="key")
+            amr = (jwt(tok["id_token"]).get("amr") if tok else None) or []
+            verdict("KEY" in tr and "pop" in amr, "(h) keys on: the key's token carries amr pop (the block maps pop to security_key, checked on the OIDCConfig)", "asked %s, amr %s" % (tr, amr))
+            open(done, "w").write("x")
+            for _ in range(360):
+                if os.path.exists(go_file): break
+                time.sleep(5)
+            else:
+                verdict(False, "(h) the realm was not rolled to keys off in time"); return FAILS
+            br.ctx.clear_cookies()
+            kc = n_of(u, "webauthn")
+            say("INFO  (h) keys off again: the person still holds %d key credential(s) in Keycloak" % kc)
+            t3, s3, c3 = via(br, u, "authCodeURL")
+            say("INFO  (h) keys off again: password only: asked %s, authn %s %s" % (t3, s3, c3))
+            t4, s4, c4 = via(br, u, "secondFactorAuthCodeURL", prefer="key")
+            say("INFO  (h) keys off again: the registered key at the code address: asked %s, authn %s %s (KEY in asked = Keycloak still accepts the key)" % (t4, s4, c4))
+            br.ctx.clear_cookies(); via(br, u, "authCodeURL")
+            t5, s5, c5 = via(br, u, "secondFactorAuthCodeURL", prefer="code")
+            verdict("CODE" in t5 and "KEY" not in t5 and s5 == 200, "(h) keys off again: the code of the same person still works -> authn 200", "asked %s, authn %s %s" % (t5, s5, c5))
+            br.close()
+    return FAILS
+
+
+def devices_page(br):
+    """What the code page shows when the person holds more than one app: the names, and for each whether its option is marked (checked, or a selected class). Names only, never a code."""
+    pg = br.page
+    try:
+        rows = pg.locator("div[id^=kc-otp-credential]").evaluate_all("els => els.map(e => ({text: e.innerText.trim().slice(0, 40), checked: !!(e.querySelector('input') && e.querySelector('input').checked), cls: e.className.slice(0, 60), aria: e.getAttribute('aria-checked') || e.getAttribute('aria-selected') || ''}))")
+        marked = [r["text"] for r in rows if r["checked"] or r["aria"] == "true" or "selected" in r["cls"] or "checked" in r["cls"]]
+        say("INFO  (i) the code page offers %d device(s): %s; marked: %s" % (len(rows), [r["text"] for r in rows], marked or "none"))
+        say("INFO  (i) the code page, per device: %s" % [(r["text"], r["checked"], r["cls"], r["aria"]) for r in rows])
+    except Exception as e:
+        say("INFO  (i) the code page could not be read: %s" % str(e)[:80])
+
+
+def cmd_rg2(what):
+    listen()
+    with sync_playwright() as p:
+        if what == "i":                      # two code apps, one lost
+            u = person_in(True, "admins"); br = Browser(p)
+            go(br, PORTAL, {}, u, nocode=True)
+            tr, _ = go(br, "account-console", {"kc_action": "CONFIGURE_TOTP"}, u)
+            secret2 = getattr(br, "new_secret", None); br.close()
+            verdict(tr[:2] == ["CODE", "SET-UP-APP"] and n_of(u, "otp") == 2 and secret2, "(i) a second code app is added on the account page, the existing code first", "asked %s, apps %d" % (tr, n_of(u, "otp")))
+            b2 = Browser(p); t1, s1, c1 = via(b2, u, "authCodeURL")
+            t2, s2, c2 = via(b2, u, "secondFactorAuthCodeURL", peek=devices_page)
+            verdict(refused_for_code(t1, s1, c1) and "CODE" in t2 and s2 == 200, "(i) with two apps: the code of the FIRST app -> authn 200", "password only: authn %s %s; then asked %s, authn %s" % (s1, c1, t2, s2)); b2.close()
+            b3 = Browser(p); via(b3, u, "authCodeURL")
+            t3, s3, c3 = via(b3, u, "secondFactorAuthCodeURL", secret=secret2, peek=devices_page)
+            verdict("CODE" in t3 and s3 == 200, "(i) in a new browser the code of the SECOND app -> authn 200", "asked %s, authn %s %s" % (t3, s3, c3))
+            first = [c["id"] for c in api("GET", "/users/%s/credentials" % uid(u)) if c["type"] == "otp" and c.get("userLabel") == "t"]
+            b3.ctx.clear_cookies(); go(b3, PORTAL, {}, u, nocode=True)
+            tr, _ = go(b3, "account-console", {"kc_action": "delete_credential:" + first[0]}, u, secret=secret2)
+            verdict(len(first) == 1 and "CODE" in tr and "CONFIRM-DELETE" in tr and n_of(u, "otp") == 1, "(i) the first app is deleted on the account page after the code of the second", "asked %s, apps %d" % (tr, n_of(u, "otp"))); b3.close()
+            b4 = Browser(p); via(b4, u, "authCodeURL")
+            t4, s4, c4 = via(b4, u, "secondFactorAuthCodeURL", secret=secret2)
+            verdict("CODE" in t4 and s4 == 200, "(i) the first app is gone: the second app's code -> authn 200", "asked %s, authn %s %s" % (t4, s4, c4)); b4.close()
+        elif what == "k":                    # secondFactor.enabled on, the list on
+            u = person_in(True, "admins"); br = Browser(p); t, s_, c = via(br, u, "authCodeURL")
+            verdict(s_ == 200 and t.count("CODE") == 1 and t[:2] == ["password", "CODE"], "(k) member with an app at the portal client: exactly ONE code question, authn 200 (the list is on, so 200 means the proof was there)", "asked %s, authn %s %s" % (t, s_, c)); br.close()
+            u = person_in(False, "admins"); br = Browser(p); t, s_, c = via(br, u, "authCodeURL")
+            say("INFO  (k) member without an app at the portal client: asked %s, authn %s %s" % (t, s_, c))
+            sec = getattr(br, "new_secret", None)
+            if "SET-UP-APP" in t and sec:
+                t2, s2, c2 = via(br, u, "secondFactorAuthCodeURL", secret=sec)
+                verdict(s2 == 200 and "CODE" in t2, "(k) member without an app: the code of the new app -> authn 200", "asked %s, authn %s %s" % (t2, s2, c2))
+            else:
+                verdict(False, "(k) member without an app: the set-up of an app was not offered", "asked %s" % t)
+            br.close()
+            for client in ("account-console", APPC):
+                u = person_in(True, "admins"); br = Browser(p); tr, tok = go(br, client, {}, u); br.close()
+                verdict(tr.count("CODE") == 1 and bool(tok), "(k) member with an app at %s (no authn): asked for the code" % client, str(tr))
+                u = person_in(False, "admins"); br = Browser(p); tr, tok = go(br, client, {}, u); br.close()
+                verdict("SET-UP-APP" in tr and bool(tok), "(k) member without an app at %s (no authn): the set-up of an app is offered" % client, str(tr))
+                u = person_in(False, "devs"); br = Browser(p); tr, tok = go(br, client, {}, u); br.close()
+                verdict("CODE" not in tr and "SET-UP-APP" not in tr and bool(tok), "(k) control: a person who is not a member at %s: not asked" % client, str(tr))
+        elif what == "l":                    # secondFactor.enabled off again, the list still on: the rows of a and b
+            like_a(p, "(l) member with a code app", "admins")
+            like_a(p, "(l) member without a code app", "admins", app=False)
+            like_c(p, "(l) person outside the list", "devs")
+    return FAILS
+
+
+def cmd_sqlfix(what):
+    """People for hack/second-factor-count.sql: a group sqlcheck with a subgroup sub, and the old-flow client."""
+    def put_group(u, gid): api("PUT", "/users/%s/groups/%s" % (uid(u), gid))   # u: a username
+    if what == "setup":
+        api("POST", "/groups", {"name": "sqlcheck"}); g = api("GET", "/group-by-path/sqlcheck")["id"]
+        api("POST", "/groups/%s/children" % g, {"name": "sub"}); sub = api("GET", "/group-by-path/sqlcheck/sub")["id"]
+        put_group(fresh(True), g)                                  # m1: a code app
+        put_group(fresh(False), g)                                 # m2: nothing
+        m3 = fresh(True); put_group(m3, g)                         # m3: a code app, disabled
+        r = api("GET", "/users/%s" % uid(m3)); r["enabled"] = False; api("PUT", "/users/%s" % uid(m3), r)
+        put_group(fresh(True), sub)                                # m4: a code app, in the subgroup only
+        m5 = fresh(False); put_group(m5, g); put_group(m5, sub)    # m5: no factor, in the group and in the subgroup: counted once
+        api("POST", "/clients", {"clientId": "sql-sa", "enabled": True, "publicClient": False, "serviceAccountsEnabled": True, "standardFlowEnabled": False})
+        cid = api("GET", "/clients?clientId=sql-sa")[0]["id"]
+        api("PUT", "/users/%s/groups/%s" % (api("GET", "/clients/%s/service-account-user" % cid)["id"], g))      # a service account in the group
+        say("sqlfix: group sqlcheck (subgroup sub): 4 people counted (m1 app, m2 none, m4 app in the subgroup, m5 none in both), a disabled person and a service account left out")
+    elif what == "key":
+        for f in ("rg-hk", "rg-hk2"):
+            put_group(open(os.path.join(WORK, f)).read().strip(), api("GET", "/group-by-path/sqlcheck")["id"])
+        say("sqlfix: the member with a code app and a key joined sqlcheck")
+    elif what == "names":
+        for n in ("customer-oidc-x", "customer.x", "customer-oidcx", "Customer-SAML-y", "customer-oidc_-z"):
+            api("POST", "/users", {"username": n, "enabled": True})
+        say("sqlfix: five accounts named after a provider's alias, some of them not matching")
+    elif what == "bind":
+        # a flow of its own stands for "the old steps": this realm was installed with realmFlow, so the old portal flow was never made
+        api("POST", "/authentication/flows", {"alias": "sql-old-flow", "description": "stands for the old sign-in steps", "providerId": "basic-flow", "topLevel": True, "builtIn": False})
+        old = [f for f in api("GET", "/authentication/flows") if f["alias"] == "sql-old-flow"][0]["id"]
+        api("POST", "/clients", {"clientId": "sql-old", "enabled": True, "publicClient": True, "standardFlowEnabled": True})
+        c = api("GET", "/clients?clientId=sql-old")[0]; c["authenticationFlowBindingOverrides"] = {"browser": old}; api("PUT", "/clients/" + c["id"], c)
+        back = (api("GET", "/clients/" + c["id"]).get("authenticationFlowBindingOverrides") or {}).get("browser")
+        say("sqlfix: client sql-old bound to the flow sql-old-flow; Keycloak reads the binding back as %s" % ( "the same flow" if back == old else "something else: %s" % back))
+    elif what == "unbind":
+        c = api("GET", "/clients?clientId=sql-old")[0]; c["authenticationFlowBindingOverrides"] = {"browser": ""}; api("PUT", "/clients/" + c["id"], c)     # an empty value removes the binding; an empty map changes nothing
+        back = (api("GET", "/clients/" + c["id"]).get("authenticationFlowBindingOverrides") or {}).get("browser")
+        say("sqlfix: client sql-old unbound; Keycloak reads %s" % ("no binding" if not back else "a binding still"))
+
+
 def main():
     c = sys.argv[1]
     if c == "setup": cmd_setup()
@@ -596,6 +856,9 @@ def main():
     elif c == "sf": sys.exit(cmd_sf(sys.argv[2]))
     elif c == "keycheck": sys.exit(cmd_keycheck(sys.argv[2]))
     elif c == "keyrows": sys.exit(cmd_keyrows())
+    elif c == "rg": sys.exit(cmd_rg(*sys.argv[2:]))
+    elif c == "rg2": sys.exit(cmd_rg2(sys.argv[2]))
+    elif c == "sqlfix": cmd_sqlfix(sys.argv[2])
     elif c == "loop": cmd_loop(*sys.argv[2:5])
     elif c == "session": cmd_session(sys.argv[2]); sys.exit(FAILS)
     else: sys.exit("unknown command")
