@@ -492,6 +492,65 @@ def firstapp(realm, user):
         b2.close()
 
 
+def accountapp(realm, user):
+    """a person with a password, no group and no code app: opens the account page, signs in there, sets the first code app up on it and signs out; no
+    application of the platform is involved. The next step-up then asks for the code of that app"""
+    listener()
+    users = load_users(realm)
+    logout_all(realm, user)
+    groups = api("GET", "/%s/users/%s/groups" % (realm, uid(realm, user)))
+    check(groups == [] and otp_ids(realm, user) == [], "%s: control: in no group (%d) and without a code app" % (user, len(groups)))
+    with sync_playwright() as p:
+        br = Browser(p, "%s-%s-accountapp" % (realm, user))
+        br.goto("%s/realms/%s/account/account-security/signing-in" % (PUBLIC, realm))
+        pg = br.page
+        registered, seen = None, []
+        try:
+            pg.wait_for_selector("#username", timeout=30000)
+            seen.append(br.kind())
+            pg.fill("#username", user)
+            pg.fill("#password", users[user]["pw"])
+            pg.click("#kc-login")
+            set_up = pg.get_by_role("link", name=re.compile(r"set up authenticator", re.I)).or_(pg.get_by_role("button", name=re.compile(r"set up authenticator", re.I)))
+            set_up.first.wait_for(timeout=45000)
+            seen.append("account-page")
+            br.shot("account-page")
+            set_up.first.click()
+            for _ in range(8):
+                pg.wait_for_timeout(1500)
+                k = br.kind()
+                if k not in ("password", "login", "totp-setup"):
+                    continue
+                s, registered, _ = walk(br, user, users[user]["pw"], steps=1)
+                seen += s
+                if registered:
+                    break
+            pg.get_by_text(re.compile(r"phone-[0-9a-f]{6}")).first.wait_for(timeout=45000)
+            seen.append("account-page:app-listed")
+            br.shot("app-listed")
+        except Exception as e:
+            seen.append("ERR:" + re.sub(r"\s+", " ", str(e))[:160] + " at " + br.kind())
+            br.shot("error")
+        ids = otp_ids(realm, user)
+        say(scenario="accountapp", realm=realm, user=user, pages=seen, apps=len(ids))
+        check(registered is not None and len(ids) == 1 and seen[-1] == "account-page:app-listed", "%s: without a group the person signs in to the account page and sets up the first code app there; it is listed (pages %s)" % (user, seen))
+        n = sessions(realm, user)
+        try:
+            pg.get_by_test_id("options-toggle").or_(pg.locator("header button[aria-expanded]")).last.click()
+            pg.get_by_role("menuitem", name=re.compile(r"sign out", re.I)).first.click()
+            br.settle()
+            time.sleep(3)
+        except Exception as e:
+            seen.append("ERR:" + re.sub(r"\s+", " ", str(e))[:160])
+            br.shot("signout-error")
+        check(n >= 1 and sessions(realm, user) == 0, "%s: Sign out on the account page ends the session (%d before, %d after; %s)" % (user, n, sessions(realm, user), seen[-1]))
+        br.close()
+        if registered:
+            users[user]["b32"], users[user]["otp_ids"] = registered, ids
+            save_users(realm, users)
+    still(realm, user)
+
+
 def declared(realm, user, email, last_name=None):
     """a person declared in the chart's users[] (name and address, no groups, never a password): wait for the KOG to create it, check it has no
     credential, and register it for the next commands; with last_name, wait until the declared last name is the one in Keycloak"""
@@ -776,6 +835,8 @@ if __name__ == "__main__":
         signin(sys.argv[2], sys.argv[3], sys.argv[4])
     elif cmd == "firstapp":
         firstapp(sys.argv[2], sys.argv[3])
+    elif cmd == "accountapp":
+        accountapp(sys.argv[2], sys.argv[3])
     elif cmd == "declared":
         declared(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] if len(sys.argv) > 5 else None)
     elif cmd == "still":
