@@ -12,7 +12,7 @@
 # With BASE_CHART (a published version that has stepUpLadder.realmFlow) and KOG_BASE instead: install both with realmFlow on and keys off -> rows -> upgrade
 # keycloak-config-kog in place -> upgrade to this tree with switches 1 and 2 in ONE step (stepUp Record where authn serves it) -> rows -> Require -> back to BASE_CHART.
 set -uo pipefail
-OASGENV=${OASGEN_VERSION:-1.18.0} AUTHNV=${AUTHN_VERSION:-0.88.0} SNOWV=${SNOWPLOW_VERSION:-1.12.96} KCCHARTV=${KC_CHART_VERSION:-0.12.0} KOGV=${KOG_VERSION:-0.29.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
+OASGENV=${OASGEN_VERSION:-1.18.0} AUTHNV=${AUTHN_VERSION:-0.89.0} SNOWV=${SNOWPLOW_VERSION:-1.12.96} KCCHARTV=${KC_CHART_VERSION:-0.12.0} KOGV=${KOG_VERSION:-0.29.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CHART=$ROOT/helm/krateo-keycloak-realm

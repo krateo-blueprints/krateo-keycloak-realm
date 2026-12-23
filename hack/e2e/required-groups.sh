@@ -143,6 +143,7 @@ cnt_is people 4 "enabled people of the group and its subgroup, each once: with a
 cnt_is people_no_factor 2 "of these, no code app and no key: the one with none and the one in both groups"
 cnt_is people_code_app 2 "of these, a code app: the one in the group and the one in the subgroup"
 cnt_is people_key 0 "no security key in the realm yet"
+only_key=$(( $(cnt people) - $(cnt people_no_factor) - $(cnt people_code_app) )); [ "$only_key" = 0 ] && pass "second-factor-count.sql: people - people_no_factor - people_code_app = 0: nobody has only a key yet" || fail "second-factor-count.sql: members with only a key: $only_key, want 0"
 cnt_atleast people_password 5 "people with a password are seen (the query sees credentials)"
 cnt_is clients_old_flow 0 "no client is bound to the old flow"
 cnt_atleast clients_bound 1 "bindings are seen (the portal's own)"
@@ -177,7 +178,7 @@ py rg h $WK/rg-h1.done $WK/rg-h2.go $WK/rg-hk > $OUT/rows-rg-h.log 2>&1 & HP=$!
 for _ in $(seq 1 240); do [ -f $WK/rg-h1.done ] && break; kill -0 $HP 2>/dev/null || break; sleep 5; done
 if [ -f $WK/rg-h1.done ]; then
   # a key was registered and used: the rows of the key are in the log; the count of the database follows, then the keys are switched off again
-  cnt_is people_key 1 "the person who registered a key is the only one in the realm"
+  cnt_is people_key 2 "the two people who registered a key are the only ones in the realm"
   RGKEYS=false; roll_realm "security keys off again"
   [ "$(oidc_methods)" = "pwd,otp" ] && pass "OIDCConfig secondFactor methods with keys off again: $(oidc_methods)" || fail "OIDCConfig methods with keys off again: $(oidc_methods)"
   touch $WK/rg-h2.go
@@ -191,10 +192,12 @@ n=$(grep -cE '^(PASS|FAIL)' $OUT/rows-rg-h.log); [ "$n" -ge 5 ] && pass "phase h
 
 step "hack/second-factor-count.sql again: the member with a code app and a key joins the group"
 py sqlfix key
-cnt_is people 5 "one more person"
+cnt_is people 6 "two more people: one with an app and a key, one with a key only"
 cnt_is people_no_factor 2 "the key and the app are a factor: the same two have none"
 cnt_is people_code_app 3 "one more with a code app"
-cnt_is people_key 1 "the one security key of the realm is still counted after the keys are switched off"
+cnt_is people_key 2 "the two security keys of the realm are still counted after the keys are switched off"
+only_key=$(( $(cnt people) - $(cnt people_no_factor) - $(cnt people_code_app) ))
+[ "$only_key" = 1 ] && pass "second-factor-count.sql: people - people_no_factor - people_code_app = $only_key: the members whose only factor is a key (the one known person)" || fail "second-factor-count.sql: members with only a key: $only_key, want 1"
 cnt_is clients_old_flow 0 "no client is bound to the old flow"
 
 step "f. the way back: the list emptied in a roll of its own"

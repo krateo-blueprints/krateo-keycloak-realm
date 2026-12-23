@@ -687,11 +687,11 @@ def cmd_rg(what, *args):
             like_c(p, "(c) person outside the list, no app", "devs", app=False)
             like_a(p, "(d) member of a group below a listed one (/admins/ops)", "admins/ops")
             like_a(p, "(d) member of a group below a listed one, no app", "admins/ops", app=False)
-            say("INFO  (g) secondFactor.enabled is false: what a member meets at a client that does NOT go through authn (the person holds the password; a code is entered when it is asked)")
+            say("INFO  (g) secondFactor.enabled is false: the pages a member meets at clients that do not go through authn")
             for app in (True, False):
                 for client in ("account-console", APPC, PORTAL):
                     u = person_in(app, "admins"); br = Browser(p); tr, tok = go(br, client, {}, u); br.close()
-                    say("INFO  (g) member %s through %s: asked %s, token %s" % ("with an app" if app else "without an app", client, tr, "yes" if tok else "no"))
+                    say("INFO  (g) member %s at %s: asked %s, token %s" % ("with an app" if app else "without an app", client, tr, "yes" if tok else "no"))
         elif what == "e":                    # list ["/admins", "/approvers"]
             like_a(p, "(e) member of /admins", "admins")
             like_a(p, "(e) member of /approvers", "approvers")
@@ -714,6 +714,11 @@ def cmd_rg(what, *args):
             br.ctx.clear_cookies(); go(br, PORTAL, {}, u, nocode=True)
             tr, _ = go(br, PORTAL, {"kc_action": "webauthn-register"}, u)
             ks = n_of(u, "webauthn")
+            hk2 = person_in(True, "admins"); open(hkfile + "2", "w").write(hk2)       # a person whose only factor is a key: the key is registered, then the app is removed
+            br.ctx.clear_cookies(); go(br, PORTAL, {}, hk2, nocode=True); tr2, _ = go(br, PORTAL, {"kc_action": "webauthn-register"}, hk2)
+            say("INFO  (h) a person whose only factor is a key: key registration asked %s, keys %d" % (tr2, n_of(hk2, "webauthn")))
+            for cid in [i for t, i in creds(hk2) if t == "otp"]: api("DELETE", "/users/%s/credentials/%s" % (uid(hk2), cid))
+            br.ctx.clear_cookies()
             verdict(tr[:2] == ["CODE", "REGISTER-KEY"] and ks == 1, "(h) keys on: a member registers a key, after the code", "asked %s, keys %d" % (tr, ks))
             br.ctx.clear_cookies()
             t1, s1, c1 = via(br, u, "authCodeURL")
@@ -745,12 +750,13 @@ def cmd_rg(what, *args):
 
 
 def devices_page(br):
-    """What the code page shows when the person holds more than one app: the names, and which one is preselected. Names only, never a code."""
+    """What the code page shows when the person holds more than one app: the names, and for each whether its option is marked (checked, or a selected class). Names only, never a code."""
     pg = br.page
     try:
-        names = [re.sub(r"\s+", " ", t).strip()[:40] for t in pg.locator("div[id^=kc-otp-credential]").all_inner_texts()]
-        checked = pg.locator("div[id^=kc-otp-credential] input:checked, input[name=selectedCredentialId]:checked").evaluate_all("els => els.map(e => e.closest('div[id^=kc-otp-credential]') ? e.closest('div[id^=kc-otp-credential]').innerText.trim().slice(0, 40) : e.value.slice(0, 8))")
-        say("INFO  (i) the code page offers %d device(s): %s; preselected: %s" % (len(names), names, checked or "none marked"))
+        rows = pg.locator("div[id^=kc-otp-credential]").evaluate_all("els => els.map(e => ({text: e.innerText.trim().slice(0, 40), checked: !!(e.querySelector('input') && e.querySelector('input').checked), cls: e.className.slice(0, 60), aria: e.getAttribute('aria-checked') || e.getAttribute('aria-selected') || ''}))")
+        marked = [r["text"] for r in rows if r["checked"] or r["aria"] == "true" or "selected" in r["cls"] or "checked" in r["cls"]]
+        say("INFO  (i) the code page offers %d device(s): %s; marked: %s" % (len(rows), [r["text"] for r in rows], marked or "none"))
+        say("INFO  (i) the code page, per device: %s" % [(r["text"], r["checked"], r["cls"], r["aria"]) for r in rows])
     except Exception as e:
         say("INFO  (i) the code page could not be read: %s" % str(e)[:80])
 
@@ -820,8 +826,8 @@ def cmd_sqlfix(what):
         api("PUT", "/users/%s/groups/%s" % (api("GET", "/clients/%s/service-account-user" % cid)["id"], g))      # a service account in the group
         say("sqlfix: group sqlcheck (subgroup sub): 4 people counted (m1 app, m2 none, m4 app in the subgroup, m5 none in both), a disabled person and a service account left out")
     elif what == "key":
-        hk = open(os.path.join(WORK, "rg-hk")).read().strip()
-        put_group(hk, api("GET", "/group-by-path/sqlcheck")["id"])
+        for f in ("rg-hk", "rg-hk2"):
+            put_group(open(os.path.join(WORK, f)).read().strip(), api("GET", "/group-by-path/sqlcheck")["id"])
         say("sqlfix: the member with a code app and a key joined sqlcheck")
     elif what == "names":
         for n in ("customer-oidc-x", "customer.x", "customer-oidcx", "Customer-SAML-y", "customer-oidc_-z"):
