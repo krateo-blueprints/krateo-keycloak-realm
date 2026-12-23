@@ -372,6 +372,44 @@ roll() { # roll LABEL AMR OIDC SF PHASE : upgrade while sign-ins run, wait for e
 
 crd_has() { kc get crd oidcconfigs.oidc.authn.krateo.io -o json | jq -e "[.spec.versions[]|select(.served)|(.schema.openAPIV3Schema.properties.spec.properties.secondFactor.properties // {})|has(\"$1\")]|any" >/dev/null; }
 step_up_field() { kc -n $NS get oidcconfig $OIDCNAME -o json | jq -r '.spec.secondFactor.stepUp // "absent"'; }
+# The settings of the sign-in steps, as declared and as Keycloak holds them (hack/step-settings.sql, hack/step-settings-compare.py): the provider corrects a
+# declared setting that was changed by hand. cmp_steps LABEL writes $OUT/steps-LABEL.txt and returns the compare script's own exit status.
+cmp_steps() {
+  kc get keycloakauthenticationexecutions.keycloak.ogen.krateo.io -A -o json > $WK/declared.json || return 9
+  kc -n keycloak-system exec -i deploy/keycloak-postgres -- psql -X -qAt -U keycloak -d keycloak -v ON_ERROR_STOP=1 < $ROOT/hack/step-settings.sql > $WK/held.jsonl || return 9
+  python3 -I $ROOT/hack/step-settings-compare.py $WK/declared.json $WK/held.jsonl > $OUT/steps-$1.txt; local rc=$?
+  sed 's/^/INFO    /' $OUT/steps-$1.txt; return $rc
+}
+step_config_id() { api GET "/authentication/flows/$(jq -rn --arg f "$1" '$f|@uri')/executions" | jq -r --arg p "$2" '[.[]|select(.providerId==$p and .level==0)][0].authenticationConfig // empty'; }
+step_config() { api GET "/authentication/config/$1"; }
+# (Keycloak shows a setting it has no name for as "**********", so for "by.hand" only its presence is read here)
+steps_before() { # one declared setting changed by hand and one undeclared added on step A; one undeclared added on step B
+  cmp_steps before; local rc=$?
+  [ $rc = 0 ] && grep -qE 'with-settings-compared=([2-9]|[1-9][0-9])' $OUT/steps-before.txt && pass "step settings: nothing differs before anything is changed by hand" || { fail "step settings before the change: exit $rc"; return; }
+  jq -r --arg r "$REALM" '[.items[]|select(.spec.realm==$r and (.spec.config//{}|length)>0)|. as $i|(.spec.config|keys|map(select(test("max-?age";"i")))) as $k|select($k|length>0)|[$i.metadata.namespace+"/"+$i.metadata.name,$i.spec.flowAlias,$i.spec.provider,$k[0]]]|sort|.[0:2][]|@tsv' $WK/declared.json > $WK/steps.tsv
+  [ "$(wc -l < $WK/steps.tsv | tr -d ' ')" = 2 ] || { fail "step settings: two declared steps with a max age were not found"; return; }
+  IFS=$'\t' read -r A_NAME A_FLOW A_PROV A_KEY < <(sed -n 1p $WK/steps.tsv); IFS=$'\t' read -r B_NAME B_FLOW B_PROV B_KEY < <(sed -n 2p $WK/steps.tsv)
+  A_ID=$(step_config_id "$A_FLOW" "$A_PROV"); B_ID=$(step_config_id "$B_FLOW" "$B_PROV")
+  [ -n "$A_ID" ] && [ -n "$B_ID" ] && [ "$A_ID" != "$B_ID" ] || { fail "step settings: the settings of $A_NAME and $B_NAME were not found in Keycloak"; return; }
+  A_OLD=$(step_config "$A_ID" | jq -r --arg k "$A_KEY" '.config[$k]')
+  step_config "$A_ID" | jq --arg k "$A_KEY" '.config[$k]="4242"|.config["by.hand"]="4343"' | api PUT "/authentication/config/$A_ID" -d @- ; step_config "$B_ID" | jq '.config["by.hand"]="4343"' | api PUT "/authentication/config/$B_ID" -d @-
+  [ "$(step_config "$A_ID" | jq -r --arg k "$A_KEY" '.config[$k]+" "+(.config|has("by.hand")|tostring)')" = "4242 true" ] && [ "$(step_config "$B_ID" | jq -r '.config|has("by.hand")')" = true ] && pass "step settings: changed by hand: $A_KEY of $A_NAME" || { fail "step settings: the change by hand did not take"; return; }
+  sleep 210
+  cmp_steps changed; rc=$?
+  [ $rc = 1 ] && [ "$(grep -c '^WOULD BE CORRECTED' $OUT/steps-changed.txt)" = 1 ] && grep -qF "WOULD BE CORRECTED $A_NAME " $OUT/steps-changed.txt && grep -qE "settings that differ: $A_KEY\$" $OUT/steps-changed.txt && pass "step settings: exactly the changed step and its setting are named" || fail "step settings after the change: exit $rc"
+  grep -q 'ONLY IN KEYCLOAK.*by.hand' $OUT/steps-changed.txt && pass "step settings: the undeclared setting of that step is named" || fail "step settings: the undeclared setting is not named"
+  grep -qE '4242|4343' $OUT/steps-changed.txt && fail "step settings: a value was printed" || pass "step settings: no value is printed"
+  : > $WK/empty.jsonl; python3 -I $ROOT/hack/step-settings-compare.py $WK/declared.json $WK/empty.jsonl > /dev/null; [ $? = 2 ] && pass "step settings: an empty side is refused, not reported as clean" || fail "step settings: an empty side was accepted"
+  STEPS_CHANGED=yes
+}
+steps_after() {
+  [ "${STEPS_CHANGED:-}" = yes ] || return
+  local T0=$SECONDS now=""
+  for _ in $(seq 1 60); do A_ID=$(step_config_id "$A_FLOW" "$A_PROV"); now=$(step_config "$A_ID" | jq -r --arg k "$A_KEY" '.config[$k]'); [ "$now" = "$A_OLD" ] && break; sleep 10; done
+  [ "$now" = "$A_OLD" ] && pass "step settings: the new provider put the declared setting back ($((SECONDS-T0)) s after its objects were Ready)" || fail "step settings: the declared setting was not put back in 10 min"
+  echo "INFO  undeclared setting on the corrected step: $(step_config "$A_ID" | jq -r 'if .config["by.hand"] then "kept" else "gone" end'); on the step that was not corrected: $(step_config "$(step_config_id "$B_FLOW" "$B_PROV")" | jq -r 'if .config["by.hand"] then "kept" else "gone" end')"
+  cmp_steps after; [ $? = 0 ] && pass "step settings: nothing differs after the upgrade" || fail "step settings: something still differs after the upgrade"
+}
 if [ -n "${BASE_CHART:-}" ]; then
 BASETGZ=$WK/pull/krateo-keycloak-realm-$BASE_CHART.tgz
 hm pull oci://ghcr.io/krateo-blueprints/charts/krateo-keycloak-realm --version "$BASE_CHART" -d $WK/pull > $WK/pull.log 2>&1 || { fail "pull realm chart $BASE_CHART"; exit 1; }
@@ -383,6 +421,7 @@ want_state "realm_browser_flow=krateo-realm-levels portal_flow=krateo-portal-ste
 py setup | tee -a $OUT/setup.log
 srows off
 if [ -n "$KOG_BASE" ]; then
+  step "0b. a setting changed by hand before the provider is upgraded"; steps_before
   step "1. keycloak-config-kog $KOG_BASE -> $KOGV in place"
   (cd $WK/pull && hm upgrade keycloak-config-kog ./keycloak-config-kog-$KOGV.tgz -n $NS \
     --set keycloak.baseUrl=$KC_URL --set auth.bootstrap.enabled=true --set auth.bootstrap.namespace=keycloak-system) > $WK/k2.log 2>&1 \
@@ -391,6 +430,7 @@ if [ -n "$KOG_BASE" ]; then
     && pass "the new CRDs are served" || { fail "the new CRDs are not served"; exit 1; }
   waitfor 60 kc -n $NS wait --for=condition=Ready restdefinition --all --timeout=5s && settle && pass "every RestDefinition and every object of the release is Ready after it" || { fail "not Ready after the KOG upgrade"; exit 1; }
   want_state "realm_browser_flow=krateo-realm-levels portal_flow=krateo-portal-stepup-levels" && pass "it changes no flow" || fail "the KOG upgrade changed a flow: $(state)"
+  steps_after
 fi
 py session save | tee -a $OUT/session.log
 CH=$CHARTTGZ OLD=""; STEPUP=""; crd_has stepUp && STEPUP=Record
