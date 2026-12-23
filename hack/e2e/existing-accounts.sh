@@ -448,12 +448,15 @@ all_ready() { # all_ready LABEL
   until_cmd 240 5 live_ready && pass "$1: every object of the release is Ready ($(hm get manifest ea -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq '[.items[] | select(.kind | endswith("Configuration") | not)] | length') objects)" \
     || { fail "$1: not Ready: $(not_ready_names | tr '\n' ' ')"; }
 }
-same_as_published() { # rows b before and after the update: the same answers (names and numbers left out)
-  local f='\] b[12a-z-]* ' n0 n1
+same_as_published() { # rows b before and after the update: the same answers (names and numbers left out), and enough of them
+  # Per run of rows b under Keycloak's own flow: two providers with b1 (8 facts) and b2 (9 facts) each and one with b-capitals (3 facts) = 37; fewer than MIN means a run that ended early.
+  local f='\] b(1|2|-capitals)[ :]' min=30 n0 n1 c0 c1
   n0=$(grep '^FACT' $WK/py-rows-K0.out | grep -E "$f" | sed -E 's/\bk0-/k-/g; s/\[K0\//[K\//g; s/[0-9]+/N/g')
   n1=$(grep '^FACT' $WK/py-rows-K.out | grep -E "$f" | sed -E 's/[0-9]+/N/g')
-  [ -n "$n0" ] && [ "$n0" = "$n1" ] && pass "update from the published chart $PUBV with only the line added: rows b answer the same ($(printf '%s\n' "$n0" | wc -l) facts compared)" \
-    || { fail "update from the published chart $PUBV: rows b answer differently"; diff <(printf '%s\n' "$n0") <(printf '%s\n' "$n1") | head -20; }
+  c0=$(printf '%s\n' "$n0" | grep -c . || true); c1=$(printf '%s\n' "$n1" | grep -c . || true)
+  echo "facts of rows b compared: published chart $PUBV $c0, this chart $c1 (at least $min expected, 37 calculated)"
+  [ "$c0" -ge $min ] && [ "$c1" -ge $min ] && [ "$n0" = "$n1" ] && pass "update from the published chart $PUBV with only the line added: rows b answer the same ($c0 facts on each side)" \
+    || { fail "update from the published chart $PUBV: rows b answer differently or too few facts ($c0 and $c1)"; diff <(printf '%s\n' "$n0") <(printf '%s\n' "$n1") | head -20; }
 }
 arm() { # arm LABEL ARM [back]: helm install or upgrade to the arm's values, everything Ready, Keycloak holds it
   local label=$1 a=$2 back=${3:-} chart=${CHART:-$CHARTTGZ}
