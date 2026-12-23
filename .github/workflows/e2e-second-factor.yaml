@@ -58,7 +58,6 @@ jobs:
           BASE_CHART: ${{ matrix.base }}
           KOG_BASE: ${{ matrix.kog_base }}
           OASGEN_VERSION: "1.18.0"
-          AUTHN_VERSION: ${{ inputs.authn_version || '0.88.0' }}
           SNOWPLOW_VERSION: "1.12.96"
         run: hack/e2e/second-factor.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
 
