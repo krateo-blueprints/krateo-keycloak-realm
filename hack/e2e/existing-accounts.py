@@ -14,7 +14,8 @@ asks), mails are read from a sink. No JavaScript is run: the pages that a script
 
 Arms (both providers OIDC and SAML, plus an OIDC one that sends names and addresses with capital letters):
     K  Keycloak's own "first broker login", trustEmail true          F  the same with trustEmail false
-    R  existingAccounts: refuse, trustEmail false, provider syncMode IMPORT, group mappers FORCE
+    R  existingAccounts: refuse, trustEmail false, provider syncMode IMPORT, group mappers FORCE, accountLinking.selfService false
+    P  R plus a user name mapper that gives each person the name "<alias>-<name at the provider>" (IMPORT)
 Rows of K and F print FACT lines (they decide a recommendation); rows of R print PASS or FAIL, the exit status is the number of FAIL lines.
 Prints no password, code, link or token. Names and addresses are made up (example.com).
 """
@@ -31,7 +32,9 @@ CALLBACK = E["CALLBACK"]
 REALM, UP, CLIENT = E.get("REALM", "down"), "upstream", E.get("CLIENT", "downstream-app")
 FLOW = "first-sign-in-new-account"
 PROVIDERS = [("up-oidc", "oidc"), ("up-saml", "saml"), ("up-caps", "caps")]
-ARMS = {"K": dict(trust=True, sync="FORCE", refuse=False), "F": dict(trust=False, sync="FORCE", refuse=False), "R": dict(trust=False, sync="IMPORT", refuse=True)}
+ARMS = {"K": dict(trust=True, sync="FORCE", refuse=False), "F": dict(trust=False, sync="FORCE", refuse=False), "R": dict(trust=False, sync="IMPORT", refuse=True),
+        "P": dict(trust=False, sync="IMPORT", refuse=True, prefix=True)}
+ACCOUNT = PUBLIC + "/realms/%s/account" % REALM
 LADDER = E.get("LADDER", "1") == "1"
 FAILS = 0
 PW = {}          # upstream and downstream passwords by username: kept in memory only
@@ -47,7 +50,7 @@ def say(line):
 def passfail(arm, label, ok):
     """R rows decide; K and F rows only print what they saw"""
     global FAILS
-    if arm == "R":
+    if arm in ("R", "P"):
         say(("PASS  " if ok else "FAIL  ") + label)
         if not ok:
             FAILS += 1
@@ -318,16 +321,21 @@ def drive(br, url, creds=None, method="GET", body=None, hops=40):
         code, hdr, text, url = br.request(method, url, body)
         if 300 <= code < 400:
             loc = urllib.parse.urljoin(url, hdr.get("Location", ""))
+            if loc.startswith(ACCOUNT):
+                m = re.search(r"[?&]code=([^&]*)", loc)
+                return Result("account-return", url=loc, code=m.group(1) if m else None, trace=trace)
             if loc.startswith(CALLBACK):
                 m = re.search(r"[?&]code=([^&]*)", loc)
                 return Result("callback" if m else "callback-error", url=url, code=m.group(1) if m else None, trace=trace)
             url, method, body = loc, "GET", None
             continue
-        if code != 200:
-            return Result("http-%d" % code, Page(text, url), url, trace=trace)
         page = Page(text, url)
+        if code != 200:
+            return Result("error" if page.kind() == "error" else "http-%d" % code, page, url, code=code, trace=trace)
         k = page.kind()
         trace.append(k)
+        if k == "error":
+            return Result(k, page, url, code=code, trace=trace)
         if k == "login-upstream":
             logins += 1
             if creds is None or logins >= 2:
@@ -342,9 +350,14 @@ def drive(br, url, creds=None, method="GET", body=None, hops=40):
     return Result("stuck", url=url, trace=trace)
 
 
-def start(alias, acr=None):
-    q = {"client_id": CLIENT, "response_type": "code", "scope": "openid", "redirect_uri": CALLBACK, "kc_idp_hint": alias,
+def start(alias, acr=None, account=False, kc_action=None):
+    """the sign-in request of the application (CLIENT) or, with account, of the account page; alias None: the realm's own login"""
+    q = {"client_id": "account-console" if account else CLIENT, "response_type": "code", "scope": "openid", "redirect_uri": (ACCOUNT + "/") if account else CALLBACK,
          "code_challenge": CHALLENGE, "code_challenge_method": "S256"}
+    if alias:
+        q["kc_idp_hint"] = alias
+    if kc_action:
+        q["kc_action"] = kc_action
     if acr:
         q["acr_values"] = acr
     return "%s/realms/%s/protocol/openid-connect/auth?%s" % (LOCAL, REALM, urllib.parse.urlencode(q))
@@ -442,11 +455,34 @@ def through_mail(br, res, addr, up_name):
     return follow_mail(br, link, (up_name, PW[up_name])), n - before
 
 
+def events_on():
+    """the realm saves its events (a test fixture setting made through the admin API; the chart does not render it)"""
+    cfg = api("GET", "/events/config")
+    cfg["eventsEnabled"] = True
+    api("PUT", "/events/config", cfg)
+
+
+def refusal_events():
+    """how many events say that a first sign-in met an existing account: the error federated_identity_account_exists"""
+    ev = api("GET", "/events?max=500")
+    return len([e for e in ev if e.get("error") == "federated_identity_account_exists"]), len(ev)
+
+
+def down_group(path):
+    return api("GET", "/group-by-path/" + path.strip("/"))["id"]
+
+
 class Ctx:
     def __init__(self, arm, alias, kind):
         self.arm, self.alias, self.kind = arm, alias, kind
         self.tag = "%s-%s" % (arm.lower(), {"oidc": "o", "saml": "s", "caps": "c"}[kind])
         self.label = "[%s/%s]" % (arm, kind)
+        self.dec = arm in ("R", "P")                  # the arms whose rows decide (PASS or FAIL)
+        self.prefix = bool(ARMS[arm].get("prefix"))   # the person's name here is "<alias>-<name at the provider>"
+
+    def dn(self, up_name):
+        """the name of the person's account here, from the name at the provider"""
+        return (self.alias + "-" + up_name).lower() if self.prefix else up_name
 
     def n(self, s):
         return "%s-%s" % (self.tag, s)
@@ -468,32 +504,32 @@ def row_a(c):
     em = c.mail(name)
     up_user(name, em, "Newcomer", "Person", groups=["team-a"])
     n_before, mails_before = user_count(REALM), len(mails_for(em))
-    show("%s a before: %s" % (c.label, name), snapshot(REALM, name))
+    show("%s a before: %s" % (c.label, name), snapshot(REALM, c.dn(name)))
     br, res = first_signin(c.alias, name)
     fact("%s a: the first sign-in of a new person ends at" % c.label, res.brief())
-    show("%s a after the first page: %s" % (c.label, name), snapshot(REALM, name))
+    show("%s a after the first page: %s" % (c.label, name), snapshot(REALM, c.dn(name)))
     mails1 = len(mails_for(em)) - mails_before
-    res2, snap2 = res, snapshot(REALM, name)
+    res2, snap2 = res, snapshot(REALM, c.dn(name))
     if res.kind == "verify-email":
         res2, _ = through_mail(br, res, em, name)
-        snap2 = snapshot(REALM, name)
+        snap2 = snapshot(REALM, c.dn(name))
         fact("%s a: after the mailed link" % c.label, res2.brief())
         show("%s a after the mailed link: %s" % (c.label, name), snap2)
-    if c.arm == "R" or ARMS[c.arm]["trust"] is False:
+    if ARMS[c.arm]["trust"] is False:
         passfail(c.arm, "%s a: a new person is asked to confirm the address by mail, and one mail is sent (mails: %d)" % (c.label, mails1), res.kind == "verify-email" and mails1 == 1)
     else:
         passfail(c.arm, "%s a: a new person gets in at once (trustEmail true)" % c.label, res.kind == "callback")
     passfail(c.arm, "%s a: the person gets in (callback)" % c.label, res2.kind == "callback")
     passfail(c.arm, "%s a: a new account with this name and address, linked to this provider only" % c.label,
-             bool(snap2) and snap2["links"] == [c.alias] and snap2["username"] == name and snap2["email"] == em)
+             bool(snap2) and snap2["links"] == [c.alias] and snap2["username"] == c.dn(name) and snap2["email"] == em)
     passfail(c.arm, "%s a: the new account is in the mapped group" % c.label, bool(snap2) and snap2["groups"] == ["/alpha"])
     passfail(c.arm, "%s a: the address is confirmed afterwards" % c.label, bool(snap2) and snap2["emailVerified"] is True)
     if snap2 and snap2["links"]:
-        remember_linked(c.alias, name)
+        remember_linked(c.alias, name, c.dn(name))
     # controls: the queries the other rows rely on see what exists
     n_after = user_count(REALM)
     passfail(c.arm, "%s a control: the count of accounts rose by one (%d to %d)" % (c.label, n_before, n_after), n_after == n_before + 1)
-    passfail(c.arm, "%s a control: the query by address sees the new account" % c.label, users_by_email(REALM, em) == [name])
+    passfail(c.arm, "%s a control: the query by address sees the new account" % c.label, users_by_email(REALM, em) == [c.dn(name)])
     passfail(c.arm, "%s a control: the query for links sees the link and the query for mails sees a mail or none was needed" % c.label,
              bool(snap2) and snap2["links"] == [c.alias] and (mails1 >= 1 or ARMS[c.arm]["trust"]))
 
@@ -512,19 +548,24 @@ def clash_first_page(c, tag, ex_user, ex_email, out_user, out_email, up_attrs=No
 
 def clash(c, tag, label, ex_user, ex_email, out_user, out_email, up_attrs=None, otp=None, absent=None, proof=None):
     """R: refused with nothing created, linked or mailed. K and F: the page that comes, and what the mail's link does (proof: None, 'same', 'other')"""
+    e0, _ = refusal_events()
     br, res, before, n0, m0 = clash_first_page(c, tag, ex_user, ex_email, out_user, out_email, up_attrs, otp)
     time.sleep(2)
+    e1, e_all = refusal_events()
     after = snapshot(REALM, ex_user)
     n1, m1 = user_count(REALM), len(mails_for(ex_email))
-    if c.arm == "R":
+    if c.dec:
         say("STATE %s %s the page: %s" % (c.label, tag, res.brief()))
         show("%s %s after: existing account %s" % (c.label, tag, ex_user), after)
-        passfail("R", "%s %s: %s" % (c.label, tag, label + " (error page that names the existing name or address)"), res.kind == "error" and "already exists" in res.page.text.lower())
-        passfail("R", "%s %s: no mail is sent (%d to %d)" % (c.label, tag, m0, m1), m1 == m0)
-        passfail("R", "%s %s: nothing is linked to the existing account" % (c.label, tag), after["links"] == [])
-        passfail("R", "%s %s: the existing account is unchanged" % (c.label, tag), after == before)
-        passfail("R", "%s %s: no new account (%d to %d) and none under the outside name" % (c.label, tag, n0, n1), n1 == n0 and all(snapshot(REALM, a) is None for a in ([out_user] if absent is None else absent)))
-        passfail("R", "%s %s: the person did not get in (no callback)" % (c.label, tag), res.kind != "callback")
+        say("FACT  %s %s: the page's sentence (HTTP %s): %s" % (c.label, tag, res.code, res.page.text[:160] if res.page else ""))
+        passfail("R", "%s %s: %s (an error page, HTTP status 409)" % (c.label, tag, label), res.kind == "error" and res.code == 409)
+        passfail("R", "%s %s: the event error federated_identity_account_exists is recorded once (%d to %d)" % (c.label, tag, e0, e1), e1 == e0 + 1)
+        passfail("R", "%s %s: control: the realm's event list holds events at all (%d)" % (c.label, tag, e_all), e_all > e1)
+        passfail("R" if c.dec else c.arm, "%s %s: no mail is sent (%d to %d)" % (c.label, tag, m0, m1), m1 == m0)
+        passfail("R" if c.dec else c.arm, "%s %s: nothing is linked to the existing account" % (c.label, tag), after["links"] == [])
+        passfail("R" if c.dec else c.arm, "%s %s: the existing account is unchanged" % (c.label, tag), after == before)
+        passfail("R" if c.dec else c.arm, "%s %s: no new account (%d to %d) and none under the outside name" % (c.label, tag, n0, n1), n1 == n0 and all(snapshot(REALM, a) is None for a in ([c.dn(out_user)] if absent is None else absent)))
+        passfail("R" if c.dec else c.arm, "%s %s: the person did not get in (no callback)" % (c.label, tag), res.kind != "callback")
         return None
     fact("%s %s (%s): the first page is" % (c.label, tag, label), res.brief())
     if res.kind != "confirm-link":
@@ -573,10 +614,10 @@ def row_b(c):
               absent=[out, c.n("b-out-name")])
         return
     for i, how in ((1, "same"), (2, "other")):
-        if c.arm == "R" and i == 2:
+        if c.dec and i == 2:
             break
         out, ex_email = c.n("b%d-out" % i), c.mail(c.n("b%d-same" % i))
-        clash(c, "b%d" % i, "an existing address is refused", c.n("b%d-ex" % i), ex_email, out, ex_email, proof=how if c.arm != "R" else None)
+        clash(c, "b%d" % i, "an existing address is refused", c.n("b%d-ex" % i), ex_email, out, ex_email, proof=how if not c.dec else None)
 
 
 def row_c(c):
@@ -587,14 +628,34 @@ def row_c(c):
               up_attrs={"caps_username": name.upper(), "caps_email": c.mail(c.n("c-out-mail")), "caps_first": "Out", "caps_last": "Side"}, absent=[c.n("c-out")])
         return
     name = c.n("c-name")
-    clash(c, "c", "an existing name is refused", name, c.mail(c.n("c-ex")), name, c.mail(c.n("c-out")), proof="same" if c.arm != "R" else None, absent=[])
-    if c.arm == "R":
-        passfail("R", "%s c control: the existing account with this name is still the only one with it" % c.label, snapshot(REALM, name) is not None and users_by_email(REALM, c.mail(c.n("c-ex"))) == [name])
+    if c.prefix:
+        row_c_prefixed(c, name)
+        return
+    clash(c, "c", "an existing name is refused", name, c.mail(c.n("c-ex")), name, c.mail(c.n("c-out")), proof="same" if not c.dec else None, absent=[])
+    if c.dec:
+        passfail("R" if c.dec else c.arm, "%s c control: the existing account with this name is still the only one with it" % c.label, snapshot(REALM, name) is not None and users_by_email(REALM, c.mail(c.n("c-ex"))) == [name])
+
+
+def row_c_prefixed(c, name):
+    """with the user name mapper: an outside name equal to a local name does not meet it"""
+    ex_user, em_ex, em_out = name, c.mail(c.n("c-ex")), c.mail(c.n("c-out"))
+    down_user(ex_user, em_ex)
+    up_user(name, em_out, "Outside", "Person", groups=["team-a"])
+    before, n0 = snapshot(REALM, ex_user), user_count(REALM)
+    br, res = first_signin(c.alias, name)
+    res = c.settle(br, res, em_out, name)
+    new = snapshot(REALM, c.dn(name))
+    show("%s c a new account named with the alias" % c.label, new)
+    passfail("R", "%s c: an outside name that equals a local name gets in (callback)" % c.label, res.kind == "callback")
+    passfail("R", "%s c: the new account is named <alias>-<name> and linked" % c.label, bool(new) and new["links"] == [c.alias] and new["username"] == c.dn(name))
+    passfail("R", "%s c: the local account of that name is unchanged and unlinked" % c.label, snapshot(REALM, ex_user) == before and before["links"] == [])
+    passfail("R", "%s c: one account was added (%d to %d)" % (c.label, n0, user_count(REALM)), user_count(REALM) == n0 + 1)
+    remember_linked(c.alias, name, c.dn(name))
 
 
 def row_d(c):
     """an outside name equal to an existing address, and an outside address equal to an existing name"""
-    if c.kind == "caps":
+    if c.kind == "caps" or c.prefix:
         return
     addr = "%s-dname@example.com" % c.tag
     clash(c, "d1", "a name that is an existing address is refused", c.n("d1-ex"), addr, addr, c.mail(c.n("d1-out-mail")), absent=[addr.lower()])
@@ -604,7 +665,7 @@ def row_d(c):
 
 def row_e(c):
     """K and F: after a link by mail, a request for level 2: is a code asked, for which account; is the set-up offered where the account has none"""
-    if c.arm == "R" or c.kind == "caps" or not LADDER:
+    if c.dec or c.kind == "caps" or not LADDER:
         return
     for tag, otp in (("e1", secrets.token_hex(10)), ("e2", None)):
         out, ex_user, ex_email = c.n(tag + "-out"), c.n(tag + "-ex"), c.mail(c.n(tag + "-same"))
@@ -633,28 +694,28 @@ def row_f(c):
     up_user(name, em, "Before", "Name", groups=["team-a"])
     br, res = first_signin(c.alias, name)
     c.settle(br, res, em, name)
-    s0 = snapshot(REALM, name)
+    s0 = snapshot(REALM, c.dn(name))
     show("%s f after the first sign-in: %s" % (c.label, name), s0)
-    remember_linked(c.alias, name)
+    remember_linked(c.alias, name, c.dn(name))
     new_name, new_mail = (name + "-new" if c.kind == "oidc" else name), c.mail(name + "-new")
     api("PUT", "/users/" + uid(UP, name), {"username": new_name, "email": new_mail, "firstName": "Changed", "lastName": "Surname", "emailVerified": True}, realm=UP)
     PW[new_name] = PW[name]
     save_pw()
-    remember_linked(c.alias, new_name, name)
+    remember_linked(c.alias, new_name, c.dn(name))
     br2, res2 = first_signin(c.alias, new_name)
     fact("%s f: the next sign-in, after the provider changed name, first name, last name and address, ends at" % c.label, res2.brief())
     if res2.kind == "verify-email":
         res2, _ = through_mail(br2, res2, new_mail, new_name)
         fact("%s f: after the mailed link" % c.label, res2.brief())
-    s1 = snapshot(REALM, name)
+    s1 = snapshot(REALM, c.dn(name))
     show("%s f after the change: %s" % (c.label, name), s1)
     changed = sorted(k for k in ("username", "email", "firstName", "lastName") if s1 and s0[k] != s1[k])
     fact("%s f: what changed here" % c.label, changed or "nothing")
-    fact("%s f: an account under the new name %s, accounts with the new address %s" % (c.label, "exists" if (new_name != name and snapshot(REALM, new_name)) else "does not exist", users_by_email(REALM, new_mail)))
-    if c.arm == "R":
-        passfail("R", "%s f: with IMPORT nothing the person was given at the first sign-in changes (name, first and last name, address)" % c.label, bool(s1) and not changed)
-        passfail("R", "%s f: the person still gets in (callback)" % c.label, res2.kind == "callback")
-        passfail("R", "%s f: no second account for the changed name or address" % c.label, users_by_email(REALM, new_mail) == [] and (new_name == name or snapshot(REALM, new_name) is None))
+    fact("%s f: an account under the new name %s, accounts with the new address %s" % (c.label, "exists" if (new_name != name and snapshot(REALM, c.dn(new_name))) else "does not exist", users_by_email(REALM, new_mail)))
+    if c.dec:
+        passfail("R" if c.dec else c.arm, "%s f: with IMPORT nothing the person was given at the first sign-in changes (name, first and last name, address)" % c.label, bool(s1) and not changed)
+        passfail("R" if c.dec else c.arm, "%s f: the person still gets in (callback)" % c.label, res2.kind == "callback")
+        passfail("R" if c.dec else c.arm, "%s f: no second account for the changed name or address" % c.label, users_by_email(REALM, new_mail) == [] and (new_name == name or snapshot(REALM, c.dn(new_name)) is None))
     # the provider now sends the address of ANOTHER account here
     other, other_mail = c.n("f-other"), c.mail(c.n("f-other-mail"))
     down_user(other, other_mail)
@@ -662,42 +723,208 @@ def row_f(c):
     up_user(n2, c.mail(n2), "Before", "Name", groups=["team-a"])
     b3, r3 = first_signin(c.alias, n2)
     c.settle(b3, r3, c.mail(n2), n2)
-    t0, o0 = snapshot(REALM, n2), snapshot(REALM, other)
+    t0, o0 = snapshot(REALM, c.dn(n2)), snapshot(REALM, other)
     api("PUT", "/users/" + uid(UP, n2), {"username": n2, "email": other_mail, "firstName": "Before", "lastName": "Name", "emailVerified": True}, realm=UP)
     for u in (n2, other):
         if sessions(REALM, u):
             api("POST", "/users/%s/logout" % uid(REALM, u))
     b4, r4 = first_signin(c.alias, n2)
     fact("%s f: the provider now sends the address of another account here; the sign-in ends at" % c.label, r4.brief())
-    t1, o1 = snapshot(REALM, n2), snapshot(REALM, other)
-    s_self, s_other = sessions(REALM, n2), sessions(REALM, other)
+    t1, o1 = snapshot(REALM, c.dn(n2)), snapshot(REALM, other)
+    s_self, s_other = sessions(REALM, c.dn(n2)), sessions(REALM, other)
     show("%s f after: the person %s" % (c.label, n2), t1)
     show("%s f after: the other account %s" % (c.label, other), o1)
     fact("%s f: sessions after that sign-in: the person %d, the other account %d" % (c.label, s_self, s_other))
-    if c.arm == "R":
-        passfail("R", "%s f: the person gets in as themself and the other account has no session" % c.label, r4.kind == "callback" and s_self >= 1 and s_other == 0)
-        passfail("R", "%s f: the other account is unchanged" % c.label, o1 == o0)
-        passfail("R", "%s f: the person keeps the earlier address" % c.label, bool(t1) and t1["email"] == t0["email"])
+    if c.dec:
+        passfail("R" if c.dec else c.arm, "%s f: the person gets in as themself and the other account has no session" % c.label, r4.kind == "callback" and s_self >= 1 and s_other == 0)
+        passfail("R" if c.dec else c.arm, "%s f: the other account is unchanged" % c.label, o1 == o0)
+        passfail("R" if c.dec else c.arm, "%s f: the person keeps the earlier address" % c.label, bool(t1) and t1["email"] == t0["email"])
     # groups follow the provider: a changed group arrives, a removed group goes away
     g = c.n("f-group")
     up_user(g, c.mail(g), "Group", "Person", groups=["team-a"])
     bg, rg = first_signin(c.alias, g)
     c.settle(bg, rg, c.mail(g), g)
-    gs = [(snapshot(REALM, g) or {}).get("groups")]
+    gs = [(snapshot(REALM, c.dn(g)) or {}).get("groups")]
     i = uid(UP, g)
     api("DELETE", "/users/%s/groups/%s" % (i, up_group("team-a")), realm=UP)
     api("PUT", "/users/%s/groups/%s" % (i, up_group("team-b")), realm=UP)
     first_signin(c.alias, g)
-    gs.append((snapshot(REALM, g) or {}).get("groups"))
+    gs.append((snapshot(REALM, c.dn(g)) or {}).get("groups"))
     api("DELETE", "/users/%s/groups/%s" % (i, up_group("team-b")), realm=UP)
     first_signin(c.alias, g)
-    gs.append((snapshot(REALM, g) or {}).get("groups"))
+    gs.append((snapshot(REALM, c.dn(g)) or {}).get("groups"))
     fact("%s f: groups here after the first sign-in, after a move to another group at the provider, after removal from every group" % c.label, gs)
     passfail(c.arm, "%s f: a changed group arrives and a removed group goes away (%s)" % (c.label, gs), gs == [["/alpha"], ["/beta"], []])
-    remember_linked(c.alias, g)
+    remember_linked(c.alias, g, c.dn(g))
 
 
-ROWS = {"a": row_a, "b": row_b, "c": row_c, "d": row_d, "e": row_e, "f": row_f}
+def down_user_pw(username, email):
+    i = down_user(username, email)
+    PW[username] = secrets.token_hex(12)
+    save_pw()
+    api("PUT", "/users/%s/reset-password" % i, {"type": "password", "temporary": False, "value": PW[username]})
+    return i
+
+
+def login_local(br, username, wrong=False):
+    """the person signs in at the account page with the realm's own login form"""
+    res = drive(br, start(None, account=True))
+    if res.kind == "login-down":
+        res = submit(br, res, extra={"username": username, "password": "wrong-" + PW[username] if wrong else PW[username]})
+    return res
+
+
+def account_token(res):
+    """the account page's own code exchange (a public client with PKCE): a bearer token for the account REST address of the signed-in person"""
+    d = urllib.parse.urlencode({"grant_type": "authorization_code", "client_id": "account-console", "code": res.code, "code_verifier": VERIFIER, "redirect_uri": ACCOUNT + "/"}).encode()
+    return json.load(urllib.request.urlopen(LOCAL + "/realms/%s/protocol/openid-connect/token" % REALM, d, timeout=30))["access_token"]
+
+
+def http_status(method, url, headers=None, body=None):
+    try:
+        r = urllib.request.urlopen(urllib.request.Request(url, method=method, headers=headers or {}, data=body), timeout=30)
+        return r.status, r.read(300).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(300).decode("utf-8", "replace")
+
+
+def row_h(c):
+    """the way out for a person who really has an account here: an administrator deletes the old account, then the first sign-in creates a new one"""
+    if not c.dec or c.kind == "caps":
+        return
+    ex, em, out = c.n("h-ex"), c.mail(c.n("h-same")), c.n("h-out")
+    clash(c, "h", "an existing address is refused", ex, em, out, em)
+    old = snapshot(REALM, ex)
+    old_id = uid(REALM, ex)
+    api("PUT", "/users/%s/groups/%s" % (old_id, down_group("beta")))
+    old = snapshot(REALM, ex)
+    show("%s h the old account, with a group of its own (before its deletion)" % c.label, old)
+    api("DELETE", "/users/" + old_id)
+    br, res = first_signin(c.alias, out)
+    res = c.settle(br, res, em, out)
+    new = snapshot(REALM, c.dn(out))
+    show("%s h the new account after the first sign-in" % c.label, new)
+    passfail("R", "%s h: after the old account is deleted the same person gets in (callback)" % c.label, res.kind == "callback")
+    passfail("R", "%s h: a new account, linked to the provider, with the groups of the mapping and none of the old ones (%s)" % (c.label, new and new["groups"]),
+             bool(new) and new["links"] == [c.alias] and new["groups"] == ["/alpha"] and uid(REALM, c.dn(out)) != old_id)
+    passfail("R", "%s h: control: the old account's own group was there before (%s)" % (c.label, old["groups"]), old["groups"] == ["/beta"])
+    remember_linked(c.alias, out, c.dn(out))
+
+
+def row_i(c):
+    """a person who is already signed in with a local account adds the provider on the account page (the required action idp_link)"""
+    if c.arm not in ("K", "R") or c.kind != "oidc":
+        return
+    lp, upn = c.n("i-local"), c.n("i-up")
+    down_user_pw(lp, c.mail(lp))
+    up_user(upn, c.mail(upn), "Linking", "Person")
+    ra = {a["alias"]: a["enabled"] for a in api("GET", "/authentication/required-actions")}
+    fact("%s i: the required action idp_link is enabled in the realm" % c.label, ra.get("idp_link"))
+    br = Browser()
+    r0 = login_local(br, lp)
+    fact("%s i: the local person signs in at the account page, ends at" % c.label, r0.kind)
+    r1 = drive(br, start(None, account=True, kc_action="idp_link:" + c.alias))
+    fact("%s i: kc_action=idp_link:%s shows" % (c.label, c.alias), r1.brief())
+    asked = "login-down" in r1.trace + [r1.kind]
+    r2 = r1
+    if r1.page and r1.page.forms and r1.kind not in ("login-down", "error"):
+        f = r1.page.forms[0]
+        btn = f["buttons"][0] if f["buttons"] else None
+        r2 = drive(br, f["action"], (upn, PW[upn]), "POST", fields_of(f, None, btn))
+        fact("%s i: after the person confirms on that page and signs in at the provider, the page is" % c.label, r2.brief())
+    snap = snapshot(REALM, lp)
+    fact("%s i: the password was asked again" % c.label, "yes" if asked or "login-down" in r2.trace else "no")
+    fact("%s i: links of the local account afterwards" % c.label, snap["links"])
+    tok = account_token(r0) if r0.code else None
+    if tok:
+        st, msg = http_status("GET", "%s/realms/%s/account/linked-accounts/%s?redirectUri=%s" % (LOCAL, REALM, c.alias, urllib.parse.quote(ACCOUNT + "/")), {"Authorization": "Bearer " + tok})
+        fact("%s i: the account REST address that builds a link (the older way) answers" % c.label, "%s %s" % (st, msg[:100]))
+    st2, _ = http_status("GET", "%s/realms/%s/broker/%s/link?client_id=account-console&redirect_uri=%s" % (LOCAL, REALM, c.alias, urllib.parse.quote(ACCOUNT + "/")))
+    fact("%s i: the older /broker/%s/link address answers" % (c.label, c.alias), st2)
+    if c.arm == "K":
+        passfail("K", "%s i: a signed-in local person can link the provider themselves (control for the refusal)" % c.label, snap["links"] == [c.alias])
+        if snap["links"]:
+            remember_linked(c.alias, upn, lp)
+    else:
+        passfail("R", "%s i: with accountLinking.selfService false the provider is not linked (links %s)" % (c.label, snap["links"]), snap["links"] == [])
+        passfail("R", "%s i: the required action idp_link is disabled in the realm" % c.label, ra.get("idp_link") is False)
+        passfail("R", "%s i: the older addresses are refused too (%s, %s)" % (c.label, st if tok else "-", st2), (not tok or st != 200) and st2 != 200 and st2 != 302)
+        passfail("R", "%s i: control: the person did sign in at the account page" % c.label, r0.kind == "account-return")
+        other = c.n("i-ctl")
+        oid = down_user(other, c.mail(other))
+        api("POST", "/users/%s/federated-identity/%s" % (oid, c.alias), {"userId": "ctl-" + other, "userName": other})
+        passfail("R", "%s i: control: the query for links sees a link made by the administrator" % c.label, snapshot(REALM, other)["links"] == [c.alias])
+
+
+def row_j(c):
+    """a refused person tries again five times, then the owner of the existing account signs in: the refusals do not lock the account"""
+    if c.arm != "R" or c.kind != "oidc":
+        return
+    realm = api("GET", "")
+    api("PUT", "", dict(realm, bruteForceProtected=True, failureFactor=3, maxFailureWaitSeconds=120, waitIncrementSeconds=60))
+    try:
+        owner, em, out, ctl = c.n("j-owner"), c.mail(c.n("j-same")), c.n("j-out"), c.n("j-ctl")
+        oid = down_user_pw(owner, em)
+        down_user_pw(ctl, c.mail(ctl))
+        cid = uid(REALM, ctl)
+        up_user(out, em, "Outside", "Person")
+        kinds, codes = [], []
+        e0, _ = refusal_events()
+        for _ in range(5):
+            _, r = first_signin(c.alias, out)
+            kinds.append(r.kind)
+            codes.append(r.code)
+        e1, _ = refusal_events()
+        passfail("R", "%s j: five refusals in a row, each an error page with status 409 (%s)" % (c.label, codes), kinds == ["error"] * 5 and codes == [409] * 5)
+        passfail("R", "%s j: five refusal events (%d to %d)" % (c.label, e0, e1), e1 == e0 + 5)
+        det = api("GET", "/attack-detection/brute-force/users/" + oid)
+        passfail("R", "%s j: the existing account has no failed attempt and is not locked (%s)" % (c.label, {k: det.get(k) for k in ("numFailures", "disabled")}), det.get("numFailures") == 0 and not det.get("disabled"))
+        r = login_local(Browser(), owner)
+        passfail("R", "%s j: the owner signs in with the password" % c.label, r.kind == "account-return")
+        # control: the failure counter sees failed passwords at all
+        for _ in range(2):
+            login_local(Browser(), ctl, wrong=True)
+        dc = api("GET", "/attack-detection/brute-force/users/" + cid)
+        passfail("R", "%s j: control: two wrong passwords of another account are counted (%s)" % (c.label, dc.get("numFailures")), dc.get("numFailures") == 2)
+    finally:
+        api("PUT", "", realm)
+
+
+def row_p(c):
+    """arm P: the name here carries the provider's alias"""
+    if c.arm != "P" or c.kind == "caps":
+        return
+    a, b = c.n("a.bc"), c.n("abc")
+    ba = []
+    for nm in (a, b):
+        up_user(nm, c.mail(nm.replace(".", "")), "Prefix", "Person", groups=["team-a"])
+        br, res = first_signin(c.alias, nm)
+        res = c.settle(br, res, c.mail(nm.replace(".", "")), nm)
+        ba.append((res.kind, (snapshot(REALM, c.dn(nm)) or {}).get("username")))
+        remember_linked(c.alias, nm, c.dn(nm))
+    fact("%s p: two outside people of the same provider, named %s and %s, get the names here" % (c.label, a, b), ba)
+    passfail("R", "%s p: both get in and their account names differ and carry the alias (%s)" % (c.label, ba), all(k == "callback" for k, _ in ba) and ba[0][1] != ba[1][1] and all(u and u.startswith(c.alias + "-") for _, u in ba))
+    # a local account that already has the prefixed name: refused by existingAccounts refuse
+    loc, out = c.n("p-loc"), c.n("p-loc")
+    clash(c, "p-prefixed-local", "a local account that already has the prefixed name is refused", c.alias + "-" + loc, c.mail(c.n("p-loc-ex")), out, c.mail(c.n("p-loc-out")), absent=[])
+    # the person cannot change the name on the account page
+    if c.kind == "oidc":
+        nm = c.n("p-edit")
+        up_user(nm, c.mail(nm), "Edit", "Person", groups=["team-a"])
+        br = Browser()
+        res = drive(br, start(c.alias, account=True), (nm, PW[nm]))
+        res = c.settle(br, res, c.mail(nm), nm)
+        if res.kind == "account-return" and res.code:
+            tok = account_token(res)
+            st, msg = http_status("POST", "%s/realms/%s/account" % (LOCAL, REALM), {"Authorization": "Bearer " + tok, "Content-Type": "application/json"},
+                                  json.dumps({"username": "renamed-" + nm, "email": c.mail(nm), "firstName": "Edit", "lastName": "Person"}).encode())
+            fact("%s p: the person asks on the account page to change the name, the answer" % c.label, "%s %s" % (st, msg[:100]))
+            passfail("R", "%s p: the name did not change on the account page" % c.label, snapshot(REALM, "renamed-" + nm.lower()) is None and snapshot(REALM, c.dn(nm)) is not None)
+        else:
+            passfail("R", "%s p: the person signs in at the account page (to try the name change)" % c.label, False)
+
+
+ROWS = {"a": row_a, "b": row_b, "c": row_c, "d": row_d, "e": row_e, "f": row_f, "h": row_h, "i": row_i, "j": row_j, "p": row_p}
 
 
 def guarded(name, fn, c):
@@ -757,6 +984,9 @@ def wait_flow_gone(label, secs=360):
 
 
 def g_switched():
+    base, now = ra_base(), ra_now()
+    diff = sorted(k for k in set(base) | set(now) if base.get(k) != now.get(k))
+    passfail("R", "g after the switch: of all %d required actions only idp_link changed (%s), and it is disabled" % (len(now), diff), diff == ["idp_link"] and now.get("idp_link") is False)
     providers_hold(True, "g after the switch to existingAccounts")
     people_still_get_in("R", "g after the switch to existingAccounts")
     c = Ctx("R", "up-oidc", "oidc")
@@ -765,6 +995,8 @@ def g_switched():
 
 
 def g_back():
+    base, now = ra_base(), ra_now()
+    passfail("R", "g after the way back: every required action is as before the switch, idp_link is enabled again (%s)" % sorted(k for k in set(base) | set(now) if base.get(k) != now.get(k)), base == now)
     providers_hold(False, "g after the way back")
     wait_flow_gone("g after the way back")
     people_still_get_in("R", "g after the way back")
@@ -856,6 +1088,14 @@ def realm_ready():
         return False
 
 
+def ra_now():
+    return {a["alias"]: a["enabled"] for a in api("GET", "/authentication/required-actions")}
+
+
+def ra_base():
+    return json.load(open(os.path.join(STATE, "ra-F.json")))
+
+
 def await_arm(arm):
     a = ARMS[arm]
     want_flow = FLOW if a["refuse"] else None
@@ -880,6 +1120,8 @@ def await_arm(arm):
             if not a["refuse"] and want_flow is None and fs is not None and arm != "R":
                 pass
             if ok:
+                if arm == "F":
+                    json.dump(ra_now(), open(os.path.join(STATE, "ra-F.json"), "w"))
                 say("PASS  Keycloak holds arm %s: trustEmail %s, syncMode %s, first sign-in flow %s" % (arm, a["trust"], a["sync"], "the chart's, REQUIRED review + create" if a["refuse"] else "Keycloak's own"))
                 return
         except RuntimeError:
@@ -910,9 +1152,12 @@ def main():
     elif cmd == "rows":
         arm = sys.argv[2]
         want = sys.argv[3:] or list(ROWS)
+        events_on()
         say("== arm %s: trustEmail %s, provider syncMode %s, %s ==" % (arm, ARMS[arm]["trust"], ARMS[arm]["sync"], "existingAccounts: refuse" if ARMS[arm]["refuse"] else "Keycloak's own first broker login"))
         for alias, kind in PROVIDERS:
             for r in want:
+                if arm == "P" and kind == "caps":
+                    continue
                 guarded(r, ROWS[r], Ctx(arm, alias, kind))
     elif cmd == "g-switched":
         guarded("g", lambda c: g_switched(), Ctx("R", "up-oidc", "oidc"))

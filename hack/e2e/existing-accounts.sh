@@ -273,10 +273,14 @@ kc -n $NS create secret generic upstream-caps-client --from-file=clientSecret=$W
 
 # ---- the release under test --------------------------------------------------------------------------------------------------
 # mkvalues ARM [back]: K, F or R; "back" is the way back from R: the OIDC provider names no flow at all, the others name Keycloak's own explicitly.
+prefix_mapper() { # arm P: the user name mapper that gives each person the name "<alias>-<name at the provider>" (IMPORT: made once)
+  [ "$arm" = P ] || return 0
+  printf '      - name: local-name\n        type: %s\n        syncMode: IMPORT\n        config:\n          template: "%s"\n          target: LOCAL\n' "$1" "$2"
+}
 mkvalues() {
   local arm=$1 back=${2:-} trust sync fo ft
-  case $arm in K) trust=true sync=FORCE;; F) trust=false sync=FORCE;; R) trust=false sync=IMPORT;; esac
-  if [ "$arm" = R ]; then fo='    existingAccounts: refuse'; ft=$fo
+  case $arm in K) trust=true sync=FORCE;; F) trust=false sync=FORCE;; R|P) trust=false sync=IMPORT;; esac
+  if [ "$arm" = R ] || [ "$arm" = P ]; then fo='    existingAccounts: refuse'; ft=$fo
   elif [ "$back" = back ]; then fo=''; ft='    firstBrokerLoginFlowAlias: first broker login'
   else fo='    firstBrokerLoginFlowAlias: first broker login'; ft=$fo; fi
   cat <<YAML
@@ -310,6 +314,7 @@ groups:
   - name: alpha
   - name: beta
 YAML
+  case $arm$back in R|P) printf 'accountLinking:\n  selfService: false\n';; Kback) printf 'accountLinking:\n  selfService: true\n';; esac
   [ "$LADDER" = 1 ] && cat <<YAML
 stepUpLadder:
   enabled: true
@@ -350,6 +355,7 @@ $fo
         claims:
           - key: groups
             value: team-b
+$(prefix_mapper oidc-username-idp-mapper '${ALIAS}-${CLAIM.preferred_username}')
   - alias: up-saml
     providerId: saml
     trustEmail: $trust
@@ -401,6 +407,7 @@ $ft
         config:
           attribute.name: lastName
           user.attribute: lastName
+$(prefix_mapper saml-username-idp-mapper '${ALIAS}-${NAMEID}')
   - alias: up-caps
     providerId: oidc
     trustEmail: $trust
@@ -462,6 +469,9 @@ count_out window
 step "arm R: existingAccounts refuse, trustEmail false, provider syncMode IMPORT, group mappers FORCE"
 run_py g-switched g-switched
 run_py rows-R rows R
+step "arm P: R plus a user name mapper that gives each person the name <alias>-<name at the provider>"
+arm P P
+run_py rows-P rows P a b c f p
 step "the way back: the OIDC provider names no flow, the others name Keycloak's own"
 arm back K back
 run_py g-back g-back
