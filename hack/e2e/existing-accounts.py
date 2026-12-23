@@ -930,9 +930,9 @@ def row_i(c):
     tok = account_token(r0) if r0.code else None
     if tok:
         st, msg = http_status("GET", "%s/realms/%s/account/linked-accounts/%s?redirectUri=%s" % (LOCAL, REALM, c.alias, urllib.parse.quote(ACCOUNT + "/")), {"Authorization": "Bearer " + tok, "Accept": "application/json"})
-        fact("%s i: the account REST address that builds a link (the older way) answers" % c.label, "%s %s" % (st, msg[:100]))
+        fact("%s i: the account REST address that builds a link (the older address) answers" % c.label, "%s %s" % (st, msg[:100]))
     st2, _ = http_status("GET", "%s/realms/%s/broker/%s/link?client_id=account-console&redirect_uri=%s" % (LOCAL, REALM, c.alias, urllib.parse.quote(ACCOUNT + "/")))
-    fact("%s i: the older /broker/%s/link address answers" % (c.label, c.alias), st2)
+    fact("%s i: the /broker/%s/link address answers" % (c.label, c.alias), st2)
     if c.arm == "K":
         passfail("K", "%s i: a signed-in local person can link the provider themselves (control for the refusal)" % c.label, snap["links"] == [c.alias])
         if snap["links"]:
@@ -940,7 +940,7 @@ def row_i(c):
     else:
         passfail("R", "%s i: with accountLinking.selfService false the provider is not linked (links %s)" % (c.label, snap["links"]), snap["links"] == [])
         passfail("R", "%s i: the required action idp_link is disabled in the realm" % c.label, ra.get("idp_link") is False)
-        passfail("R", "%s i: the older addresses are refused too (%s, %s)" % (c.label, st if tok else "-", st2), (not tok or st != 200) and st2 != 200 and st2 != 302)
+        passfail("R", "%s i: the older addresses answer with an error too (%s, %s)" % (c.label, st if tok else "-", st2), (not tok or st != 200) and st2 != 200 and st2 != 302)
         passfail("R", "%s i: control: the person did sign in at the account page" % c.label, r0.kind == "account-return")
         other = c.n("i-ctl")
         oid = down_user(other, c.mail(other))
@@ -1186,7 +1186,7 @@ def left_out(arm):
             names = sorted(r2.page.names()) if r2.page else None
             fact("%s next sign-in, %s: ends at %s; fields %s" % (arm, label, r2.brief()[:150], names))
             if r2.page and r2.page.forms and names and ({"firstName", "lastName", "email", "username"} & set(names)):
-                fact("%s next sign-in, %s: the page lets the person edit the user name" % (arm, label), "yes" if "username" in names else "no")
+                fact("%s next sign-in, %s: user name field on the page" % (arm, label), "yes" if "username" in names else "no")
                 f = r2.page.forms[0]
                 extra = {k: "Typed" for k in ("firstName", "lastName") if k in names}
                 if "email" in names:
