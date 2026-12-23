@@ -722,6 +722,28 @@ groupsClient:
   extraDefaultClientScopes:
     - kc-admin-api
 
+# The client of identity-lifecycle's IDENTITY PROVIDER EVENTS READER (its `eventsReader` values block; `identity-lifecycle events`):
+# confidential, service account only, built exactly like identityLifecycle's (the same template). The reader calls Keycloak's admin
+# API with client_credentials and the Secret below, which it mounts (eventsReader.realms[].clientSecretRef), and writes the realm's
+# stored user events as audit records. Its service account holds EXACTLY `roles` of `roleClientId`: view-events (read the stored
+# events) and view-users (a person's name is looked up by id: GET /users/{id} needs view-users or manage-users, query-users alone is
+# refused), the smallest set that does all of that. It never writes anything. The render is refused when the realm does not store
+# the event types the reader writes records for (realm.events.enabled and realm.events.types). Needs keycloak-config-kog >= 0.8.0
+# (and >= 0.26.0 for extraDefaultClientScopes). Set eventsReader.realms[].clientId and .clientSecretRef to these defaults.
+eventsReaderClient:
+  enabled: false
+  clientId: identity-lifecycle-events
+  secret:
+    name: identity-lifecycle-events-idp
+    key: clientSecret
+  roleClientId: realm-management
+  roles:
+    - view-events
+    - view-users
+  # As identityLifecycle.extraDefaultClientScopes: Keycloak >= 26.8.2 answers 401 on the Admin REST API to a token without kc-admin-api.
+  extraDefaultClientScopes:
+    - kc-admin-api
+
 # The client IDEs (Claude Code, Cursor) sign in with to reach the platform's MCP endpoint: public,
 # authorization code + PKCE S256 only, loopback redirects on any port (the IDE picks it). Its access
 # token carries preferred_username, the same `groups` claim as the portal client, and `audience` in

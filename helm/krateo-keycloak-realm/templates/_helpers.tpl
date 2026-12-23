@@ -347,7 +347,7 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- fail (printf "clients[%s].redirectUris is required: the relying party's exact redirect URI (e.g. Keystone's OIDCRedirectURI)" .clientId) -}}
 {{- end -}}
 {{- end -}}
-{{- range $name, $c := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient "ideClient" $v.ideClient "hermesClient" $v.hermesClient "emailActionsClient" $v.emailActionsClient -}}
+{{- range $name, $c := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient "eventsReaderClient" $v.eventsReaderClient "ideClient" $v.ideClient "hermesClient" $v.hermesClient "emailActionsClient" $v.emailActionsClient -}}
 {{- if and $c.enabled (or (ne $name "emailActionsClient") (include "kr.emailActionsRedirects" $v | fromJsonArray)) -}}
 {{- if not $c.clientId -}}
 {{- fail (printf "%s.clientId is required when %s.enabled" $name $name) -}}
@@ -375,7 +375,7 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- end -}}
 {{- $_ := set $objs $o true -}}
 {{- end -}}
-{{- range $name, $c := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient -}}
+{{- range $name, $c := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient "eventsReaderClient" $v.eventsReaderClient -}}
 {{- if $c.enabled -}}
 {{- if or (not $c.secret.name) (not $c.secret.key) -}}
 {{- fail (printf "%s.secret.name and .key are required when %s.enabled (the Secret its owner mounts)" $name $name) -}}
@@ -399,6 +399,31 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- fail (printf "%s.extraDefaultClientScopes: %q is listed twice" $name (toString .)) -}}
 {{- end -}}
 {{- $_ := set $seenScopes (toString .) true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /* The events reader (identity-lifecycle's eventsReader): without view-events it reads nothing, without view-users it cannot name a person
+(GET /users/{id}), and a realm that does not store the types it writes records for is read incompletely. The list is the reader's own
+(identity-lifecycle's `events` docs: the types that get a record). */ -}}
+{{- with $v.eventsReaderClient -}}
+{{- if .enabled -}}
+{{- range $need := list "view-events" "view-users" -}}
+{{- if not (has $need $v.eventsReaderClient.roles) -}}
+{{- fail (printf "eventsReaderClient.roles must hold %s: the reader reads the stored events with view-events and looks a person up by id with view-users (query-users is not enough)" $need) -}}
+{{- end -}}
+{{- end -}}
+{{- if not $v.realm.events.enabled -}}
+{{- fail "eventsReaderClient.enabled needs realm.events.enabled: with the realm's events off there is nothing to read" -}}
+{{- end -}}
+{{- $stored := $v.realm.events.types | default list -}}
+{{- $missing := list -}}
+{{- range $t := include "kr.eventsReaderTypes" . | fromJsonArray -}}
+{{- if not (has $t $stored) -}}
+{{- $missing = append $missing $t -}}
+{{- end -}}
+{{- end -}}
+{{- if $missing -}}
+{{- fail (printf "eventsReaderClient.enabled needs the realm to store the event types the reader writes records for; add to realm.events.types: %s" (join ", " $missing)) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -1195,6 +1220,12 @@ protocolMappers:
 {{- end -}}
 
 {{- /* The KeycloakClient object name of a client of this chart. */ -}}
+{{- /* The event types the identity provider events reader writes a record for (the user events), as a JSON list. A type missing from
+realm.events.types is not stored by Keycloak, so the reader never sees it. Kept equal to the reader's own list by hack/check-events-reader-client.py. */ -}}
+{{- define "kr.eventsReaderTypes" -}}
+{{- list "CODE_TO_TOKEN_ERROR" "EXECUTE_ACTIONS_ERROR" "EXECUTE_ACTION_TOKEN_ERROR" "LOGIN" "LOGIN_ERROR" "LOGOUT" "LOGOUT_ERROR" "REMOVE_CREDENTIAL" "REMOVE_CREDENTIAL_ERROR" "RESET_PASSWORD_ERROR" "SEND_RESET_PASSWORD" "SEND_RESET_PASSWORD_ERROR" "UPDATE_CREDENTIAL" "UPDATE_CREDENTIAL_ERROR" "UPDATE_EMAIL" "UPDATE_EMAIL_ERROR" "UPDATE_PROFILE" "UPDATE_PROFILE_ERROR" "VERIFY_EMAIL" "VERIFY_EMAIL_ERROR" | toJson -}}
+{{- end -}}
+
 {{- define "kr.clientObjName" -}}
 {{- printf "%s-%s" (include "kr.objName" .realm) (include "kr.objName" .clientId) | trunc 63 | trimSuffix "-" -}}
 {{- end -}}

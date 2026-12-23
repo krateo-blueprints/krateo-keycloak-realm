@@ -9,6 +9,14 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — `eventsReaderClient`: the client of identity-lifecycle's identity provider events reader
+
+**What.** `eventsReaderClient` (`enabled` false by default, `clientId` `identity-lifecycle-events`, `secret` `identity-lifecycle-events-idp` / `clientSecret`, `roleClientId` `realm-management`, `roles` `view-events` and `view-users`, `extraDefaultClientScopes` `[kc-admin-api]`), built by the same template as `identityLifecycle`'s and `groupsClient`'s. The reader (`identity-lifecycle events`) writes the realm's stored user events as audit records. With the key on the render is refused unless `realm.events.enabled` is true and `realm.events.types` holds every type the reader writes a record for (the default list does). With it off the render is unchanged (byte for byte against the merge base).
+
+**Why view-users.** The reader names a person by looking the account up by id; Keycloak's `GET /users/{id}` needs `view-users` or `manage-users` (`query-users` alone is refused). Both roles are required by the render.
+
+**Needs.** keycloak-config-kog >= 0.8.0 (>= 0.26.0 for the scope). Gate: `hack/check-events-reader-client.py`.
+
 ## Unreleased — `identityProviders[].existingAccounts`: a first sign-in never links to an existing account
 
 **What.** New optional key per provider, the only value `refuse` (unset renders exactly what it did, `hack/check-existing-accounts.py` compares byte for byte with the merge base). The chart renders one first sign-in flow of its own, `first-sign-in-new-account`, once for every provider that sets it: `idp-create-user-if-unique` (REQUIRED, the only step; name, address and the other details come from the provider). With that step REQUIRED, Keycloak answers a name or an address that belongs to an existing account with an error page and creates and links nothing. The flow has no step that confirms, verifies or links. The provider names it in `firstBrokerLoginFlowAlias`; the two keys together are refused, and so is an alias another flow of the chart already has.

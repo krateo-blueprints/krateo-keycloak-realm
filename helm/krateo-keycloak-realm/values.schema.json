@@ -986,6 +986,86 @@
       },
       "additionalProperties": false
     },
+    "eventsReaderClient": {
+      "type": "object",
+      "title": "Events reader client",
+      "description": "The client of identity-lifecycle's identity provider events reader (eventsReader): confidential, service account only, built like identityLifecycle's. Its secret is generated once into a Secret in the release namespace that the reader mounts (eventsReader.realms[].clientSecretRef), and its service account holds exactly `roles` of `roleClientId` (keycloak-config-kog >= 0.8.0). The render needs the realm to store the event types the reader writes records for. Off by default.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "Enabled",
+          "description": "Render the client, its secret and the role mapping.",
+          "default": false
+        },
+        "clientId": {
+          "type": "string",
+          "title": "Client ID",
+          "description": "The client's clientId (identity-lifecycle's eventsReader.realms[].clientId).",
+          "maxLength": 255,
+          "default": "identity-lifecycle-events"
+        },
+        "secret": {
+          "type": "object",
+          "title": "Client secret",
+          "description": "The Secret the client secret is generated into, in the release namespace (identity-lifecycle's eventsReader.realms[].clientSecretRef).",
+          "properties": {
+            "name": {
+              "type": "string",
+              "title": "Secret name",
+              "description": "Name of the generated Secret.",
+              "maxLength": 253,
+              "default": "identity-lifecycle-events-idp"
+            },
+            "key": {
+              "type": "string",
+              "title": "Secret key",
+              "description": "Key of the client secret in it.",
+              "maxLength": 253,
+              "default": "clientSecret"
+            }
+          },
+          "additionalProperties": false
+        },
+        "roleClientId": {
+          "type": "string",
+          "title": "Role client",
+          "description": "clientId of the client that owns the roles.",
+          "maxLength": 255,
+          "default": "realm-management"
+        },
+        "roles": {
+          "type": "array",
+          "title": "Roles",
+          "description": "Exactly the roles of roleClientId the service account holds; a role added by hand is removed. view-events reads the stored events; view-users reads an account by id (query-users does not).",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "maxItems": 32,
+          "default": [
+            "view-events",
+            "view-users"
+          ]
+        },
+        "extraDefaultClientScopes": {
+          "type": "array",
+          "title": "Extra default client scopes",
+          "description": "Client scopes assigned to the client as DEFAULT scopes, one KeycloakClientDefaultClientScope each (keycloak-config-kog >= 0.26.0). Keycloak >= 26.8.2 answers 401 on the Admin REST API to a token without the built-in `kc-admin-api` scope; set [] on Keycloak < 26.8.2, which has no such scope.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "uniqueItems": true,
+          "maxItems": 32,
+          "default": [
+            "kc-admin-api"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "ideClient": {
       "type": "object",
       "title": "IDE client",
