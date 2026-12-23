@@ -383,6 +383,13 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "preset": {
+              "type": "string",
+              "enum": [
+                "",
+                "standard"
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -1031,6 +1038,10 @@
         },
         "rootUrl": {
           "type": "string"
+        },
+        "baseUrl": {
+          "type": "string",
+          "maxLength": 255
         },
         "redirectUris": {
           "type": "array",
@@ -1826,6 +1837,15 @@
             "enabled": {
               "type": "boolean",
               "description": "Switch 2: spec.secondFactor in every OIDCConfig (needs amr.enabled and authn-crds newer than 0.81.0)."
+            },
+            "stepUp": {
+              "type": "string",
+              "enum": [
+                "",
+                "Record",
+                "Require"
+              ],
+              "description": "spec.secondFactor.stepUp: Record lets a step-up without a proving value through and only logs it (authn-crds >= 0.88.0); Require refuses it; empty leaves the field out (authn's default, Require)."
             }
           }
         },

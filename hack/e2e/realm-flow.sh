@@ -409,6 +409,9 @@ sleep 30
 K0=$(people_with_key)
 rows keys
 K1=$(people_with_key); [ -n "$K0" ] && [ -n "$K1" ] && [ $((K1 - K0)) = 1 ] && pass "database: exactly one more person has a security key after the registration ($K0 -> $K1)" || fail "database: people with a key $K0 -> $K1 ($(tail -1 $WK/dbq.err))"
+
+py keyrows > $OUT/keyrows.log 2>&1; rc=$?; grep -E '^(PASS|FAIL|INFO)' $OUT/keyrows.log; n=$(grep -cE '^(PASS|FAIL)' $OUT/keyrows.log)
+[ "$rc" = 0 ] || FAILS=$((FAILS + rc)); [ "$n" = 16 ] || { fail "the key rows did not run to the end ($n of 16 verdicts)"; tail -5 $OUT/keyrows.log; }
 py keycheck rf-other 2>&1 | tee -a $OUT/keys.log | grep -E '^(PASS|FAIL|INFO)'; FAILS=$((FAILS + $(grep -c '^FAIL' $OUT/keys.log)))
 screens=$(ls $OUT/shots 2>/dev/null | wc -l | tr -d ' '); echo "screenshots: $screens"
 

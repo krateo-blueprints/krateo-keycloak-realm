@@ -3,6 +3,7 @@
 
     realm-flow.py setup                 the test accounts and clients (fixtures through the admin API; the chart renders no credential)
     realm-flow.py rows PHASE            PHASE: before | on | keys | off  -> PASS/FAIL lines (before is informational: it prints what the old flow does)
+    realm-flow.py keyrows               a security key instead of the code: a critical action, the choice, a key alone, a second key, a lost key
     realm-flow.py loop STOPFILE LOG     sign in through the portal and through a realm-flow client until STOPFILE exists, one line per sign-in
     realm-flow.py session save|check    a session opened before a switch: does a refresh still work after it?
     realm-flow.py state                 realm browser flow alias and the portal's flow alias, from Keycloak
@@ -118,6 +119,7 @@ def kind(pg):
     if has("#kc-totp-secret-key") or has("input#totp"): return "totp-setup"
     if has("#registerWebAuthn"): return "webauthn-register"
     if has("#authenticateWebAuthnButton"): return "webauthn-auth"
+    if has("#kc-select-credential-form"): return "choose"
     if has("#username") and has("#password"): return "login"
     if has("#password"): return "password"
     if has("#username"): return "username"
@@ -128,9 +130,18 @@ class Browser:
     def __init__(self, p):
         self.b = p.chromium.launch(args=["--host-resolver-rules=" + RULES])
         self.ctx = self.b.new_context(ignore_https_errors=True, viewport={"width": 1100, "height": 800}); self.page = self.ctx.new_page()
-        cdp = self.ctx.new_cdp_session(self.page); cdp.send("WebAuthn.enable")
-        cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {"protocol": "ctap2", "transport": "internal", "hasResidentKey": True, "hasUserVerification": True, "isUserVerified": True, "automaticPresenceSimulation": True}})
+        self.cdp = self.ctx.new_cdp_session(self.page); self.cdp.send("WebAuthn.enable")
+        self.keyring = None; self.plug("internal"); self.swap = False
+        self.named = 0; self.page.on("dialog", self.name_key)     # the page asks the person for a name of the new key
+
+    def name_key(self, dialog):
+        self.named += 1; dialog.accept("key-%d" % self.named)
         self.new_secret = None
+
+    def plug(self, transport):
+        """One simulated security key at a time: the one before is gone with everything it held, as a lost key is."""
+        if self.keyring: self.cdp.send("WebAuthn.removeVirtualAuthenticator", {"authenticatorId": self.keyring})
+        self.keyring = self.cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {"protocol": "ctap2", "transport": transport, "hasResidentKey": True, "hasUserVerification": True, "isUserVerified": True, "automaticPresenceSimulation": True}})["authenticatorId"]
 
     def settle(self):
         try: self.page.wait_for_load_state("load", timeout=8000)
@@ -175,8 +186,20 @@ def walk(br, user, secret, nocode=False, prefer=None, max_steps=9):
                 sec = pg.inner_text("#kc-totp-secret-key").strip().replace(" ", ""); br.new_secret = sec; pg.fill("#totp", fresh_totp(sec))
                 if pg.locator("#userLabel").count(): pg.fill("#userLabel", "app-%d" % (int(time.time()) % 1000))
                 pg.click("#saveTOTPBtn")
-            elif k == "webauthn-register": tr.append("REGISTER-KEY"); pg.click("#registerWebAuthn")
-            elif k == "webauthn-auth": tr.append("KEY"); pg.click("#authenticateWebAuthnButton")
+            elif k == "webauthn-register":
+                if br.swap: br.plug("usb"); br.swap = False       # another key is put in only now: the existing one was needed until here
+                tr.append("REGISTER-KEY"); pg.click("#registerWebAuthn")
+            elif k == "webauthn-auth":
+                if prefer == "code" and pg.locator("#try-another-way").count(): tr.append("try-another-way"); pg.click("#try-another-way"); br.settle(); continue
+                if nocode: tr.append("KEY-ASKED"); break          # a person with the password only holds no key
+                tr.append("KEY"); pg.click("#authenticateWebAuthnButton")
+            elif k == "choose":
+                opts = pg.locator("li:has(#kc-select-credential-form) [role=button], #kc-select-credential-form button"); is_key = re.compile("key", re.I)
+                want = opts.filter(has_text=is_key) if prefer == "key" else opts.filter(has_not_text=is_key)
+                tr.append("CHOICE-OF-%d" % opts.count())
+                try: want.first.click(timeout=5000)
+                except Exception as e:
+                    say("INFO  the option could not be clicked (%d match): %s" % (want.count(), re.sub(r"\s+", " ", str(e))[-400:])); tr.append("NO-SUCH-OPTION"); break
             elif "Click here to proceed" in txt: pg.locator("a", has_text="Click here").first.click(); tr.append("proceed")
             elif "delete" in txt.lower() and pg.locator("#kc-login, button[type=submit]").count(): tr.append("CONFIRM-DELETE"); pg.locator("#kc-login, button[type=submit]").first.click()
             else:
@@ -458,6 +481,62 @@ def cmd_keycheck(client):
     return FAILS
 
 
+def cmd_keyrows():
+    """A security key instead of the code, for one person from the first key to the last one lost. The key is the browser's simulated one."""
+    listen()
+    with sync_playwright() as p:
+        u = fresh(True); br = Browser(p); ids = lambda t: [i for x, i in creds(u) if x == t]
+
+        def again():                                             # a new session with the password only
+            br.ctx.clear_cookies(); return go(br, PORTAL, {}, u, nocode=True)
+
+        def level(tok):
+            c = jwt(tok["id_token"]) if tok else {}
+            return c.get("acr"), c.get("amr") or []
+
+        again(); tr, _ = go(br, PORTAL, {"kc_action": "webauthn-register"}, u); first = ids("webauthn")
+        verdict(tr[:2] == ["CODE", "REGISTER-KEY"] and len(first) == 1, "(k1) a key is registered, after the code", "asked %s, keys %d" % (tr, len(first)))
+
+        again(); tr, tok = go(br, PORTAL, {"acr_values": "gold"}, u, prefer="key"); acr, amr = level(tok)
+        verdict(acr == "gold" and "KEY" in tr and "CODE" not in tr, "(k2) a critical action with the KEY reaches the level, without the code", "asked %s, acr %s, amr %s" % (tr, acr, amr))
+        say("INFO  (k2) amr in the token: %s (filled only where the realm maps it)" % amr)
+        shot(br, "key-used")
+        again(); tr, tok = go(br, PORTAL, {"acr_values": "gold"}, u, prefer="code"); acr, amr = level(tok)
+        verdict(acr == "gold" and "CODE" in tr and "KEY" not in tr, "(k3) the same person may still use the code", "asked %s, acr %s, amr %s" % (tr, acr, amr))
+        again(); tr, tok = go(br, PORTAL, {"acr_values": "gold"}, u, nocode=True)
+        verdict(tok is None and bool(set(tr) & {"CODE-ASKED", "KEY-ASKED"}), "(k4) with the password only the level is not reached", "asked %s" % tr)
+
+        again(); tr, _ = go(br, "account-console", {"kc_action": "delete_credential:" + ids("otp")[0]}, u, prefer="key")
+        verdict("KEY" in tr and "CONFIRM-DELETE" in tr and not ids("otp") and len(ids("webauthn")) == 1, "(k5) the app is removed after the key", "asked %s, apps %d" % (tr, len(ids("otp"))))
+        again(); tr, tok = go(br, PORTAL, {"acr_values": "gold"}, u); acr, amr = level(tok)
+        verdict(acr == "gold" and "KEY" in tr and "SET-UP-APP" not in tr, "(k6) a person with ONLY a key: the critical action works, no app is demanded", "asked %s, acr %s" % (tr, acr))
+        for action, label in (("CONFIGURE_TOTP", "add an app"), ("webauthn-register", "add a key"), ("delete_credential:" + first[0], "delete the key")):
+            again(); tr, _ = go(br, "account-console", {"kc_action": action}, u, nocode=True)
+            verdict("KEY-ASKED" in tr and not ids("otp") and len(ids("webauthn")) == 1, "(k7) only a key, password-only session: %s asks for the key first" % label, "asked %s" % tr)
+
+        br.swap = True; again(); tr, _ = go(br, PORTAL, {"kc_action": "webauthn-register"}, u); second = [i for i in ids("webauthn") if i not in first]
+        verdict(tr[:2] == ["KEY", "REGISTER-KEY"] and len(ids("webauthn")) == 2 and len(second) == 1, "(k8) a second key is registered, after the first", "asked %s, keys %d" % (tr, len(ids("webauthn"))))
+        # from here on the first key is lost: only the second one is in the browser
+        again(); tr, tok = go(br, PORTAL, {"acr_values": "gold"}, u); acr, _ = level(tok)
+        verdict(acr == "gold" and "KEY" in tr, "(k9) the first key is lost: the second one is enough", "asked %s, acr %s" % (tr, acr))
+        api("DELETE", "/users/%s/credentials/%s" % (uid(u), first[0]))
+        again(); tr, tok = go(br, PORTAL, {"acr_values": "gold"}, u); acr, _ = level(tok)
+        verdict(acr == "gold" and ids("webauthn") == second, "(k10) an administrator removes the lost key: the other one is untouched and works", "asked %s, acr %s" % (tr, acr))
+
+        br.plug("internal")                                      # the last key is lost too, an empty one is in the browser
+        again(); tr, tok = go(br, PORTAL, {"acr_values": "gold"}, u)
+        verdict(tok is None and "SET-UP-APP" not in tr, "(k11) the last key is lost: the level is not reached and nothing new is offered", "asked %s" % tr)
+        api("DELETE", "/users/%s/credentials/%s" % (uid(u), second[0]))
+        again(); tr, tok = go(br, PORTAL, {"acr_values": "gold"}, u); acr, _ = level(tok)
+        verdict(acr == "gold" and "SET-UP-APP" in tr and len(ids("otp")) == 1, "(k12) after an administrator removed it, the person sets up an app again", "asked %s, acr %s" % (tr, acr))
+        again(); tr, _ = go(br, PORTAL, {"kc_action": "webauthn-register"}, u, secret=br.new_secret)
+        verdict(tr[:2] == ["CODE", "REGISTER-KEY"] and len(ids("webauthn")) == 1, "(k13) and registers a new key, after the code", "asked %s, keys %d" % (tr, len(ids("webauthn"))))
+        again(); tr, tok = go(br, PORTAL, {"acr_values": "gold"}, u, prefer="key"); acr, _ = level(tok)
+        verdict(acr == "gold" and "KEY" in tr, "(k14) the new key works", "asked %s, acr %s" % (tr, acr))
+        br.close()
+    return FAILS
+
+
 def cmd_loop(stop, log, members=""):
     """Sign-ins until STOP exists. Each line: time client who(app|none|member) OK|FAIL trace. With MEMBERS the loop also signs in a member of the group
     `admins` (who = member) through the portal, which is where a second factor is or is not asked of a member."""
@@ -506,6 +585,7 @@ def main():
     elif c == "rows": sys.exit(rows(sys.argv[2]))
     elif c == "sf": sys.exit(cmd_sf(sys.argv[2]))
     elif c == "keycheck": sys.exit(cmd_keycheck(sys.argv[2]))
+    elif c == "keyrows": sys.exit(cmd_keyrows())
     elif c == "loop": cmd_loop(*sys.argv[2:5])
     elif c == "session": cmd_session(sys.argv[2]); sys.exit(FAILS)
     else: sys.exit("unknown command")

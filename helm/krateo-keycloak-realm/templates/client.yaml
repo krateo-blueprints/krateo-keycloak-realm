@@ -16,5 +16,5 @@ metadata:
     {{- include "kr.deletionPolicy" . | nindent 4 }}
 spec:
   {{- include "kr.configurationRef" . | nindent 2 }}
-  {{- include "kr.signInClientSpec" (dict "v" $v "clientId" $c.clientId "name" $c.name "rootUrl" $c.rootUrl "redirectUris" $c.redirectUris "webOrigins" $c.webOrigins "postLogout" (include "kr.portalPostLogoutUris" $v) "claim" $c.groupsClaim "amr" (and $v.secondFactor.amr.enabled $v.oidcConfig.enabled)) | nindent 2 }}
+  {{- include "kr.signInClientSpec" (dict "v" $v "clientId" $c.clientId "name" $c.name "rootUrl" $c.rootUrl "baseUrl" $c.baseUrl "redirectUris" $c.redirectUris "webOrigins" $c.webOrigins "postLogout" (include "kr.portalPostLogoutUris" $v) "claim" $c.groupsClaim "amr" (and $v.secondFactor.amr.enabled $v.oidcConfig.enabled)) | nindent 2 }}
 {{- end }}

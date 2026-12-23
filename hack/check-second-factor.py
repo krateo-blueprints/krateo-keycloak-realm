@@ -157,6 +157,15 @@ def check(ds):
         top = k[("krateo", pf)]
         if top[0]["provider"] != "allow-access-authenticator" or top[0]["requirement"] != "REQUIRED":
             errors.append(f"{pf}: does not start with allow-access-authenticator REQUIRED")
+        # level 1 is the sign-in at the provider, with the block inside; level 2 stays what every provider has with realmFlow, so a critical action still works
+        inner = [s2.get("provider") or "sub:" + s2["alias"] for s2 in k[("krateo", pf + "-loa1")]]
+        want = ["conditional-level-of-authentication", "allow-access-authenticator", f"sub:{pf}-loa1-block"] + ([f"sub:{pf}-confirmed"] if a == "up" else [])
+        if inner != want:
+            errors.append(f"{pf}-loa1: {inner}, expected {want}")
+        shape = lambda f: [(s2.get("provider") or "sub", s2["requirement"], s2["priority"], s2.get("config") and {c: v for c, v in s2["config"].items() if c != "flow_to_check"})
+                           for g in ("-loa2", "-loa2-have", "-loa2-setup") for s2 in k[("krateo", f + g)]]
+        if shape(pf) != shape(F + "-after-provider"):
+            errors.append(f"{pf}: level 2 differs from {F}-after-provider's")
         silent = [s2 for ss in k.values() for s2 in ss if s2["flowAlias"] == pf + "-confirmed-ref" or (s2.get("config") or {}).get("default.reference.value") == "upstream_mfa"]
         if (a == "up") != bool([s2 for s2 in silent if (s2.get("config") or {}).get("default.reference.value") == "upstream_mfa" and s2["flowAlias"].startswith(pf)]):
             errors.append(f"{a}: upstream_mfa step {'missing' if a == 'up' else 'present'}")
@@ -254,10 +263,21 @@ def main():
     for o in [d for d in l2 if d["kind"] == "OIDCConfig"]:
         if [m["value"] for m in o["spec"]["secondFactor"]["methods"]] != ["pwd", "otp", "pop"]:
             errors.append(f"switch 2: methods {o['spec']['secondFactor']['methods']}")
+        if "stepUp" in o["spec"]["secondFactor"]:
+            errors.append("switch 2: stepUp is rendered without being set")
+    rec = docs(merge(LAD, {"secondFactor": {"amr": {"enabled": True}, "oidcConfig": {"enabled": True, "stepUp": "Record"}}}))
+    if {d["spec"]["secondFactor"].get("stepUp") for d in rec if d["kind"] == "OIDCConfig"} != {"Record"}:
+        errors.append("stepUp Record is not in the OIDCConfig")
     nk = docs(merge(LAD, {"stepUpLadder": {"realmFlowSecurityKeys": False}, "secondFactor": {"amr": {"enabled": True}, "oidcConfig": {"enabled": True}}}))
     for o in [d for d in nk if d["kind"] == "OIDCConfig"]:
         if [m["value"] for m in o["spec"]["secondFactor"]["methods"]] != ["pwd", "otp"]:
             errors.append(f"keys off: methods {o['spec']['secondFactor']['methods']} (pop only with realmFlowSecurityKeys)")
+    # people from an identity provider: their level 2 proves the factor too
+    ap = docs(merge(LAD, {"identityProviders": [{"alias": "plain", "providerId": "oidc"}], "secondFactor": {"amr": {"enabled": True}}}))
+    got = sorted((s.get("config") or {}).get("default.reference.value") for (_, f), ss in kids(ap).items() if "-after-provider" in f for s in ss
+                 if "default.reference.value" in (s.get("config") or {}))
+    if got != ["otp", "otp", "pop"]:
+        errors.append(f"switch 1: reference values after a provider's sign-in {got}, expected otp, otp, pop")
     ds = docs(ON)
     # a step that exists with the block off keeps its priority with the block on (a priority cannot be changed in place: the provider would delete and create the sub-flow)
     pr = lambda x: {d["metadata"]["name"]: d["spec"].get("priority") for d in x if d["kind"] == "KeycloakAuthenticationExecution"}
@@ -295,6 +315,7 @@ def main():
     refused("no realm flow", merge(ON, {"stepUpLadder": {"realmFlow": False, "realmFlowSecurityKeys": False}}), "stepUpLadder.realmFlow")
     refused("amr alone without realm flow", merge({"realm": ON["realm"], "stepUpLadder": {"enabled": True}, "secondFactor": {"amr": {"enabled": True}}}, {}), "stepUpLadder.realmFlow")
     refused("oidcConfig without amr", SF(amr={"enabled": False}, enabled=False), "secondFactor.amr.enabled")
+    refused("stepUp unknown", SF(oidcConfig={"stepUp": "record"}), "stepUp")
     refused("enabled without amr", SF(amr={"enabled": False}), "secondFactor.amr.enabled")
     refused("enabled without oidcConfig", SF(oidcConfig={"enabled": False}), "secondFactor.oidcConfig.enabled")
     refused("reset check: disableOtpReset", merge(ON, {"resetCredentials": {"disableOtpReset": False}}), "resetCredentials.disableOtpReset")

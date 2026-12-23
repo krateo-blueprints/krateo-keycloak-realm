@@ -998,6 +998,21 @@ realm.passwordPolicy, in a fixed order, and fails the render for a combination t
 {{- $r := (include "kr.values" . | fromYaml).realm -}}
 {{- $pp := $r.passwordPolicy | default dict -}}
 {{- $bf := $r.bruteForce | default dict -}}
+{{- /* realm.bruteForce.preset: a named set of values that the explicit keys override. An explicit enabled: false wins and the preset then contributes nothing. */ -}}
+{{- $preset := toString ($bf.preset | default "") -}}
+{{- if $preset -}}
+{{- $presets := dict "standard" (dict "enabled" true "failureFactor" 10 "waitIncrementSeconds" 300 "maxFailureWaitSeconds" 900 "permanentLockout" false) -}}
+{{- if not (hasKey $presets $preset) -}}{{- fail (printf "realm.bruteForce.preset: %q is not a known preset (known: %s)" $preset (keys $presets | sortAlpha | join ", ")) -}}{{- end -}}
+{{- $merged := dict -}}
+{{- if not (eq (toString (get $bf "enabled")) "false") -}}
+{{- range $k, $v := (get $presets $preset) -}}{{- $_ := set $merged $k $v -}}{{- end -}}
+{{- end -}}
+{{- range $k, $v := $bf -}}
+{{- if and (ne $k "preset") (not (kindIs "invalid" $v)) (ne (toString $v) "0") -}}{{- $_ := set $merged $k $v -}}{{- end -}}
+{{- end -}}
+{{- if hasKey $bf "enabled" -}}{{- if not (kindIs "invalid" $bf.enabled) -}}{{- $_ := set $merged "enabled" $bf.enabled -}}{{- end -}}{{- end -}}
+{{- $bf = $merged -}}
+{{- end -}}
 {{- $out := dict -}}
 {{- $parts := list -}}
 {{- $names := dict "minLength" "length" "upperCase" "upperCase" "lowerCase" "lowerCase" "digits" "digits" "specialChars" "specialChars" -}}
@@ -1153,6 +1168,9 @@ directAccessGrantsEnabled: false
 serviceAccountsEnabled: false
 {{- with .rootUrl }}
 rootUrl: {{ . | quote }}
+{{- end }}
+{{- with .baseUrl }}
+baseUrl: {{ . | quote }}
 {{- end }}
 redirectUris:
   {{- toYaml .redirectUris | nindent 2 }}
@@ -1544,6 +1562,24 @@ Args: flow (alias), t (name prefix), ordinary (bool). Returns a JSON list of ste
 {{- end -}}
 {{- end -}}
 
+{{- /* The flow Keycloak runs after EVERY sign-in through an identity provider (postBrokerLoginFlowAlias of each provider, with realmFlow). Such a sign-in passes by the forms of the ladder, so without it no level is
+recorded: a request for level 2 would start at level 1, a password this person does not have here. The sign-in at the provider counts as level 1; when the client asked for level 2 the same "code or key, or set up a code app" follows.
+Args: flow, t, age (the references of secondFactor.amr; 0 = none), atLevel1 (more steps inside level 1, after its own; secondfactor.yaml).
+The first step always lets the person through: a flow of conditional steps alone ends in an error when none of them applies. */ -}}
+{{- define "kr.lvAfterProviderAlias" -}}{{- $v := include "kr.values" . | fromYaml -}}{{ printf "%s-after-provider" $v.stepUpLadder.realmFlowAlias }}{{- end -}}
+{{- define "kr.lvAfterProvider" -}}
+{{- $F := .flow -}}{{- $t := .t -}}{{- $age := .age | default 0 -}}{{- $s := list -}}
+{{- $s = append $s (dict "n" (printf "%s-pass" $t) "flow" $F "provider" "allow-access-authenticator" "req" "REQUIRED" "prio" 10) -}}
+{{- $s = append $s (dict "n" (printf "%s-loa1" $t) "flow" $F "sub" (printf "%s-loa1" $F) "req" "CONDITIONAL" "prio" 20) -}}
+{{- $s = append $s (dict "n" (printf "%s-loa1-cond" $t) "flow" (printf "%s-loa1" $F) "provider" "conditional-level-of-authentication" "req" "REQUIRED" "prio" 10 "config" (dict "loa-condition-level" "1" "loa-max-age" "36000")) -}}
+{{- $s = append $s (dict "n" (printf "%s-loa1-pass" $t) "flow" (printf "%s-loa1" $F) "provider" "allow-access-authenticator" "req" "REQUIRED" "prio" 20) -}}
+{{- range .atLevel1 -}}{{- $s = append $s . -}}{{- end -}}
+{{- $s = append $s (dict "n" (printf "%s-loa2" $t) "flow" $F "sub" (printf "%s-loa2" $F) "req" "CONDITIONAL" "prio" 30) -}}
+{{- $s = append $s (dict "n" (printf "%s-loa2-cond" $t) "flow" (printf "%s-loa2" $F) "provider" "conditional-level-of-authentication" "req" "REQUIRED" "prio" 10 "config" (dict "loa-condition-level" "2" "loa-max-age" "0")) -}}
+{{- $s = concat $s (include "kr.lvHaveSetup" (dict "flow" (printf "%s-loa2" $F) "t" (printf "%s-l2" $t) "age" $age) | fromJsonArray) -}}
+{{- $s | toJson -}}
+{{- end -}}
+
 {{- /* waitFor of a binding, computed from the steps that are rendered (never typed): the number of steps of the flow tree and the number of them that carry a config. Args: steps (list). Returns JSON {executions, configured}. */ -}}
 {{- define "kr.lvWaitFor" -}}
 {{- $n := 0 -}}{{- $m := 0 -}}
@@ -1715,6 +1751,9 @@ Args: v, flow, t, prio, age, extra (a list of {n, provider, config}: more REQUIR
 {{- $v := include "kr.values" . | fromYaml -}}
 secondFactor:
   claim: amr
+  {{- with $v.secondFactor.oidcConfig.stepUp }}
+  stepUp: {{ . }}
+  {{- end }}
   methods:
     - value: pwd
       method: password
@@ -1744,7 +1783,11 @@ secondFactor:
 {{- if $crd -}}
 {{- range $ver := $crd.spec.versions -}}
 {{- if and $ver.served (eq $ver.name "v1alpha1") -}}
-{{- if not (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" (dict) $ver) "secondFactor") -}}
+{{- $spec := dig "schema" "openAPIV3Schema" "properties" "spec" "properties" (dict) $ver -}}
+{{- if and (hasKey $spec "secondFactor") $sf.oidcConfig.stepUp (not (hasKey (dig "secondFactor" "properties" (dict) $spec) "stepUp")) -}}
+{{- fail (printf "secondFactor.oidcConfig.stepUp %q: the cluster's OIDCConfig CRD (oidcconfigs.oidc.authn.krateo.io) has no `secondFactor.stepUp` field, so the API server would drop it and authn would refuse every step-up without a proving value. Install authn-crds >= 0.88.0 first" $sf.oidcConfig.stepUp) -}}
+{{- end -}}
+{{- if not (hasKey $spec "secondFactor") -}}
 {{- fail "secondFactor.oidcConfig.enabled: the cluster's OIDCConfig CRD (oidcconfigs.oidc.authn.krateo.io) has no `secondFactor` field, so the API server would drop it and authn could not tell who proved a factor. Install authn-crds newer than 0.81.0 first" -}}
 {{- end -}}
 {{- end -}}

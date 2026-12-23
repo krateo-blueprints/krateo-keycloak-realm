@@ -17,6 +17,31 @@ timestamp: 2026-11-11T00:00:00Z
 
 **Upgrading.** All switches off, the render is the previous release's (`hack/check-second-factor.py`). Roll the switches one after the other, each after the previous one is Ready; back out in the opposite order.
 
+## Unreleased — `parentClient.baseUrl`: a way back to the portal from Keycloak's pages
+
+New value, empty by default (nothing rendered). With the portal's address in it, Keycloak's error and information pages link back to it, while Keycloak still knows which client the person came from (not once the sign-in's cookies are gone).
+
+## Unreleased — people from an identity provider reach level 2
+
+**What.** With `stepUpLadder.realmFlow`, every `identityProviders[]` entry gets `postBrokerLoginFlowAlias: <realmFlowAlias>-after-provider`, and that flow is rendered: the sign-in at the provider
+counts as level 1, and level 2 is code or key, or the set-up of a code app. Before, a person without a password in the realm was shown a password form for a critical action and could not go on.
+**Changes an existing realm** that has both `realmFlow` and a provider: one flow with its steps is new, and each provider gets the one field. Needs no new value. Proven with keycloak-upstream-realm's `e2e-brokered-signin`.
+
+## Unreleased — `realm.bruteForce.preset`: one named set of brute-force values
+
+**What.** `realm.bruteForce.preset` (`""` by default, enum `""` and `standard`) expands to `enabled: true`, `failureFactor: 10`, `waitIncrementSeconds: 300`,
+`maxFailureWaitSeconds: 900`, `permanentLockout: false` in `kr.realmSecurity`. Keys set explicitly override the preset; an explicit `enabled: false` wins and
+the preset then renders nothing. **The default render does not change** (unset stays unset). The schema stays closed, no conditionals; an unknown value is refused
+by the enum. `hack/check-realm-security.py` proves unset, `""`, preset alone, preset plus one explicit key, preset plus `enabled: false` and the refusal; the step T7 of
+`e2e-fresh-full-path` proves the preset alone and the preset with `failureFactor` on top against a real Keycloak. The behaviour of the setting is measured and written in `configuration.md`.
+Release text: a finished "Forgot password?" lifts a pause only when `resetCredentials.forceLogin` is not `true`; with it, the new password is set and refused until the pause is over, so lift it by waiting or with the console switch "Temporarily locked".
+
+**Why a preset and not a changed default.** An upgrade without explicit values would switch the pause on in every existing realm, including accounts that programs sign
+in with, which fail more often than people; a paused account cannot sign in even with the right password and the page does not say so.
+**Why no "new installation" detection in the chart.** `.Release.IsInstall` is true only for the first install, so the next upgrade would render nothing and the
+declaration would disappear; `lookup` returns nothing under `helm template` and GitOps renderers, so those would apply the preset to existing installations. A value set
+by the installer for new installations is visible and stays on upgrade. Changing the default itself belongs to a major release marked as breaking.
+
 ## Unreleased — `realm.editUsernameAllowed`: whether users may change their own username
 
 **What.** `realm.editUsernameAllowed` (default unset) renders `KeycloakRealm.spec.editUsernameAllowed`, Keycloak's "Edit username" setting: unset renders

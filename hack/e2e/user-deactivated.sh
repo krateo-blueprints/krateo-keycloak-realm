@@ -217,6 +217,28 @@ identityLifecycle:
   baseURL: $KC_URL
   extraDefaultClientScopes: [$EXTRA_SCOPES]
 YAML
+# CHAIN=hardened: a realm with the sign-in switches on, written into the values and printed, so that the log says what it was measured with
+if [ "${CHAIN:-}" = hardened ]; then
+python3 - $WK/realm-values.yaml $KC_PUBLIC_URL $KC_URL <<'PY'
+import sys, yaml
+f, pub, inc = sys.argv[1:4]
+v = yaml.safe_load(open(f))
+v["stepUpLadder"] = {"enabled": True, "realmFlow": True}
+v["realm"] = {
+    "attributes": {"acr.loa.map": '{"silver":1,"gold":2}'},
+    "passwordPolicy": {"minLength": 12, "notUsername": True, "notEmail": True, "history": 5, "expireDays": 90},
+    "bruteForce": {"enabled": True, "failureFactor": 5, "waitIncrementSeconds": 900, "maxFailureWaitSeconds": 43200, "permanentLockout": False},
+    "sessions": {"accessTokenLifespan": 300, "ssoSessionIdleTimeout": 1800, "ssoSessionMaxLifespan": 3600},
+}
+v["oidcConfig"] = {"enabled": True, "keycloakUrl": pub, "discoveryUrl": inc + "/realms/krateo/.well-known/openid-configuration",
+                   "stepUp": {"acrValues": ["gold"], "maxAge": "5m", "ttl": "15m"}}
+v["publicClients"] = [{"clientId": "hard-cli", "redirectUris": ["http://127.0.0.1:8250/callback"], "stepUp": True,
+                       "oidcConfig": {"enabled": True, "name": "hard-cli", "redirectURI": "http://127.0.0.1:8250/callback", "stepUp": {"acrValues": ["gold"], "maxAge": "4m"}}}]
+v["resetCredentials"] = {"disableOtpReset": True, "forceLogin": True}
+yaml.safe_dump(v, open(f, "w"), default_flow_style=False)
+PY
+echo "== the effective values of this run (realm chart, switches and numbers) =="; cat $WK/realm-values.yaml; echo "== end of values =="
+fi
 hm install krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/realm-values.yaml > $WK/r1.log 2>&1 \
   && pass "krateo-keycloak-realm (working tree), no users" || { fail "realm chart"; tail -20 $WK/r1.log; exit 1; }
 for t in keycloakrealm keycloakgroup keycloakclient keycloakserviceaccountrolemapping; do
@@ -297,11 +319,24 @@ step "port-forwards"
 pf() { while true; do kc port-forward "$@" >/dev/null 2>&1; sleep 1; done; }
 pf -n keycloak-system svc/keycloak-service 18080:8080 &
 waitfor 30 curl -sf http://127.0.0.1:18080/realms/$REALM/.well-known/openid-configuration && pass "Keycloak reachable through the port-forward" || { fail "Keycloak not reachable"; exit 1; }
-export KUBECONFIG=$KCFG NS REALM KC_URL=http://127.0.0.1:18080 PORTAL_CLIENT=krateo-portal PORTAL_REDIRECT LEAVER CONTROL RT_FILE=$WK/rt.json RESYNC_WINDOW=${RESYNC_WINDOW:-420}
+KC_URL_IN=$KC_URL
+export KUBECONFIG=$KCFG NS REALM KC_URL=http://127.0.0.1:18080 PORTAL_CLIENT=krateo-portal PORTAL_REDIRECT LEAVER CONTROL CHAIN RT_FILE=$WK/rt.json RESYNC_WINDOW=${RESYNC_WINDOW:-420}
+hardened() { [ "${CHAIN:-}" = hardened ]; }
 acc() { timeout 1500 python3 -I -u $HERE/user-deactivated.py "$1" 2>&1 | tee -a $OUT/accept.log; [ "${PIPESTATUS[0]}" = 0 ] && pass "acceptance $1" || fail "acceptance $1"; }
 
+if hardened; then
+step "the hardened realm's settings, read back from Keycloak and the cluster (a difference stops the run)"
+# The flows are bound only once every step is there (spec.waitFor), which takes minutes on a fresh realm: wait for the bindings and the steps,
+# each Ready, and for at least one realm binding and two client bindings, so that an empty list never counts as ready.
+flows_ready() { kc -n $NS get keycloakrealmflowbindings.keycloak.ogen.krateo.io,keycloakclientflowbindings.keycloak.ogen.krateo.io,keycloakauthenticationflows.keycloak.ogen.krateo.io,keycloakauthenticationexecutions.keycloak.ogen.krateo.io -o json | jq -e '
+  [.items[] | {k: .kind, r: ([.status.conditions[]? | select(.type == "Ready") | .status] | first)}]
+  | (map(select(.k == "KeycloakRealmFlowBinding")) | length) >= 1 and (map(select(.k == "KeycloakClientFlowBinding")) | length) >= 2 and all(.[]; .r == "True")' >/dev/null 2>&1; }
+F0=$(date +%s)
+waitfor 120 flows_ready && pass "every flow, step and flow binding is Ready ($(( $(date +%s) - F0 )) s)" || { fail "flows and bindings not Ready after 600 s"; kc -n $NS get keycloakrealmflowbindings,keycloakclientflowbindings,keycloakauthenticationexecutions -o wide | tail -45; exit 1; }
+acc hardset; [ "$FAILS" = 0 ] || { echo "a setting is not what was asked for: stopping"; exit 1; }
+fi
 step "both users sign in"
-acc signin
+hardened || acc signin
 
 step "users[$LEAVER].deactivated: true"
 python3 - $WK/realm-values.yaml $WK/values-deact.yaml $WK/values-dropped.yaml <<'PY'
@@ -313,13 +348,57 @@ yaml.safe_dump(v, open(sys.argv[2], "w"), default_flow_style=False)
 v["users"] = [x for x in v["users"] if x["username"] != "dl-leaver"]
 yaml.safe_dump(v, open(sys.argv[3], "w"), default_flow_style=False)
 PY
-hm upgrade krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/values-deact.yaml > $WK/r3.log 2>&1 \
+hardened || { hm upgrade krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/values-deact.yaml > $WK/r3.log 2>&1 \
   && pass "helm upgrade: $LEAVER deactivated" || { fail "helm upgrade deactivated"; tail -20 $WK/r3.log; exit 1; }
-acc deactivated
+acc deactivated; }
 
 step "the leaver's entry is dropped from users[]"
-hm upgrade krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/values-dropped.yaml > $WK/r4.log 2>&1 \
+hardened || { hm upgrade krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/values-dropped.yaml > $WK/r4.log 2>&1 \
   && pass "helm upgrade: entry dropped" || { fail "helm upgrade dropped"; tail -20 $WK/r4.log; exit 1; }
-acc dropped
+acc dropped; }
+if [ "${CHAIN:-}" = 1 ] || hardened; then
+step "the chain: a new administrator declared in users[] (name, address verified, no group): first password, code app, sessions, a hand-made UserLifecycle Deactivated then Active, then a group through the values"
+export CHAIN_USER=dl-new CHAIN_STATE=$WK/chain.json
+python3 - $WK/values-dropped.yaml $WK/values-chain.yaml $WK/values-chain-group.yaml <<'PY'
+import sys, yaml
+v = yaml.safe_load(open(sys.argv[1]))
+v["users"].append({"username": "dl-new", "firstName": "New", "lastName": "Admin", "email": "dl-new@example.test", "emailVerified": True, "groups": []})
+yaml.safe_dump(v, open(sys.argv[2], "w"), default_flow_style=False)
+v["users"][-1]["groups"] = ["admins"]
+yaml.safe_dump(v, open(sys.argv[3], "w"), default_flow_style=False)
+PY
+hm upgrade krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/values-chain.yaml > $WK/r5.log 2>&1 \
+  && pass "helm upgrade: the new administrator declared" || { fail "helm upgrade chain"; tail -20 $WK/r5.log; exit 1; }
+acc chain1
+step "chain: a UserLifecycle made by hand (not users[].deactivated), state Deactivated"
+cat <<YAML | kc apply -f - >/dev/null && pass "UserLifecycle dl-new-chain applied (Deactivated)" || fail "UserLifecycle apply"
+apiVersion: identity.krateo.io/v1alpha1
+kind: UserLifecycle
+metadata:
+  name: dl-new-chain
+spec:
+  username: dl-new
+  state: Deactivated
+  identityProvider:
+    type: keycloak
+    baseURL: $KC_URL_IN
+    realm: $REALM
+    clientID: identity-lifecycle
+    clientSecretRef:
+      name: identity-lifecycle-idp
+      key: clientSecret
+      namespace: $NS
+YAML
+RESYNC_WINDOW=300 acc chain2
+step "chain: state Active"
+kc patch userlifecycles.identity.krateo.io dl-new-chain --type merge -p '{"spec":{"state":"Active"}}' >/dev/null && pass "UserLifecycle dl-new-chain Active" || fail "UserLifecycle patch"
+acc chain3
+step "chain: every session ended, then the group through the values"
+acc chain5a
+hm upgrade krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/values-chain-group.yaml > $WK/r6.log 2>&1 \
+  && pass "helm upgrade: users[].groups for the new administrator" || { fail "helm upgrade chain group"; tail -20 $WK/r6.log; exit 1; }
+acc chain5b
+fi
+
 echo; echo "SUMMARY FAILS=$FAILS keycloak=${EXPECT_KC:-?} kog=$KOGV authn=$AUTHNV il=$ILV"
 exit $FAILS

@@ -23,7 +23,7 @@ import yaml
 
 CHART = Path("helm/krateo-keycloak-realm")
 G = "keycloak.ogen.krateo.io/v1alpha1/"
-APIS = [G + k + "Configuration" for k in ("KeycloakClientFlowBinding", "KeycloakRealmFlowBinding")]
+APIS = [G + k + "Configuration" for k in ("KeycloakClientFlowBinding", "KeycloakRealmFlowBinding", "KeycloakIdentityProvider", "KeycloakIdentityProviderMapper")]
 BASE = ["--set", "parentClient.redirectUris[0]=https://cmp.example.com/auth?kind=oidc", "--set", "oidcConfig.keycloakUrl=https://keycloak.example.com"]
 LOA = '{"silver":1,"gold":2}'
 LADDER = {"realm": {"attributes": {"acr.loa.map": LOA}}, "stepUpLadder": {"enabled": True}}
@@ -185,6 +185,21 @@ def main():
     refused("no ladder", {"stepUpLadder": {"realmFlow": True}}, "stepUpLadder.realmFlow", "stepUpLadder.enabled")
     refused("same alias", merge(ON, {"stepUpLadder": {"realmFlowAlias": "krateo-portal-stepup"}}), "realmFlowAlias")
     refused("no kind", ON, "KeycloakRealmFlowBinding", apis=APIS[:1])
+    # people from an identity provider: the provider names a flow that exists, and that flow records level 1 without a password and accepts at level 2 exactly what the realm's flow accepts
+    IDP = {"identityProviders": [{"alias": "corp", "providerId": "oidc", "clientSecretRef": {"name": "corp", "key": "clientSecret"},
+                                  "oidc": {"clientId": "krateo", "issuer": "https://idp.example.com", "authorizationUrl": "https://idp.example.com/auth", "tokenUrl": "https://idp.example.com/token", "jwksUrl": "https://idp.example.com/certs"}}]}
+    def post(ds): return [d["spec"].get("postBrokerLoginFlowAlias") for d in ds if d["kind"] == "KeycloakIdentityProvider"]
+    if post(docs(merge(LADDER, IDP))) != [None]: errors.append("realmFlow off: a provider names a post broker login flow")
+    ds = docs(merge(ON, IDP)); after = post(ds)[0]
+    if after != "krateo-realm-levels-after-provider": errors.append(f"realmFlow on: the provider's post broker login flow is {after}")
+    if after not in [d["spec"]["alias"] for d in ds if d["kind"] == "KeycloakAuthenticationFlow"]: errors.append("the post broker login flow a provider names is not rendered")
+    steps = lambda flow: [(d["spec"].get("provider") or "sub", d["spec"]["requirement"]) for d in sorted((x for x in ds if x["kind"] == "KeycloakAuthenticationExecution" and x["spec"]["flowAlias"] == flow), key=lambda x: x["spec"]["priority"])]
+    if steps(after) != [("allow-access-authenticator", "REQUIRED"), ("sub", "CONDITIONAL"), ("sub", "CONDITIONAL")]: errors.append(f"after-provider flow: {steps(after)}")
+    if steps(after + "-loa1") != [("conditional-level-of-authentication", "REQUIRED"), ("allow-access-authenticator", "REQUIRED")]: errors.append(f"after-provider level 1: {steps(after + '-loa1')}")
+    for part in ("-loa2", "-loa2-have", "-loa2-setup"):
+        if steps(after + part) != steps("krateo-realm-levels" + part) or not steps(after + part): errors.append(f"after-provider level 2 differs from the realm's flow at {part}: {steps(after + part)}")
+    if any(d["kind"] == "KeycloakAuthenticationFlow" and d["spec"]["alias"].endswith("-after-provider") for d in docs(ON)): errors.append("the after-provider flow is rendered without any provider")
+
     # self-test: a wrong waitFor on the realm binding, a wrong or missing waitFor on a client binding, and a key step missing at level 2 must each be caught
     def mutant(label, rel, old, new):
         m = Path(tempfile.mkdtemp(prefix="rfm-")) / "c"

@@ -14,7 +14,7 @@ on:
     inputs:
       kog_version:
         description: "keycloak-config-kog chart version (serves waitFor on both flow binding kinds)"
-        default: "0.29.0"
+        default: "0.30.0"
       authn_version:
         description: "authn and authn-crds chart version that serves spec.secondFactor on the OIDCConfig"
         default: "0.83.0"
@@ -43,7 +43,7 @@ jobs:
         timeout-minutes: 60
         env:
           OUT: ${{ runner.temp }}/out
-          KOG_VERSION: ${{ inputs.kog_version || '0.29.0' }}
+          KOG_VERSION: ${{ inputs.kog_version || '0.30.0' }}
           OASGEN_VERSION: "1.18.0"
           AUTHN_VERSION: ${{ inputs.authn_version || '0.83.0' }}
           SNOWPLOW_VERSION: "1.12.96"

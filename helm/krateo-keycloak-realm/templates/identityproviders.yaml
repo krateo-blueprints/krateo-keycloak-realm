@@ -44,6 +44,8 @@ spec:
   {{- end }}
   {{- if $v.secondFactor.enabled }}
   postBrokerLoginFlowAlias: {{ include "kr.sfPblAlias" (list $v.stepUpLadder.realmFlowAlias $p.alias) | quote }}
+  {{- else if and $v.stepUpLadder.enabled $v.stepUpLadder.realmFlow }}
+  postBrokerLoginFlowAlias: {{ include "kr.lvAfterProviderAlias" $ | quote }}
   {{- end }}
   {{- with $p.clientSecretRef }}
   clientSecretRef:

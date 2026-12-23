@@ -90,6 +90,9 @@ realm:
   # and only the ones set are rendered; the rest keep Keycloak's own values (26.x: 30 failures, 60 s wait increment,
   # 15 min maximum wait, 1000 ms and 60 s for quick failures, a 12 h window, no permanent lockout).
   bruteForce:
+    # A named set of values for the keys below: "" = none; "standard" = enabled, 10 failures, 300 s wait increment, 900 s maximum wait,
+    # no permanent lockout. Keys set explicitly override the preset, and enabled: false switches the protection off whatever the preset says.
+    preset: ""
     enabled: null
     # Failed logins in the window that lock the user.
     failureFactor: 0
@@ -285,7 +288,9 @@ users: []
 #    firstName: Ada
 #    lastName: Persona
 #    email: ada@example.com
-#    emailVerified: true          # optional
+#    emailVerified: true          # optional. Set it to true only when an administrator knows that the address belongs to this person:
+#                                 # Keycloak then trusts it without asking. Without it, "Forgot password?" first asks the person to confirm the
+#                                 # address and sends a second mail. A person declared without an email address cannot use "Forgot password?" at all.
 #    enabled: true                # optional, default true
 #    deactivated: false           # optional, default false. true = the leaver: NO GroupMembership is rendered (groups, if listed, are
 #                                 # ignored) and one identity-lifecycle UserLifecycle (state Deactivated; baseURL, realm, client and Secret
@@ -294,8 +299,8 @@ users: []
 #                                 # owner may change it, and that owner is the UserLifecycle), so a flipped enabled on an existing user would
 #                                 # only report Ready=False SpecChangeOutsideCompareScope. A user meant to be CREATED disabled sets
 #                                 # enabled: false. Removing deactivated (or the entry) removes the UserLifecycle and does NOT re-enable the
-#                                 # account (identity-lifecycle's state Active clears its own status and never enables it in Keycloak);
-#                                 # re-enabling is outside this chart. Needs identityLifecycle.enabled, baseURL and identity-lifecycle's CRDs.
+#                                 # account (an account identity-lifecycle disabled is enabled again only when its UserLifecycle is set to state
+#                                 # Active, since identity-lifecycle 0.18.0, condition AccountEnabled); re-enabling is outside this chart. Needs identityLifecycle.enabled, baseURL and identity-lifecycle's CRDs.
 #    groups:                      # required while sign-in is group-restricted; [] opts out (see above)
 #      - tenants
 #    generatedPassword:           # optional, OFF by default: a password made INSIDE the cluster for an account that a PROGRAM signs in with (a
@@ -449,6 +454,9 @@ parentClient:
   clientId: krateo-portal
   name: Krateo portal
   rootUrl: ""
+  # The portal's address, e.g. https://cmp.example.com. Keycloak's error and information pages link back to it ("Back to
+  # application") while Keycloak still knows which client the person came from. "" = not rendered, no link.
+  baseUrl: ""
   # REQUIRED when enabled: the PORTAL FRONTEND's OIDC callback page (it receives Keycloak's redirect and
   # hands the code to authn), not an authn URL; authn never receives the browser redirect. E.g. with
   # host-based exposure https://cmp.example.com/auth?kind=oidc. With path-based exposure (several
@@ -533,13 +541,17 @@ secondFactor:
   #   amr.enabled         1. the steps that prove a factor carry a reference value, so Keycloak puts pwd, otp (and pop with keys) in amr. Needs
   #                          stepUpLadder.realmFlow and nothing else. Nobody notices; every step-up then says otp in amr.
   #   oidcConfig.enabled  2. spec.secondFactor in every OIDCConfig (authn reads which amr values prove a factor; needs authn-crds newer than 0.81.0).
-  #                          Refused without 1. From here on every step-up needs a proving value.
+  #                          Refused without 1. From here on every step-up needs a proving value, unless oidcConfig.stepUp says Record.
   #   enabled             3. the second factor itself (below). Refused without 1 and 2, and without resetCredentials.disableOtpReset and
   #                          resetCredentials.forceLogin both true.
   amr:
     enabled: false
   oidcConfig:
     enabled: false
+    # What authn does with a step-up whose token has no proving value: "" (the field is left out: authn's default, Require), Require (refused) or
+    # Record (it goes through, and authn's log says whether a factor was proven). Record needs authn-crds >= 0.88.0 and may be rolled together
+    # with switch 1; go to Require once the log says that the step-ups prove a factor.
+    stepUp: ""
   enabled: false
   # Names of groups declared in groups[] whose members give a second factor. Required when enabled.
   groups: []
