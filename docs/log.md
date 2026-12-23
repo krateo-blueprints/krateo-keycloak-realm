@@ -25,6 +25,10 @@ timestamp: 2026-11-11T00:00:00Z
 
 **Needs.** keycloak-config-kog >= 0.19.0 (`KeycloakRequiredAction`) for the key. Nothing for the check.
 
+## 2026-12-23 — `e2e-second-factor`: a leg for authn's `secondFactor.requiredGroups`, and `hack/second-factor-count.sql`
+
+The new leg `required groups` runs authn's list of groups that must prove a second factor against this chart's levels (`secondFactor.enabled` stays false), with the rows of a member with and without a code app, a group below a listed one, two listed groups, the way back, the wrong order (list on, `secondFactor.oidcConfig` off: 403 `SignInMethodNotAllowed`), the clients that do not go through authn, and security keys on and off again (docs/second-factor.md). `hack/second-factor-count.sql` counts, as numbers only, who in a group could give a second factor today; proven in the same leg.
+
 ## Unreleased — `secondFactor`: a code or a security key at every sign-in for the members of the given groups, in three switches
 
 **Why.** Some people (for example the administrators) must give a second factor at every sign-in, in every way in, with the proof visible in the token (`amr`).
