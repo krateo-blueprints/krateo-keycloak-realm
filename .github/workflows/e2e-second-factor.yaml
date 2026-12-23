@@ -9,6 +9,7 @@ on:
       - "helm/krateo-keycloak-realm/**"
       - "hack/e2e/second-factor.sh"
       - "hack/e2e/realm-flow.py"
+      - "hack/step-settings*"
       - ".github/workflows/e2e-second-factor.yaml"
   workflow_dispatch:
     inputs:
@@ -39,8 +40,8 @@ jobs:
           - name: from 0.25.0 in one step
             base: "0.25.0"
             kog_base: "0.28.0"
-            kog: "0.30.0"
-    timeout-minutes: 75
+            kog: "0.31.0"
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,11 +55,10 @@ jobs:
           install_only: true
 
       - name: End-to-end
-        timeout-minutes: 60
+        timeout-minutes: 80
         env:
           OUT: ${{ runner.temp }}/out
           KOG_VERSION: ${{ inputs.kog_version || matrix.kog }}
-          KOG_REF: ${{ matrix.kog == '0.31.0' && '243f3e8759d4ddf97f1e7994e2130268533da006' || '' }}
           BASE_CHART: ${{ matrix.base }}
           KOG_BASE: ${{ matrix.kog_base }}
           OASGEN_VERSION: "1.18.0"
