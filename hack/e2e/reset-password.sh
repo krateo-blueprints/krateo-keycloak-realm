@@ -444,6 +444,18 @@ users:
   - username: june
     firstName: June
     lastName: Test
+  - username: kim
+    email: kim@example.com
+    emailVerified: true
+    firstName: Kim
+    lastName: Test
+    groups: []
+  - username: lena
+    email: lena-wrong@example.com
+    emailVerified: true
+    firstName: Lena
+    lastName: Test
+    groups: []
 YAML
 hm upgrade fresh $CHARTTGZ -n $NS -f $WK/fresh-values2.yaml > $WK/fr2.log 2>&1 && pass "release fresh upgraded with one declared person" || { fail "fresh upgrade with users[]"; tail -20 $WK/fr2.log; exit 1; }
 ready_wait "declared person" fresh
@@ -453,11 +465,21 @@ run_pw declared $FRESH june ""
 run_pw forgot $FRESH hanna set
 run_pw signin $FRESH hanna "declared person: after the first password nothing forces a code app"
 run_pw firstapp $FRESH hanna
+step "a person declared with groups: []: Forgot password? -> first password -> the ACCOUNT PAGE: first code app there, sign out -> only then the group -> sign in with it"
+run_pw declared $FRESH kim kim@example.com
+run_pw forgot $FRESH kim set
+run_pw accountapp $FRESH kim
+run_pw groupcase $FRESH kim e2e-newteam
+run_pw still $FRESH kim
+run_pw declared $FRESH lena lena-wrong@example.com
 step "declared person: an upgrade that changes the declared person (last name): the password and the code app stay untouched"
-sed 's/lastName: Test/lastName: Changed/' $WK/fresh-values2.yaml > $WK/fresh-values3.yaml
+sed -e 's/lastName: Test/lastName: Changed/' -e 's/lena-wrong@/lena@/' $WK/fresh-values2.yaml > $WK/fresh-values3.yaml
 hm upgrade fresh $CHARTTGZ -n $NS -f $WK/fresh-values3.yaml > $WK/fr3.log 2>&1 && pass "release fresh upgraded with the declared person changed" || { fail "fresh upgrade 3"; tail -20 $WK/fr3.log; exit 1; }
 ready_wait "declared person changed" fresh
 run_pw declared $FRESH hanna hanna@example.com Changed
+step "an address declared wrongly is corrected in the values: the same account, and Forgot password? goes to the corrected address"
+run_pw declared $FRESH lena lena@example.com
+run_pw forgot $FRESH lena set
 run_pw still $FRESH hanna
 step "declared person without emailVerified: the mail goes out, its link first asks to confirm the address; a person without an address gets nothing"
 run_pw unverified $FRESH ivan
