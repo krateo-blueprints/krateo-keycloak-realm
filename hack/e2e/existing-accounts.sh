@@ -247,11 +247,17 @@ KCVER=$(curl -fsS -H "Authorization: Bearer $(admin_token)" "$LOCAL/admin/server
 echo "Keycloak server version: $KCVER" | tee -a $OUT/versions.txt
 CHARTTGZ=$WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz
 mkdir -p $WK/state && chmod 700 $WK/state
+# The event types the realm saves are declared in the release's values (realm.events.types): the chart's own list and what the suite reads.
+# A list in values replaces the chart's list, so the defaults are taken from the chart itself.
+EVENT_TYPES_EXTRA="IDENTITY_PROVIDER_FIRST_LOGIN_ERROR IDENTITY_PROVIDER_LOGIN_ERROR IDENTITY_PROVIDER_LINK_ACCOUNT_ERROR IDENTITY_PROVIDER_POST_LOGIN_ERROR IDENTITY_PROVIDER_RESPONSE_ERROR"
+EVENT_TYPES=$( { hm show values $CHARTTGZ | awk '/^  events:/{e=1;next} e&&/^    types:/{t=1;next} t&&/^      - /{print $2;next} t&&/^ *#/{next} t{exit}'; printf '%s\n' $EVENT_TYPES_EXTRA; } | sort -u )
+EVENT_TYPES_CSV=$(printf '%s' "$EVENT_TYPES" | paste -sd, -)
+[ "$(printf '%s\n' "$EVENT_TYPES" | wc -l)" -gt 6 ] && pass "event types declared: $(printf '%s\n' "$EVENT_TYPES" | wc -l)" || { fail "event types: the chart's defaults were not read ($EVENT_TYPES_CSV)"; exit 1; }
 kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.client-id}' | base64 -d > $WK/boot-id
 kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.client-secret}' | base64 -d > $WK/boot-secret
 chmod 600 $WK/boot-id $WK/boot-secret
 pyenv() { # the scenario script's environment, then its arguments
-  env LOCAL=$LOCAL PUBLIC=$KC_PUBLIC_URL UPSTREAM_URL=$UPSTREAM_URL MAIL=http://127.0.0.1:$KC_PORT_MAIL STATE=$WK/state CALLBACK=$CALLBACK REALM=$REALM LADDER=$LADDER KCVER=$KCVER \
+  env LOCAL=$LOCAL PUBLIC=$KC_PUBLIC_URL UPSTREAM_URL=$UPSTREAM_URL MAIL=http://127.0.0.1:$KC_PORT_MAIL EVENT_TYPES=$EVENT_TYPES_CSV OFF="${OFF:-}" STATE=$WK/state CALLBACK=$CALLBACK REALM=$REALM LADDER=$LADDER KCVER=$KCVER \
     BOOT_ID_FILE=$WK/boot-id BOOT_SECRET_FILE=$WK/boot-secret PAGES=$OUT/pages python3 -I -u "$HERE/existing-accounts.py" "$@"
 }
 count_out() { # count_out LABEL: print what a scenario command printed, count its FAIL lines, a missing SUMMARY line is a failure
@@ -280,6 +286,7 @@ prefix_mapper() { # arm P: the user name mapper that gives each person the name 
   [ "$arm" = P ] || return 0
   printf '      - name: local-name\n        type: %s\n        syncMode: IMPORT\n        config:\n          template: "%s"\n          target: LOCAL\n' "$1" "$2"
 }
+off_line() { case " ${OFF:-} " in *" $1 "*) echo '    enabled: false';; esac; }  # the providers listed in OFF are disabled
 mkvalues() {
   local arm=$1 back=${2:-} trust sync fo ft
   case $arm in K|K0) trust=true sync=FORCE;; F) trust=false sync=FORCE;; R|P) trust=false sync=IMPORT;; esac
@@ -299,6 +306,14 @@ realm:
     ssl: "false"
   attributes:
     acr.loa.map: '{"silver":1,"gold":2}'
+  bruteForce:
+    enabled: true
+    failureFactor: 3
+    waitIncrementSeconds: 60
+    maxFailureWaitSeconds: 120
+  events:
+    types:
+$(printf '      - %s\n' $EVENT_TYPES)
 configuration:
   name: keycloak-admin
 oidcConfig:
@@ -327,6 +342,7 @@ YAML
 identityProviders:
   - alias: up-oidc
     providerId: oidc
+$(off_line up-oidc)
     trustEmail: $trust
     syncMode: $sync
 $fo
@@ -361,6 +377,7 @@ $fo
 $(prefix_mapper oidc-username-idp-mapper '${ALIAS}-${CLAIM.preferred_username}')
   - alias: up-saml
     providerId: saml
+$(off_line up-saml)
     trustEmail: $trust
     syncMode: $sync
 $ft
@@ -458,6 +475,18 @@ same_as_published() { # rows b before and after the update: the same answers (na
   [ "$c0" -ge $min ] && [ "$c1" -ge $min ] && [ "$n0" = "$n1" ] && pass "update from the published chart $PUBV with only the line added: rows b answer the same ($c0 facts on each side)" \
     || { fail "update from the published chart $PUBV: rows b answer differently or too few facts ($c0 and $c1)"; diff <(printf '%s\n' "$n0") <(printf '%s\n' "$n1") | head -20; }
 }
+events_stable() { # a new pass of the realm controller finds the realm as declared: no update of the realm, the event types still held
+  local d u0 p0 u1 p1 t=0 up='External resource is up to date' upd='Successfully requested update of external resource'
+  d=$(kc -n $NS get deploy -o name 2>/dev/null | grep -E -- '-realm-controller$' | head -1)
+  [ -n "$d" ] || { fail "events: the realm controller deployment was not found"; return; }
+  cnt() { kc -n $NS logs $d --tail=-1 2>/dev/null | grep -F '"kind":"KeycloakRealm"' | grep -cF -- "$1" || true; }
+  p0=$(cnt "$up"); u0=$(cnt "$upd")
+  until [ "$(cnt "$up")" -gt "$p0" ] || [ $t -ge 330 ]; do sleep 10; t=$((t+10)); done
+  p1=$(cnt "$up"); u1=$(cnt "$upd")
+  [ "$p1" -gt "$p0" ] && pass "events: the realm controller passed again ('$up' $p0 -> $p1, $t s)" || fail "events: no new pass of the realm controller within $t s"
+  [ "$u1" = "$u0" ] && pass "events: no update of the realm in that pass ($u0 -> $u1)" || fail "events: the realm controller updated the realm ($u0 -> $u1 update lines)"
+  run_py events-held events-held
+}
 arm() { # arm LABEL ARM [back]: helm install or upgrade to the arm's values, everything Ready, Keycloak holds it
   local label=$1 a=$2 back=${3:-} chart=${CHART:-$CHARTTGZ}
   mkvalues $a $back > $WK/vals-$label.yaml
@@ -476,16 +505,24 @@ arm K K
 run_py idp-flow-K idp-flow
 run_py rows-K rows K
 same_as_published
+step "the event types stay: one more pass of the realm controller does not change them"
+events_stable
 step "arm F: the same with trustEmail false"
 arm F F
 run_py rows-F rows F
-step "the switch from F to R while sign-ins run (rows g)"
+step "a confirmation mail is sent under Keycloak's own flow and not opened (rows mail)"
+run_py mail-before mail-before
+step "one provider is disabled, then the switch from F to R while sign-ins run (rows g)"
+OFF=up-saml arm Fd F
 pyenv g-window 240 > $WK/py-window.out 2>&1 &
 WIN=$!
 sleep 20
-arm R R
+OFF=up-saml arm Rd R
 wait $WIN
 count_out window
+step "the disabled provider is enabled after the mails have expired"
+arm R R
+run_py mail-refused mail-refused
 step "arm R: existingAccounts refuse, trustEmail false, provider syncMode IMPORT, group mappers FORCE"
 run_py g-switched g-switched
 run_py rows-R rows R
