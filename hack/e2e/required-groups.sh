@@ -141,7 +141,7 @@ cnt_atleast clients_bound 1 "bindings are seen (the portal's own)"
 cnt_atleast accounts 5 "accounts are seen (the query sees names)"
 cnt_is names_like_alias 0 "no alias given: no name counted"
 py sqlfix names
-for a in "customer-oidc,customer-saml:3" "customer-other:0" "customer:0"; do
+for a in "customer-oidc,customer-saml:3" "customer-other:0" "customer-oidc:2" "customer-saml:1" "customer:4"; do
   got=$(cnt names_like_alias sqlcheck "" "${a%%:*}"); [ "$got" = "${a##*:}" ] && pass "second-factor-count.sql: aliases ${a%%:*}: names_like_alias $got (letters, digits and hyphens only are compared, case ignored)" || fail "second-factor-count.sql: aliases ${a%%:*}: names_like_alias is '$got', want ${a##*:}"
 done
 # this realm was installed with realmFlow, so the old portal flow was never made: a flow of its own stands for the old steps, named by the query's oldflow
