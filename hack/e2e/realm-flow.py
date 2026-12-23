@@ -759,11 +759,13 @@ def cmd_sqlfix(what):
         put_group(hk, api("GET", "/group-by-path/sqlcheck")["id"])
         say("sqlfix: the member with a code app and a key joined sqlcheck")
     elif what == "bind":
-        old = [f for f in api("GET", "/authentication/flows") if f["alias"] == OLD][0]["id"]
+        # a flow of its own stands for "the old steps": this realm was installed with realmFlow, so the old portal flow was never made
+        api("POST", "/authentication/flows", {"alias": "sql-old-flow", "description": "stands for the old sign-in steps", "providerId": "basic-flow", "topLevel": True, "builtIn": False})
+        old = [f for f in api("GET", "/authentication/flows") if f["alias"] == "sql-old-flow"][0]["id"]
         api("POST", "/clients", {"clientId": "sql-old", "enabled": True, "publicClient": True, "standardFlowEnabled": True})
         c = api("GET", "/clients?clientId=sql-old")[0]; c["authenticationFlowBindingOverrides"] = {"browser": old}; api("PUT", "/clients/" + c["id"], c)
         back = (api("GET", "/clients/" + c["id"]).get("authenticationFlowBindingOverrides") or {}).get("browser")
-        say("sqlfix: client sql-old bound to the old flow %s; Keycloak reads the binding back as %s" % (OLD, "the same flow" if back == old else "something else: %s" % back))
+        say("sqlfix: client sql-old bound to the flow sql-old-flow; Keycloak reads the binding back as %s" % ( "the same flow" if back == old else "something else: %s" % back))
     elif what == "unbind":
         c = api("GET", "/clients?clientId=sql-old")[0]; c["authenticationFlowBindingOverrides"] = {}; api("PUT", "/clients/" + c["id"], c)
         say("sqlfix: client sql-old unbound")
