@@ -592,7 +592,7 @@ def clash_first_page(c, tag, ex_user, ex_email, out_user, out_email, up_attrs=No
 
 
 def clash(c, tag, label, ex_user, ex_email, out_user, out_email, up_attrs=None, otp=None, absent=None, proof=None, crossed=False):
-    """R: refused with nothing created, linked or mailed. K and F: the page that comes, and what the mail's link does (proof: None, 'same', 'other')"""
+    """R: refused with nothing created, linked or mailed. K and F: Keycloak's own first sign-in flow, for comparison (proof: None, 'same', 'other')"""
     e0, _ = refusal_events()
     br, res, before, n0, m0 = clash_first_page(c, tag, ex_user, ex_email, out_user, out_email, up_attrs, otp)
     time.sleep(2)
@@ -817,14 +817,14 @@ def row_f(c):
 
 
 def up_rename(old, new):
-    """a person is renamed at the provider (the user name there changes; address and the rest stay). The password stays, so the person signs in under the new name"""
+    """a person whose name changes at the provider (the user name there changes; address and the rest stay). The password stays, so the person signs in under the new name"""
     api("PUT", "/users/" + uid(UP, old), {"username": new}, realm=UP)
     PW[new] = PW[old]
     save_pw()
 
 
 def row_k(c):
-    """a person is renamed at the provider after the first sign-in"""
+    """a person whose name changes at the provider after the first sign-in"""
     if c.kind == "caps":
         return
     old, new, em = c.n("k-old"), c.n("k-new"), c.mail(c.n("k"))
@@ -837,13 +837,13 @@ def row_k(c):
     br, res = first_signin(c.alias, new)
     res = c.settle(br, res, em, new)
     s1, n1 = snapshot(REALM, c.dn(old)), user_count(REALM)
-    fact("%s k: after the rename at the provider the sign-in ends at" % c.label, res.brief()[:160])
+    fact("%s k: after the name changed at the provider the sign-in ends at" % c.label, res.brief()[:160])
     if c.kind == "oidc":
         remember_linked(c.alias, new, c.dn(old))
         passfail("R" if c.dec else c.arm, "%s k: the same account, with the same name, signs in (accounts %d to %d)" % (c.label, n0, n1),
                  res.kind == "callback" and uid(REALM, c.dn(old)) == i0 and s1["username"] == s0["username"] and n1 == n0)
     elif c.dec:
-        # the NameID is the user name: the renamed person is a new person here, with the address of the account that exists
+        # the NameID is the user name: the changed NameID is a new person here, with the address of an account that exists
         passfail("R", "%s k: a person known by a changed NameID with the same address is refused (409), nothing is linked, no account is added" % c.label,
                  res.kind == "error" and res.code == 409 and n1 == n0 and snapshot(REALM, c.dn(old)) == s0)
     else:
