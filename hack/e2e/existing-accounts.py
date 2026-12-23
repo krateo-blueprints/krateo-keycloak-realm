@@ -320,7 +320,7 @@ def drive(br, url, creds=None, method="GET", body=None, hops=40):
             loc = urllib.parse.urljoin(url, hdr.get("Location", ""))
             if loc.startswith(CALLBACK):
                 m = re.search(r"[?&]code=([^&]*)", loc)
-                return Result("callback", url=url, code=m.group(1) if m else None, trace=trace)
+                return Result("callback" if m else "callback-error", url=url, code=m.group(1) if m else None, trace=trace)
             url, method, body = loc, "GET", None
             continue
         if code != 200:
@@ -361,7 +361,7 @@ def follow_mail(br, link, creds=None, hops=6):
     for _ in range(hops):
         if res.kind in ("callback", "error", "login-down", "login-refused") or not res.page:
             break
-        go = [l for l in res.page.links if re.search(r"click here|proceed|continue", l[1], re.I)]
+        go = [l for l in res.page.links if re.search(r"click here|proceed|continue|back to", l[1], re.I)]
         if res.kind == "page" and go:
             res = drive(br, go[0][0], creds)
         elif res.kind == "page" and res.page.forms and not [x for x in res.page.forms[0]["inputs"] if x[2] not in ("hidden",)]:
@@ -510,7 +510,7 @@ def clash_first_page(c, tag, ex_user, ex_email, out_user, out_email, up_attrs=No
     return br, res, before, n0, m0
 
 
-def clash(c, tag, label, ex_user, ex_email, out_user, out_email, up_attrs=None, otp=None, absent=(), proof=None):
+def clash(c, tag, label, ex_user, ex_email, out_user, out_email, up_attrs=None, otp=None, absent=None, proof=None):
     """R: refused with nothing created, linked or mailed. K and F: the page that comes, and what the mail's link does (proof: None, 'same', 'other')"""
     br, res, before, n0, m0 = clash_first_page(c, tag, ex_user, ex_email, out_user, out_email, up_attrs, otp)
     time.sleep(2)
@@ -523,7 +523,7 @@ def clash(c, tag, label, ex_user, ex_email, out_user, out_email, up_attrs=None, 
         passfail("R", "%s %s: no mail is sent (%d to %d)" % (c.label, tag, m0, m1), m1 == m0)
         passfail("R", "%s %s: nothing is linked to the existing account" % (c.label, tag), after["links"] == [])
         passfail("R", "%s %s: the existing account is unchanged" % (c.label, tag), after == before)
-        passfail("R", "%s %s: no new account (%d to %d) and none under the outside name" % (c.label, tag, n0, n1), n1 == n0 and all(snapshot(REALM, a) is None for a in absent or [out_user]))
+        passfail("R", "%s %s: no new account (%d to %d) and none under the outside name" % (c.label, tag, n0, n1), n1 == n0 and all(snapshot(REALM, a) is None for a in ([out_user] if absent is None else absent)))
         passfail("R", "%s %s: the person did not get in (no callback)" % (c.label, tag), res.kind != "callback")
         return None
     fact("%s %s (%s): the first page is" % (c.label, tag, label), res.brief())
@@ -723,10 +723,13 @@ def people_still_get_in(arm, label):
         if up_name not in PW:
             continue
         i0, s0 = uid(REALM, down_name), snapshot(REALM, down_name)
-        _, res = first_signin(alias, up_name)
+        br, res = first_signin(alias, up_name)
+        if res.kind == "verify-email":  # an address that the provider changed and that is not confirmed yet (FORCE): not what is checked here
+            res, _ = through_mail(br, res, s0["email"], up_name)
         i1, s1 = uid(REALM, down_name), snapshot(REALM, down_name)
         checked += 1
-        if res.kind != "callback" or i0 != i1 or s0 != s1 or not s0 or alias not in s0["links"]:
+        drop = lambda x: {k: v for k, v in (x or {}).items() if k != "emailVerified"}
+        if res.kind != "callback" or i0 != i1 or drop(s0) != drop(s1) or not s0 or alias not in s0["links"]:
             bad.append((alias, down_name, res.kind))
     passfail("R", "%s: %d people who were linked before still get in as the same account (not: %s)" % (label, checked, bad or "none"), checked > 0 and not bad)
     passfail("R", "%s: no account was added by those sign-ins (%d to %d)" % (label, n0, user_count(REALM)), user_count(REALM) == n0)
