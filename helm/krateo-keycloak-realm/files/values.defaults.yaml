@@ -56,6 +56,16 @@ realm:
   # are declarations and are put back at the next poll if changed in the console. Needs keycloak-config-kog >= 0.30.0 (the render fails
   # where the installed KeycloakRealm CRD does not declare the field).
   editUsernameAllowed: null
+  # The languages of the sign-in pages, the account console and the mails. NOTHING is set by default: unset renders nothing, so the
+  # realm keeps what it holds (English only on a new one). `enabled` null renders nothing; true switches the language choice on, and
+  # then needs at least one entry in supportedLocales; false switches it off. supportedLocales are locale codes (en, it, pt-BR);
+  # defaultLocale, when set, must be one of them: it is what a person gets whose browser asks for none of the supported languages.
+  # A language the realm lists needs texts in the login and email themes; one without them shows English. supportedLocales needs a
+  # keycloak-config-kog whose KeycloakRealm declares it (the render fails, naming it, where the installed CRD lacks it).
+  internationalization:
+    enabled: null
+    supportedLocales: []
+    defaultLocale: ""
   enabled: true
   # Accounts are created only through an administrator-approved joiner flow, never by self-registration.
   registrationAllowed: false
@@ -791,6 +801,9 @@ oidcConfig:
   additionalScopes: ""
   graphics:
     displayName: Sign in with Keycloak
+    # A key the portal resolves from its message catalog for the button text, so the label can follow the person's language;
+    # displayName stays the fallback. "" (default) renders nothing. Needs an authn-crds whose OIDCConfig declares graphics.displayNameKey.
+    displayNameKey: ""
     icon: key
     backgroundColor: ""
     textColor: ""

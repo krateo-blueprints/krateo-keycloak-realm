@@ -175,6 +175,7 @@ satisfied by the password. Args: v, path, acrValues. */ -}}
 {{- include "kr.checkAliasPrefix" . -}}
 {{- include "kr.checkRealmFlow" . -}}
 {{- include "kr.checkSecondFactor" . -}}
+{{- include "kr.checkInternationalization" . -}}
 {{- include "kr.checkGroupChildren" . -}}
 {{- /* users[].groups renders one identity-lifecycle GroupMembership per (user, group). Every precondition fails the render,
 naming the key: a skipped membership would leave a persona without the group and nothing would say so. Only when at least
@@ -1925,6 +1926,47 @@ name. Refused only where a provider USES such a template, so releases without on
 {{- range $a := $prefixed -}}
 {{- if hasPrefix (printf "%s-" ($a | lower)) ($u.username | lower) -}}
 {{- fail (printf "users[%s]: the name starts with the alias %q and a hyphen, which is how a user name mapper of that provider names its people (${ALIAS} in its template). Rename the user" $u.username $a) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* The keycloak-config-kog release that declares KeycloakRealm.spec.supportedLocales. The number is set at release and is written ONLY here;
+the refusal below, which names it, is the one place the chart says it. */ -}}
+{{- define "kr.kogSupportedLocalesFloor" -}}NEXT-RELEASE{{- end -}}
+
+{{- /* realm.internationalization: the three keys must agree before anything is applied, in plain sentences. enabled true needs at least one
+supported locale; a defaultLocale, when there are supported locales, must be one of them; no locale twice. Unset renders nothing and is not checked. */ -}}
+{{- define "kr.checkInternationalization" -}}
+{{- $v := include "kr.values" . | fromYaml -}}
+{{- $i := $v.realm.internationalization | default dict -}}
+{{- $locales := $i.supportedLocales | default list -}}
+{{- $seen := dict -}}
+{{- range $l := $locales -}}
+{{- if hasKey $seen $l -}}
+{{- fail (printf "realm.internationalization.supportedLocales lists %q twice: each language is listed once" $l) -}}
+{{- end -}}
+{{- $_ := set $seen $l true -}}
+{{- end -}}
+{{- if and (eq (toString $i.enabled) "true") (not $locales) -}}
+{{- fail "realm.internationalization.enabled is true but realm.internationalization.supportedLocales is empty: list at least one language (for example en and it), or leave enabled unset" -}}
+{{- end -}}
+{{- if and $i.defaultLocale $locales (not (has $i.defaultLocale $locales)) -}}
+{{- fail (printf "realm.internationalization.defaultLocale %q is not one of realm.internationalization.supportedLocales (%s): add it to the list or choose one of them" $i.defaultLocale (join ", " $locales)) -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* An OIDCConfig whose CRD does not declare graphics.displayNameKey would have the API server drop it silently, so the button text would
+stay untranslated while everything looks applied. Where the cluster's CRD is readable and lacks it, the render fails (same lookup pattern as `listed`;
+`helm template` has no cluster and skips). ctx.crd is the result of that lookup, ctx.what names the value. */ -}}
+{{- define "kr.requireOidcGraphicsKey" -}}
+{{- if .crd -}}
+{{- range $ver := .crd.spec.versions -}}
+{{- if and $ver.served (eq $ver.name "v1alpha1") -}}
+{{- $g := dig "schema" "openAPIV3Schema" "properties" "spec" "properties" "graphics" "properties" (dict) $ver -}}
+{{- if not (hasKey $g "displayNameKey") -}}
+{{- fail (printf "%s is set, but the cluster's OIDCConfig CRD (oidcconfigs.oidc.authn.krateo.io) has no graphics.displayNameKey, so the API server would drop it and the sign-in button text would never be translated. Install an authn-crds release that declares it first, or leave %s unset" $.what $.what) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

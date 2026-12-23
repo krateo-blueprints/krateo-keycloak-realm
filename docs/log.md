@@ -9,6 +9,12 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — `realm.internationalization` and `graphics.displayNameKey`: sign-in pages and mails in more than one language
+
+**What.** `realm.internationalization` (`enabled`, `supportedLocales`, `defaultLocale`) renders `internationalizationEnabled`, `supportedLocales` and `defaultLocale` into the KeycloakRealm, each only when set; unset renders what it did (`hack/check-internationalization.py` compares byte for byte with the merge base). `oidcConfig.graphics.displayNameKey` and the same key of a listed public client's `oidcConfig.graphics` reach the OIDCConfig only when set.
+**Checks.** `enabled: true` without a locale, a `defaultLocale` that is not in the list, a locale listed twice and a malformed code each fail the render with a plain sentence. `supportedLocales` is refused where the installed KeycloakRealm CRD lacks it, `displayNameKey` where the OIDCConfig CRD lacks it (an older CRD would drop them silently). The keycloak-config-kog release that declares `supportedLocales` is written in one place, `kr.kogSupportedLocalesFloor`.
+**Needs.** A keycloak-config-kog whose KeycloakRealm declares `supportedLocales` (set at release); the texts of a second language come from the Keycloak theme, not from this chart.
+
 ## Unreleased — `identityProviders[].existingAccounts`: a first sign-in never links to an existing account
 
 **What.** New optional key per provider, the only value `refuse` (unset renders exactly what it did, `hack/check-existing-accounts.py` compares byte for byte with the merge base). The chart renders one first sign-in flow of its own, `first-sign-in-new-account`, once for every provider that sets it: `idp-create-user-if-unique` (REQUIRED, the only step; name, address and the other details come from the provider). With that step REQUIRED, Keycloak answers a name or an address that belongs to an existing account with an error page and creates and links nothing. The flow has no step that confirms, verifies or links. The provider names it in `firstBrokerLoginFlowAlias`; the two keys together are refused, and so is an alias another flow of the chart already has.

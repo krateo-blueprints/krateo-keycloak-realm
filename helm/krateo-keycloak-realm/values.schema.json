@@ -61,6 +61,36 @@
           ],
           "description": "Whether users of the realm may change their own username. null (default) renders nothing; false and true are declarations. Needs keycloak-config-kog >= 0.30.0."
         },
+        "internationalization": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The languages of the sign-in pages, the account console and the mails. Unset renders nothing. enabled true needs at least one supportedLocales entry, and defaultLocale must be one of them (checked at render, with a plain message).",
+          "properties": {
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "null (default) renders nothing, so the realm keeps its own value; true switches the language choice on; false switches it off."
+            },
+            "supportedLocales": {
+              "type": "array",
+              "description": "Locale codes the realm offers, e.g. en, it, pt-BR. Needs a keycloak-config-kog whose KeycloakRealm declares supportedLocales.",
+              "items": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 35,
+                "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$"
+              }
+            },
+            "defaultLocale": {
+              "type": "string",
+              "maxLength": 35,
+              "pattern": "^([A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*)?$",
+              "description": "The language for a person whose browser asks for none of the supported ones. \"\" renders nothing. Must be one of supportedLocales."
+            }
+          }
+        },
         "enabled": {
           "type": "boolean"
         },
@@ -1175,6 +1205,11 @@
                   "displayName": {
                     "type": "string"
                   },
+                  "displayNameKey": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "description": "A key the portal resolves from its message catalog for the button text. Unset renders nothing. Needs an authn-crds whose OIDCConfig declares graphics.displayNameKey."
+                  },
                   "icon": {
                     "type": "string"
                   },
@@ -1272,6 +1307,11 @@
           "properties": {
             "displayName": {
               "type": "string"
+            },
+            "displayNameKey": {
+              "type": "string",
+              "maxLength": 128,
+              "description": "A key the portal resolves from its message catalog for the button text, so the label can be shown in the person's language; displayName is the fallback. Unset renders nothing. Needs an authn-crds whose OIDCConfig declares graphics.displayNameKey."
             },
             "icon": {
               "type": "string"

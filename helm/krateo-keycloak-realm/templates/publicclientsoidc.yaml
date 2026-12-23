@@ -55,6 +55,10 @@ spec:
     icon: {{ $g.icon | default "key" | quote }}
     backgroundColor: {{ $g.backgroundColor | default "" | quote }}
     textColor: {{ $g.textColor | default "" | quote }}
+    {{- with $g.displayNameKey }}
+    {{- include "kr.requireOidcGraphicsKey" (dict "crd" (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "oidcconfigs.oidc.authn.krateo.io") "what" (printf "publicClients[%s].oidcConfig.graphics.displayNameKey" $c.clientId)) }}
+    displayNameKey: {{ . | quote }}
+    {{- end }}
   {{- end }}
 {{- end }}
 {{- end }}
