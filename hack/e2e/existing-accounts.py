@@ -1057,6 +1057,59 @@ def g_window(secs):
              bool(done) and all(k == "error" and c_ == 409 for k, c_ in done))
 
 
+def review_experiment():
+    """What the first sign-in does when the provider leaves out a detail, with the chart's flow (review step, then create) and with a flow that has only the create
+    step (no review page). The second provider and its flow are made through the admin API here (a fixture, removed at the end); the chart does not render them.
+    A provider whose client sends the name, the address and the names from attributes of the outside user, so each case can leave one out."""
+    NOREV = "exp-no-review"
+    api("POST", "/authentication/flows", {"alias": NOREV, "providerId": "basic-flow", "topLevel": True, "builtIn": False, "description": "test fixture"})
+    api("POST", "/authentication/flows/%s/executions/execution" % NOREV, {"provider": "idp-create-user-if-unique"})
+    ex = api("GET", "/authentication/flows/%s/executions" % NOREV)[0]
+    ex["requirement"] = "REQUIRED"
+    api("PUT", "/authentication/flows/%s/executions" % NOREV, ex)
+    base = api("GET", "/identity-provider/instances/up-caps")
+    base.update(alias="exp-caps", displayName="exp-caps", firstBrokerLoginFlowAlias=NOREV, internalId=None)
+    base.pop("internalId", None)
+    base["config"] = dict(base["config"], clientSecret=open(os.path.join(STATE, "up-secret-caps")).read())
+    api("POST", "/identity-provider/instances", base)
+    cl = api("GET", "/clients?clientId=caps-broker", realm=UP)[0]
+    cl["redirectUris"] = cl["redirectUris"] + ["%s/realms/%s/broker/exp-caps/endpoint" % (PUBLIC, REALM)]
+    api("PUT", "/clients/" + cl["id"], cl, realm=UP)
+    try:
+        cases = [("all details present (control)", dict(caps_first="Ex", caps_last="Person")),
+                 ("the last name is left out", dict(caps_first="Ex")),
+                 ("the first name is left out", dict(caps_last="Person")),
+                 ("the user name is left out", dict(caps_first="Ex", caps_last="Person", _noname=True)),
+                 ("the user name is longer than allowed (300 characters)", dict(caps_first="Ex", caps_last="Person", _long=True))]
+        for alias in ("up-caps", "exp-caps"):
+            flowname = "the chart's flow (review, then create)" if alias == "up-caps" else "a flow with only the create step"
+            for n, (label, d) in enumerate(cases):
+                nm = "rev-%s-%d" % (alias[:3], n)
+                mail = "%s@example.com" % nm
+                uname = None if d.get("_noname") else ("x" * 300 if d.get("_long") else nm)
+                attrs = {k: v for k, v in dict(caps_username=uname, caps_email=mail, **{k: v for k, v in d.items() if not k.startswith("_")}).items() if v}
+                up_user(nm, mail, "A", "B", groups=[UP_GROUP_A], attrs=attrs)
+                t0 = time.time()
+                br, res = first_signin(alias, nm)
+                dt = time.time() - t0
+                acc = users_by_email(REALM, mail)
+                snap = snapshot(REALM, acc[0]) if acc else None
+                fact("review: %s, %s: ends at %s after %.1f s; fields on that page %s; account %s" % (flowname, label, res.brief()[:200], dt,
+                     sorted(res.page.names()) if res.page else None, ("%s %s" % (snap["username"][:30], snap["requiredActions"])) if snap else "none"))
+                if res.kind == "update-profile" and res.page:
+                    fact("review: %s, %s: the page lets the person edit the user name" % (flowname, label), "yes" if "username" in res.page.names() else "no")
+                global FAILS
+                if dt > 20 or res.kind == "stuck":
+                    say("FAIL  review: %s, %s: the sign-in did not end quickly (%.1f s, %s)" % (flowname, label, dt, res.kind))
+                    FAILS += 1
+    finally:
+        for call in (("DELETE", "/identity-provider/instances/exp-caps"), ("DELETE", "/authentication/flows/" + api("GET", "/authentication/flows")[[f["alias"] for f in api("GET", "/authentication/flows")].index(NOREV)]["id"])):
+            try:
+                api(*call)
+            except RuntimeError as e:
+                say("FACT  review: cleanup %s: %s" % (call[1], e))
+
+
 # ---- setup and waits ------------------------------------------------------------------------------------------------------------
 def upstream_setup():
     api("POST", "", {"realm": UP, "enabled": True, "editUsernameAllowed": True, "duplicateEmailsAllowed": True, "loginWithEmailAllowed": False,
@@ -1193,6 +1246,8 @@ def main():
         guarded("g", lambda c: g_back(), Ctx("R", "up-oidc", "oidc"))
     elif cmd == "g-window":
         guarded("g", lambda c: g_window(int(sys.argv[2])), Ctx("R", "up-oidc", "oidc"))
+    elif cmd == "review":
+        guarded("review", lambda c: review_experiment(), Ctx("R", "up-caps", "caps"))
     elif cmd == "gone":
         guarded("gone", lambda c: gone(), Ctx("R", "up-oidc", "oidc"))
     else:

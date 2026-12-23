@@ -469,6 +469,8 @@ count_out window
 step "arm R: existingAccounts refuse, trustEmail false, provider syncMode IMPORT, group mappers FORCE"
 run_py g-switched g-switched
 run_py rows-R rows R
+step "what the first sign-in does when the provider leaves out a detail, with and without the review step"
+run_py review review
 step "arm P: R plus a user name mapper that gives each person the name <alias>-<name at the provider>"
 arm P P
 run_py rows-P rows P a b c f p
