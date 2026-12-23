@@ -24,8 +24,19 @@ permissions:
 
 jobs:
   e2e:
-    name: three switches
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: three switches
+            base: ""
+            kog_base: ""
+          # a realm that already has realmFlow: keycloak-config-kog first, then this chart with switches 1 and 2 in one step, and the way back
+          - name: from 0.25.0 in one step
+            base: "0.25.0"
+            kog_base: "0.28.0"
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,6 +55,8 @@ jobs:
         env:
           OUT: ${{ runner.temp }}/out
           KOG_VERSION: ${{ inputs.kog_version || '0.30.0' }}
+          BASE_CHART: ${{ matrix.base }}
+          KOG_BASE: ${{ matrix.kog_base }}
           OASGEN_VERSION: "1.18.0"
           AUTHN_VERSION: ${{ inputs.authn_version || '0.83.0' }}
           SNOWPLOW_VERSION: "1.12.96"
@@ -62,6 +75,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: e2e-second-factor
+          name: e2e-second-factor-${{ matrix.base || 'switches' }}
           path: ${{ runner.temp }}/out
           if-no-files-found: warn

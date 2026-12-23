@@ -8,6 +8,8 @@
 # inside this run and never printed. Exit status: the number of FAIL lines.
 # Order: install this tree with realmFlow (all switches off) -> rows -> switch 1 (amr) -> rows -> switch 2 (oidcConfig) -> rows, the OIDCConfig block ->
 # switch 3 (enabled) -> rows, one browser binding -> back out 3, 2, 1 with the rows of each state.
+# With BASE_CHART (a published version that has stepUpLadder.realmFlow) and KOG_BASE instead: install both with realmFlow on and keys off -> rows -> upgrade
+# keycloak-config-kog in place -> upgrade to this tree with switches 1 and 2 in ONE step (stepUp Record where authn serves it) -> rows -> Require -> back to BASE_CHART.
 set -uo pipefail
 OASGENV=${OASGEN_VERSION:-1.18.0} AUTHNV=${AUTHN_VERSION:-0.83.0} SNOWV=${SNOWPLOW_VERSION:-1.12.96} KCCHARTV=${KC_CHART_VERSION:-0.12.0} KOGV=${KOG_VERSION:-0.29.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -277,15 +279,18 @@ oidcConfig:
 stepUpLadder:
   enabled: true
   realmFlow: true
-  realmFlowSecurityKeys: true
+  realmFlowSecurityKeys: ${KEYS:-true}
 resetCredentials:
   disableOtpReset: true
   forceLogin: true
+YAML
+  [ -n "${OLD:-}" ] || cat <<YAML
 secondFactor:
   amr:
     enabled: $1
   oidcConfig:
     enabled: $2
+    stepUp: "${STEPUP:-}"
   enabled: $3
   groups:
     - admins
@@ -293,8 +298,8 @@ YAML
 }
 rel() { # rel install|upgrade AMR OIDC SF ; the log is $WK/rel.log
   local what=$1; values "$2" "$3" "$4" > $WK/sf-values.yaml
-  if [ $what = install ]; then hm install sf "$CHARTTGZ" -n $NS -f $WK/sf-values.yaml > $WK/rel.log 2>&1
-  else hm upgrade sf "$CHARTTGZ" -n $NS -f $WK/sf-values.yaml > $WK/rel.log 2>&1; fi
+  if [ $what = install ]; then hm install sf "${CH:-$CHARTTGZ}" -n $NS -f $WK/sf-values.yaml > $WK/rel.log 2>&1
+  else hm upgrade sf "${CH:-$CHARTTGZ}" -n $NS -f $WK/sf-values.yaml > $WK/rel.log 2>&1; fi
 }
 py() { mkdir -p $OUT/shots; env SHOTS=$OUT/shots PUBLIC=$KC_PUBLIC_URL LOCAL=$LOCAL TLS_PORT=$TLS_PORT REALM=$REALM PORTAL=$CLIENT APPCLIENT=$APPC CALLBACK=$CALLBACK \
   BOOT_ID_FILE=$WK/boot-id BOOT_SECRET_FILE=$WK/boot-secret WORK=$WK "$WK/venv/bin/python" -I -u $HERE/realm-flow.py "$@"; }
@@ -364,6 +369,50 @@ roll() { # roll LABEL AMR OIDC SF PHASE : upgrade while sign-ins run, wait for e
   PREV_SF=$4
   srows "$5" $([ "$5" = off ] && echo after)
 }
+
+crd_has() { kc get crd oidcconfigs.oidc.authn.krateo.io -o json | jq -e "[.spec.versions[]|select(.served)|(.schema.openAPIV3Schema.properties.spec.properties.secondFactor.properties // {})|has(\"$1\")]|any" >/dev/null; }
+step_up_field() { kc -n $NS get oidcconfig $OIDCNAME -o json | jq -r '.spec.secondFactor.stepUp // "absent"'; }
+if [ -n "${BASE_CHART:-}" ]; then
+BASETGZ=$WK/pull/krateo-keycloak-realm-$BASE_CHART.tgz
+hm pull oci://ghcr.io/krateo-blueprints/charts/krateo-keycloak-realm --version "$BASE_CHART" -d $WK/pull > $WK/pull.log 2>&1 || { fail "pull realm chart $BASE_CHART"; exit 1; }
+KEYS=false
+step "0. realm chart $BASE_CHART with realmFlow, keys off, keycloak-config-kog $KOG_FIRST"
+CH=$BASETGZ OLD=1; rel install false false false && pass "install" || { fail "install"; tail -20 $WK/rel.log; exit 1; }
+settle && pass "every object of the release is Ready" || { fail "objects not Ready"; exit 1; }
+want_state "realm_browser_flow=krateo-realm-levels portal_flow=krateo-portal-stepup-levels" && pass "state: $(state)" || { fail "state: $(state)"; exit 1; }
+py setup | tee -a $OUT/setup.log
+srows off
+if [ -n "$KOG_BASE" ]; then
+  step "1. keycloak-config-kog $KOG_BASE -> $KOGV in place"
+  (cd $WK/pull && hm upgrade keycloak-config-kog ./keycloak-config-kog-$KOGV.tgz -n $NS \
+    --set keycloak.baseUrl=$KC_URL --set auth.bootstrap.enabled=true --set auth.bootstrap.namespace=keycloak-system) > $WK/k2.log 2>&1 \
+    && pass "keycloak-config-kog upgraded in place" || { fail "KOG upgrade"; tail -20 $WK/k2.log; exit 1; }
+  waitfor 120 bash -c "kubectl --kubeconfig $KCFG get crd keycloakidentityproviders.keycloak.ogen.krateo.io -o json | jq -e '[.spec.versions[]|select(.served)|(.schema.openAPIV3Schema.properties.spec.properties // {})|has(\"postBrokerLoginFlowAlias\")]|any'" \
+    && pass "the new CRDs are served" || { fail "the new CRDs are not served"; exit 1; }
+  waitfor 60 kc -n $NS wait --for=condition=Ready restdefinition --all --timeout=5s && settle && pass "every RestDefinition and every object of the release is Ready after it" || { fail "not Ready after the KOG upgrade"; exit 1; }
+  want_state "realm_browser_flow=krateo-realm-levels portal_flow=krateo-portal-stepup-levels" && pass "it changes no flow" || fail "the KOG upgrade changed a flow: $(state)"
+fi
+py session save | tee -a $OUT/session.log
+CH=$CHARTTGZ OLD=""; STEPUP=""; crd_has stepUp && STEPUP=Record
+echo "INFO  authn-crds $AUTHNV serves secondFactor.stepUp: $([ -n "$STEPUP" ] && echo yes || echo no)"
+if [ -z "$STEPUP" ]; then
+  STEPUP=Record; rel upgrade true true false && fail "stepUp was rendered although the CRD has no such field" || { grep -q 'has no `secondFactor.stepUp` field' $WK/rel.log && pass "stepUp is refused by the render where the CRD has no such field" || fail "stepUp refused with another message: $(tail -3 $WK/rel.log | cut -c1-300)"; }
+  STEPUP=""
+fi
+roll "2. this tree, switches 1 and 2 in one step" true true false oidc
+[ "$(oidc_methods)" = "pwd,otp" ] && pass "OIDCConfig secondFactor methods: $(oidc_methods) (no key while keys are off)" || fail "OIDCConfig methods: $(oidc_methods)"
+[ "$(step_up_field)" = "${STEPUP:-absent}" ] && pass "OIDCConfig secondFactor.stepUp: $(step_up_field)" || fail "OIDCConfig secondFactor.stepUp: $(step_up_field)"
+py session check 2>&1 | tee -a $OUT/session.log | grep -E '^(PASS|FAIL|INFO)'; FAILS=$((FAILS + $(grep -c '^FAIL' $OUT/session.log)))
+if [ -n "$STEPUP" ]; then
+  STEPUP=Require; roll "3. stepUp Require" true true false oidc
+  [ "$(step_up_field)" = Require ] && pass "OIDCConfig secondFactor.stepUp: Require" || fail "OIDCConfig secondFactor.stepUp: $(step_up_field)"
+fi
+CH=$BASETGZ OLD=1; roll "4. back to realm chart $BASE_CHART" false false false off
+[ -z "$(oidc_methods)" ] && pass "OIDCConfig has no secondFactor block again" || fail "OIDCConfig methods after going back: $(oidc_methods)"
+want_state "realm_browser_flow=krateo-realm-levels portal_flow=krateo-portal-stepup-levels" && pass "the flows are the same as before" || fail "state after going back: $(state)"
+echo; echo "== done FAILS=$FAILS $(now) =="
+exit $FAILS
+fi
 
 step "0. this tree with realmFlow and keys, every secondFactor switch off"
 rel install false false false && pass "install" || { fail "install"; tail -20 $WK/rel.log; exit 1; }

@@ -438,6 +438,16 @@ def cmd_sf(phase):
                 want_setup = phase == "on" and member
                 verdict(bool(tok) and setup == want_setup and (("pwd" in a) if amr_on else not a), "%s with no factor through %s (%s): %s, amr %s" % (who, client, phase, "set-up offered" if setup else "password only", a), str(tr))
                 if bool(tok) and amr_on and "pwd" not in a: dump_amr(client)
+        # a critical action (acr_values=gold) in a session that began with the password only: its token proves the code once the switch is on, and only then
+        def gold(u, **kw):
+            br = Browser(p); t0, _ = go(br, PORTAL, {}, u); tr, tok = go(br, PORTAL, {"acr_values": "gold"}, u, **kw); br.close()
+            return t0, tr, tok, (jwt(tok["id_token"]).get("acr") if tok else None), sorted(amr_of(tok))
+        t0, tr, tok, acr, a = gold(person(True, False))
+        verdict(acr == "gold" and "CODE" not in t0 and list(tr).count("CODE") == 1 and a == (["otp", "pwd"] if amr_on else []), "a critical action with the code (%s): acr %s, amr %s" % (phase, acr, a), "sign-in %s, action %s" % (t0, tr))
+        t0, tr, tok, acr, a = gold(person(True, False), nocode=True)
+        verdict(tok is None and "CODE-ASKED" in tr, "a critical action without the code (%s): no token" % phase, str(tr))
+        t0, tr, tok, acr, a = gold(person(False, False))
+        verdict(acr == "gold" and "SET-UP-APP" in tr and "SET-UP-APP" not in t0 and a == (["pwd"] if amr_on else []), "a critical action of a person with no factor (%s): the set-up is offered, acr %s, amr %s (no proof in that round)" % (phase, acr, a), "sign-in %s, action %s" % (t0, tr))
         # removal stays protected in every state: with a password-only session the REST removal of a code app is refused (403), through the account console and the portal
         for client in ("account-console", PORTAL):
             u = person(True, phase == "on"); br = Browser(p); go(br, PORTAL, {}, u, nocode=True)
