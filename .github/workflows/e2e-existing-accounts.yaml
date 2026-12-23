@@ -1,0 +1,82 @@
+name: e2e-existing-accounts
+
+# Kind end-to-end of identityProviders[].existingAccounts with REAL brokered sign-ins (the browser's exchange played with an HTTP client, one cookie jar per
+# browser, every page parsed and every form submitted as the page asks; no script runs) and real mails read from a sink. Two realms of one Keycloak: "upstream"
+# (an OIDC and a SAML provider, a test fixture) and "down" (THIS chart from the working tree, keycloak-config-kog 0.30.0 and the delegation stack).
+# Arms K (Keycloak's own first broker login, trustEmail true), F (the same, trustEmail false) and R (existingAccounts: refuse, trustEmail false, provider syncMode
+# IMPORT, group mappers FORCE); rows a to f, the switch from F to R and the way back by helm upgrade, the uninstall. The rows of K and F print facts, those of R PASS or FAIL.
+# Keycloak 26.8.3 (keycloak chart 0.10.0) and the oldest this repository's workflows run, 26.6.3 (0.4.2); and 26.8.3 without stepUpLadder.realmFlow.
+# No secrets: Keycloak runs in the cluster and every credential is generated inside it. See hack/e2e/existing-accounts.sh.
+on:
+  pull_request:
+    paths:
+      - "helm/krateo-keycloak-realm/**"
+      - "hack/e2e/existing-accounts.sh"
+      - "hack/e2e/existing-accounts.py"
+      - "hack/e2e/fixtures/mailpit.yaml"
+      - ".github/workflows/e2e-existing-accounts.yaml"
+  workflow_dispatch:
+    inputs:
+      kog_version:
+        description: "keycloak-config-kog chart (>= 0.30.0 with the realm flow)"
+        default: "0.30.0"
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: keycloak chart ${{ matrix.kc_chart }}, ladder ${{ matrix.ladder }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kc_chart: "0.10.0"
+            ladder: "1"
+          - kc_chart: "0.4.2"
+            ladder: "1"
+          - kc_chart: "0.10.0"
+            ladder: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      # Installs the kind binary only; the script creates its own cluster with an explicit kubeconfig.
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: End-to-end
+        timeout-minutes: 80
+        env:
+          OUT: ${{ runner.temp }}/out
+          KC_CHART_VERSION: ${{ matrix.kc_chart }}
+          LADDER: ${{ matrix.ladder }}
+          KOG_VERSION: ${{ inputs.kog_version || '0.30.0' }}
+          OASGEN_VERSION: "1.17.0"
+        run: hack/e2e/existing-accounts.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
+
+      - name: Summary (verdicts only)
+        if: always()
+        run: |
+          {
+            echo "### existing accounts, keycloak chart ${{ matrix.kc_chart }}, ladder ${{ matrix.ladder }}"
+            echo '```'
+            echo "PASS: $(grep -c '^PASS' "$RUNNER_TEMP/e2e.log" 2>/dev/null) FAIL: $(grep -c '^FAIL' "$RUNNER_TEMP/e2e.log" 2>/dev/null) FACT: $(grep -c '^FACT' "$RUNNER_TEMP/e2e.log" 2>/dev/null)"
+            grep -hE '^(FAIL) |^SUMMARY|^Keycloak server' "$RUNNER_TEMP/e2e.log" 2>/dev/null || echo "no log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the whole log with the artifacts
+        if: always()
+        run: mkdir -p "$RUNNER_TEMP/out" && cp "$RUNNER_TEMP/e2e.log" "$RUNNER_TEMP/out/" 2>/dev/null || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-existing-accounts-kc-${{ matrix.kc_chart }}-ladder-${{ matrix.ladder }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn

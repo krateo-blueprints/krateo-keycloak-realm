@@ -1,0 +1,930 @@
+#!/usr/bin/env python3
+"""Scenarios of hack/e2e/existing-accounts.sh: a person who signs in through an identity provider for the first time, and a name or an address that
+belongs to an existing account here. Two realms of one Keycloak: "upstream" (the provider; a test fixture) and "down" (the realm under test, made by THIS
+chart). The browser's exchange is played with an HTTP client and one cookie jar per browser (every page is parsed, every form is submitted as the page
+asks), mails are read from a sink. No JavaScript is run: the pages that a script would submit by itself are submitted here.
+
+    existing-accounts.py upstream-setup     the upstream realm: groups, the OIDC clients, the SAML client (secrets are written to files in STATE)
+    existing-accounts.py await ARM          wait until Keycloak holds the providers of arm ARM (K, F, R, KF = K's flow with F's trustEmail ...) as declared
+    existing-accounts.py rows ARM [a b ...] the rows of arm ARM (default: all)
+    existing-accounts.py g-switched         people linked before a switch still get in; what Keycloak holds
+    existing-accounts.py g-back             the same after the way back
+    existing-accounts.py g-window           sign-ins while the provider's flow is being switched (printed as facts)
+    existing-accounts.py gone               after the release is uninstalled: no provider and no first sign-in flow of the chart is left
+
+Arms (both providers OIDC and SAML, plus an OIDC one that sends names and addresses with capital letters):
+    K  Keycloak's own "first broker login", trustEmail true          F  the same with trustEmail false
+    R  existingAccounts: refuse, trustEmail false, provider syncMode IMPORT, group mappers FORCE
+Rows of K and F print FACT lines (they decide a recommendation); rows of R print PASS or FAIL, the exit status is the number of FAIL lines.
+Prints no password, code, link or token. Names and addresses are made up (example.com).
+"""
+import base64, hashlib, hmac, html as htmllib, html.parser, json, os, re, secrets, struct, sys, time
+import urllib.error, urllib.parse, urllib.request
+
+E = os.environ
+LOCAL = E["LOCAL"].rstrip("/")
+PUBLIC = E["PUBLIC"].rstrip("/")
+UPSTREAM_URL = E["UPSTREAM_URL"].rstrip("/")
+MAIL = E["MAIL"].rstrip("/")
+STATE = E["STATE"]
+CALLBACK = E["CALLBACK"]
+REALM, UP, CLIENT = E.get("REALM", "down"), "upstream", E.get("CLIENT", "downstream-app")
+FLOW = "first-sign-in-new-account"
+PROVIDERS = [("up-oidc", "oidc"), ("up-saml", "saml"), ("up-caps", "caps")]
+ARMS = {"K": dict(trust=True, sync="FORCE", refuse=False), "F": dict(trust=False, sync="FORCE", refuse=False), "R": dict(trust=False, sync="IMPORT", refuse=True)}
+LADDER = E.get("LADDER", "1") == "1"
+FAILS = 0
+PW = {}          # upstream and downstream passwords by username: kept in memory only
+VERIFIER = secrets.token_hex(32)
+CHALLENGE = base64.urlsafe_b64encode(hashlib.sha256(VERIFIER.encode()).digest()).rstrip(b"=").decode()
+MAIL_SEEN_BY_CONTROL = {"ok": False}
+
+
+def say(line):
+    print(line, flush=True)
+
+
+def passfail(arm, label, ok):
+    """R rows decide; K and F rows only print what they saw"""
+    global FAILS
+    if arm == "R":
+        say(("PASS  " if ok else "FAIL  ") + label)
+        if not ok:
+            FAILS += 1
+    else:
+        say("FACT  %s: %s" % (label, "yes" if ok else "no"))
+
+
+def fact(label, value=""):
+    say("FACT  %s%s" % (label, (": " + str(value)) if value != "" else ""))
+
+
+# ---- admin API -------------------------------------------------------------------------------------------------------------------
+_tok = [0.0, ""]
+
+
+def token():
+    if time.time() - _tok[0] > 40:
+        d = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": open(E["BOOT_ID_FILE"]).read().strip(),
+                                    "client_secret": open(E["BOOT_SECRET_FILE"]).read().strip()}).encode()
+        _tok[1] = json.load(urllib.request.urlopen(LOCAL + "/realms/master/protocol/openid-connect/token", d, timeout=30))["access_token"]
+        _tok[0] = time.time()
+    return _tok[1]
+
+
+def api(method, path, body=None, ok=(200, 201, 204), realm=None):
+    realm = REALM if realm is None else realm
+    url = LOCAL + "/admin/realms" + ("/" + realm if realm != "" else "") + path
+    req = urllib.request.Request(url, method=method, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Authorization": "Bearer " + token(), "Content-Type": "application/json"})
+    try:
+        r = urllib.request.urlopen(req, timeout=60)
+        code, raw = r.status, r.read()
+    except urllib.error.HTTPError as e:
+        code, raw = e.code, e.read()
+    if code not in ok:
+        raise RuntimeError("%s %s -> %s %s" % (method, path.split("?")[0], code, raw[:160]))
+    return json.loads(raw) if raw else None
+
+
+def uid(realm, username):
+    r = api("GET", "/users?username=%s&exact=true" % urllib.parse.quote(username), realm=realm)
+    return r[0]["id"] if r else None
+
+
+def users_by_email(realm, email):
+    return [u["username"] for u in api("GET", "/users?email=%s&exact=true" % urllib.parse.quote(email), realm=realm)]
+
+
+def user_count(realm):
+    return api("GET", "/users/count", realm=realm)
+
+
+def snapshot(realm, username):
+    """what the admin API holds about one account: name, first and last name, address, whether it is confirmed, federated identities (provider aliases),
+    groups, required actions, credential types"""
+    i = uid(realm, username)
+    if not i:
+        return None
+    u = api("GET", "/users/" + i, realm=realm)
+    return {"username": u.get("username"), "email": u.get("email"), "firstName": u.get("firstName"), "lastName": u.get("lastName"),
+            "emailVerified": u.get("emailVerified"), "enabled": u.get("enabled"),
+            "links": sorted(f["identityProvider"] for f in api("GET", "/users/%s/federated-identity" % i, realm=realm)),
+            "groups": sorted(g["path"] for g in api("GET", "/users/%s/groups" % i, realm=realm)),
+            "requiredActions": sorted(u.get("requiredActions") or []),
+            "credentials": sorted(c["type"] for c in api("GET", "/users/%s/credentials" % i, realm=realm))}
+
+
+def show(label, snap):
+    say("STATE %s %s" % (label, json.dumps(snap, sort_keys=True) if snap is not None else "no account"))
+
+
+def sessions(realm, username):
+    return len(api("GET", "/users/%s/sessions" % uid(realm, username), realm=realm))
+
+
+# ---- mail sink -------------------------------------------------------------------------------------------------------------------
+def mails_for(addr):
+    j = json.loads(urllib.request.urlopen(MAIL + "/api/v1/messages?limit=500", timeout=30).read() or b"{}")
+    return [m for m in (j.get("messages") or []) if any((t.get("Address") or "").lower() == addr.lower() for t in m.get("To") or [])]
+
+
+def mail_link(addr, before, wait=90):
+    """the link of the first mail to addr after the first `before` ones: (link or None, number of mails, subject)"""
+    for _ in range(wait):
+        got = mails_for(addr)
+        if len(got) > before:
+            break
+        time.sleep(1)
+    got = mails_for(addr)
+    if len(got) <= before:
+        return None, len(got), ""
+    got.sort(key=lambda m: m.get("Created", ""))
+    m = got[before]
+    msg = json.loads(urllib.request.urlopen(MAIL + "/api/v1/message/" + m["ID"], timeout=30).read())
+    text = (msg.get("Text") or "") + " " + (msg.get("HTML") or "")
+    links = re.findall(r"https?://[^\s\"'<>]+action-token[^\s\"'<>]*", text)
+    return (htmllib.unescape(links[0]) if links else None), len(got), msg.get("Subject", "")
+
+
+# ---- a browser: one cookie jar -----------------------------------------------------------------------------------------------------
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
+def to_local(u):
+    for base in (PUBLIC, UPSTREAM_URL):
+        if u.startswith(base):
+            return LOCAL + u[len(base):]
+    return u
+
+
+class Browser:
+    def __init__(self):
+        self.jar = {}
+
+    def cookie_header(self, path):
+        return "; ".join("%s=%s" % (n, v) for (n, p), v in self.jar.items() if path.startswith(p))
+
+    def request(self, method, url, body=None):
+        url = to_local(url)
+        path = urllib.parse.urlsplit(url).path
+        h = {"Cookie": self.cookie_header(path)}
+        data = None
+        if body is not None:
+            data = urllib.parse.urlencode(body).encode()
+            h["Content-Type"] = "application/x-www-form-urlencoded"
+        try:
+            r = OPENER.open(urllib.request.Request(url, method=method, data=data, headers=h), timeout=60)
+        except urllib.error.HTTPError as e:
+            r = e
+        for sc in r.headers.get_all("Set-Cookie") or []:
+            first, *attrs = [x.strip() for x in sc.split(";")]
+            n, _, v = first.partition("=")
+            ap = {a.split("=")[0].lower(): (a.partition("=")[2]) for a in attrs}
+            p = ap.get("path", "/")
+            if v == "" or ap.get("max-age") == "0" or "1970" in ap.get("expires", ""):
+                self.jar.pop((n, p), None)
+            else:
+                self.jar[(n, p)] = v
+        return r.status if hasattr(r, "status") else r.code, r.headers, r.read().decode("utf-8", "replace"), url
+
+
+class Page(html.parser.HTMLParser):
+    def __init__(self, text, url):
+        super().__init__(convert_charrefs=True)
+        self.url, self.raw = url, text
+        self.forms, self.links, self.chunks, self.title = [], [], [], ""
+        self._skip, self._cur, self._a, self._title_depth = 0, None, None, 0
+        self.feed(text)
+        self.text = re.sub(r"\s+", " ", " ".join(self.chunks)).strip()
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag in ("script", "style"):
+            self._skip += 1
+        if tag == "form":
+            self._cur = {"action": urllib.parse.urljoin(self.url, a.get("action", "")), "method": (a.get("method") or "get").lower(), "inputs": [], "buttons": []}
+            self.forms.append(self._cur)
+        elif tag == "input" and self._cur is not None and a.get("name"):
+            t = (a.get("type") or "text").lower()
+            if t in ("submit", "button"):
+                self._cur["buttons"].append((a["name"], a.get("value") or ""))
+            else:
+                self._cur["inputs"].append((a["name"], a.get("value") or "", t, "checked" in a))
+        elif tag == "button" and self._cur is not None and a.get("name"):
+            self._cur["buttons"].append((a["name"], a.get("value") or ""))
+        elif tag == "a" and a.get("href"):
+            self._a = [urllib.parse.urljoin(self.url, a["href"]), ""]
+        if a.get("id") == "kc-page-title" or tag == "h1":
+            self._title_depth = 1
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style") and self._skip:
+            self._skip -= 1
+        if tag == "form":
+            self._cur = None
+        if tag == "a" and self._a:
+            self.links.append(tuple(self._a))
+            self._a = None
+        if tag in ("h1", "h2") and self._title_depth:
+            self._title_depth = 0
+
+    def handle_data(self, data):
+        if self._skip or not data.strip():
+            return
+        self.chunks.append(data.strip())
+        if self._title_depth and len(self.title) < 120:
+            self.title += (" " if self.title else "") + data.strip()
+        if self._a:
+            self._a[1] += data.strip() + " "
+
+    def names(self):
+        return {n for f in self.forms for n, _, _, _ in f["inputs"]}
+
+    def button(self, name, value=None):
+        for f in self.forms:
+            for n, v in f["buttons"]:
+                if n == name and (value is None or v == value):
+                    return f
+        return None
+
+    def kind(self):
+        n, low = self.names(), self.text.lower()
+        for f in self.forms:
+            names = {x[0] for x in f["inputs"]}
+            if {"username", "password"} <= names:
+                return "login-upstream" if "/realms/%s/" % UP in f["action"] else "login-down"
+        if n & {"SAMLResponse", "SAMLRequest"}:
+            return "autosubmit"
+        if "totpSecret" in n or "kc-totp-secret-key" in self.raw:
+            return "totp-setup"
+        if "otp" in n:
+            return "otp-form"
+        if self.button("submitAction"):
+            return "confirm-link"
+        if {"firstName", "lastName"} & n and ("email" in n or "firstName" in n):
+            return "update-profile"
+        if 'id="kc-error-message"' in self.raw or "we are sorry" in low or "something went wrong" in low:
+            return "error"
+        if "has been sent" in low and ("link" in low or "existing account" in low) and "verify your email" not in low:
+            return "link-email-sent"
+        if "verify your email" in low or "email verification" in low:
+            return "verify-email"
+        return "page"
+
+    def brief(self):
+        t = self.text
+        if self.title and t.startswith(self.title):
+            t = t[len(self.title):].strip()
+        return ("%s | %s" % (self.title, t))[:170]
+
+
+def fields_of(form, extra=None, button=None):
+    body = {}
+    for n, v, t, chk in form["inputs"]:
+        if t in ("checkbox", "radio") and not chk:
+            continue
+        body[n] = v
+    if button:
+        body[button[0]] = button[1]
+    body.update(extra or {})
+    return body
+
+
+PAGES, _pn = E.get("PAGES", ""), [0]
+
+
+class Result:
+    def __init__(self, kind, page=None, url="", code=None, trace=None):
+        self.kind, self.page, self.url, self.code, self.trace = kind, page, url, code, trace or []
+        if page is not None and PAGES:  # the page a person is left on, kept for the run's artifacts (made-up people, a throw-away Keycloak)
+            _pn[0] += 1
+            os.makedirs(PAGES, exist_ok=True)
+            open(os.path.join(PAGES, "%04d-%s.html" % (_pn[0], kind)), "w").write(page.raw)
+
+    def brief(self):
+        return "%s [%s]" % (self.kind, self.page.brief() if self.page else "")
+
+
+def drive(br, url, creds=None, method="GET", body=None, hops=40):
+    """follow redirects and fill the provider's own login form (once) and its automatic forms, until a page that a person has to act on, or the callback"""
+    logins, trace = 0, []
+    for _ in range(hops):
+        code, hdr, text, url = br.request(method, url, body)
+        if 300 <= code < 400:
+            loc = urllib.parse.urljoin(url, hdr.get("Location", ""))
+            if loc.startswith(CALLBACK):
+                m = re.search(r"[?&]code=([^&]*)", loc)
+                return Result("callback", url=url, code=m.group(1) if m else None, trace=trace)
+            url, method, body = loc, "GET", None
+            continue
+        if code != 200:
+            return Result("http-%d" % code, Page(text, url), url, trace=trace)
+        page = Page(text, url)
+        k = page.kind()
+        trace.append(k)
+        if k == "login-upstream":
+            logins += 1
+            if creds is None or logins >= 2:
+                return Result("login-refused" if logins >= 2 else k, page, url, trace=trace)
+            f = [f for f in page.forms if {"username", "password"} <= {x[0] for x in f["inputs"]}][0]
+            url, method, body = f["action"], "POST", fields_of(f, {"username": creds[0], "password": creds[1]})
+        elif k == "autosubmit":
+            f = page.forms[0]
+            url, method, body = f["action"], "POST", fields_of(f)
+        else:
+            return Result(k, page, url, trace=trace)
+    return Result("stuck", url=url, trace=trace)
+
+
+def start(alias, acr=None):
+    q = {"client_id": CLIENT, "response_type": "code", "scope": "openid", "redirect_uri": CALLBACK, "kc_idp_hint": alias,
+         "code_challenge": CHALLENGE, "code_challenge_method": "S256"}
+    if acr:
+        q["acr_values"] = acr
+    return "%s/realms/%s/protocol/openid-connect/auth?%s" % (LOCAL, REALM, urllib.parse.urlencode(q))
+
+
+def submit(br, res, button=None, extra=None, form=0):
+    f = res.page.forms[form]
+    return drive(br, f["action"], None, "POST", fields_of(f, extra, button))
+
+
+def follow_mail(br, link, creds=None, hops=6):
+    """the person's mail client opens the link in browser br; pages that only ask to go on are gone on (a link or a form without fields)"""
+    res = drive(br, link, creds)
+    for _ in range(hops):
+        if res.kind in ("callback", "error", "login-down", "login-refused") or not res.page:
+            break
+        go = [l for l in res.page.links if re.search(r"click here|proceed|continue", l[1], re.I)]
+        if res.kind == "page" and go:
+            res = drive(br, go[0][0], creds)
+        elif res.kind == "page" and res.page.forms and not [x for x in res.page.forms[0]["inputs"] if x[2] not in ("hidden",)]:
+            res = submit(br, res)
+        else:
+            break
+    return res
+
+
+# ---- people ------------------------------------------------------------------------------------------------------------------
+PWFILE = os.path.join(STATE, "pw.json")      # kept in a private directory, never printed; the same file lets a later command sign the same people in again
+LINKFILE = os.path.join(STATE, "linked.json")
+
+
+def load_state():
+    if os.path.exists(PWFILE):
+        PW.update(json.load(open(PWFILE)))
+
+
+def save_pw():
+    json.dump(PW, open(PWFILE, "w"))
+    os.chmod(PWFILE, 0o600)
+
+
+def remember_linked(alias, up_name, down_name=None):
+    """a person who is linked here: the provider, the name they sign in with at the provider, the account's name here"""
+    cur = [t for t in (json.load(open(LINKFILE)) if os.path.exists(LINKFILE) else []) if not (t[0] == alias and t[2] == (down_name or up_name))]
+    cur.append([alias, up_name, down_name or up_name])
+    json.dump(cur, open(LINKFILE, "w"))
+
+
+def up_group(name):
+    return api("GET", "/group-by-path/" + name, realm=UP)["id"]
+
+
+def up_user(username, email, first="First", last="Last", groups=(), attrs=None):
+    body = {"username": username, "email": email, "firstName": first, "lastName": last, "enabled": True, "emailVerified": True}
+    if attrs:
+        body["attributes"] = {k: [v] for k, v in attrs.items()}
+    api("POST", "/users", body, realm=UP)
+    i = uid(UP, username)
+    PW[username] = secrets.token_hex(12)
+    save_pw()
+    api("PUT", "/users/%s/reset-password" % i, {"type": "password", "temporary": False, "value": PW[username]}, realm=UP)
+    for g in groups:
+        api("PUT", "/users/%s/groups/%s" % (i, up_group(g)), realm=UP)
+    return i
+
+
+def down_user(username, email, first="Existing", last="Account", otp_secret=None):
+    body = {"username": username, "email": email, "firstName": first, "lastName": last, "enabled": True, "emailVerified": True}
+    if otp_secret:
+        body["credentials"] = [{"type": "otp", "userLabel": "device", "secretData": json.dumps({"value": otp_secret}),
+                                "credentialData": json.dumps({"subType": "totp", "digits": 6, "period": 30, "algorithm": "HmacSHA1", "counter": 0})}]
+    api("POST", "/users", body)
+    return uid(REALM, username)
+
+
+def totp(raw, t=None):
+    c = int((t or time.time()) // 30)
+    h = hmac.new(raw.encode(), struct.pack(">Q", c), hashlib.sha1).digest()
+    o = h[-1] & 15
+    return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 10 ** 6)
+
+
+def first_signin(alias, up_name, acr=None):
+    """one sign-in through the provider in a new browser (a person who has never been here, or one who comes back): (browser, result)"""
+    br = Browser()
+    return br, drive(br, start(alias, acr), (up_name, PW[up_name]))
+
+
+def through_mail(br, res, addr, up_name):
+    """a verify-email page: the person's mail is read and its link opened in the same browser. Returns (result after the link, mails that arrived)"""
+    before = len(mails_for(addr))
+    link, n, _ = mail_link(addr, before)
+    if not link:
+        return Result("no-mail"), n - before
+    return follow_mail(br, link, (up_name, PW[up_name])), n - before
+
+
+class Ctx:
+    def __init__(self, arm, alias, kind):
+        self.arm, self.alias, self.kind = arm, alias, kind
+        self.tag = "%s-%s" % (arm.lower(), {"oidc": "o", "saml": "s", "caps": "c"}[kind])
+        self.label = "[%s/%s]" % (arm, kind)
+
+    def n(self, s):
+        return "%s-%s" % (self.tag, s)
+
+    def mail(self, name):
+        return "%s@example.com" % name
+
+    def settle(self, br, res, addr, up_name):
+        """a person who is asked to confirm the address does so by the mailed link; returns the result of getting in"""
+        if res.kind == "verify-email":
+            res, _ = through_mail(br, res, addr, up_name)
+        return res
+
+
+# ---- rows ----------------------------------------------------------------------------------------------------------------------
+def row_a(c):
+    """a new outside person gets a new account in the mapped group; with trustEmail false the address is confirmed by mail, once"""
+    name = c.n("a-new")
+    em = c.mail(name)
+    up_user(name, em, "Newcomer", "Person", groups=["team-a"])
+    n_before, mails_before = user_count(REALM), len(mails_for(em))
+    show("%s a before: %s" % (c.label, name), snapshot(REALM, name))
+    br, res = first_signin(c.alias, name)
+    fact("%s a: the first sign-in of a new person ends at" % c.label, res.brief())
+    show("%s a after the first page: %s" % (c.label, name), snapshot(REALM, name))
+    mails1 = len(mails_for(em)) - mails_before
+    res2, snap2 = res, snapshot(REALM, name)
+    if res.kind == "verify-email":
+        res2, _ = through_mail(br, res, em, name)
+        snap2 = snapshot(REALM, name)
+        fact("%s a: after the mailed link" % c.label, res2.brief())
+        show("%s a after the mailed link: %s" % (c.label, name), snap2)
+    if c.arm == "R" or ARMS[c.arm]["trust"] is False:
+        passfail(c.arm, "%s a: a new person is asked to confirm the address by mail, and one mail is sent (mails: %d)" % (c.label, mails1), res.kind == "verify-email" and mails1 == 1)
+    else:
+        passfail(c.arm, "%s a: a new person gets in at once (trustEmail true)" % c.label, res.kind == "callback")
+    passfail(c.arm, "%s a: the person gets in (callback)" % c.label, res2.kind == "callback")
+    passfail(c.arm, "%s a: a new account with this name and address, linked to this provider only" % c.label,
+             bool(snap2) and snap2["links"] == [c.alias] and snap2["username"] == name and snap2["email"] == em)
+    passfail(c.arm, "%s a: the new account is in the mapped group" % c.label, bool(snap2) and snap2["groups"] == ["/alpha"])
+    passfail(c.arm, "%s a: the address is confirmed afterwards" % c.label, bool(snap2) and snap2["emailVerified"] is True)
+    if snap2 and snap2["links"]:
+        remember_linked(c.alias, name)
+    # controls: the queries the other rows rely on see what exists
+    n_after = user_count(REALM)
+    passfail(c.arm, "%s a control: the count of accounts rose by one (%d to %d)" % (c.label, n_before, n_after), n_after == n_before + 1)
+    passfail(c.arm, "%s a control: the query by address sees the new account" % c.label, users_by_email(REALM, em) == [name])
+    passfail(c.arm, "%s a control: the query for links sees the link and the query for mails sees a mail or none was needed" % c.label,
+             bool(snap2) and snap2["links"] == [c.alias] and (mails1 >= 1 or ARMS[c.arm]["trust"]))
+
+
+def clash_first_page(c, tag, ex_user, ex_email, out_user, out_email, up_attrs=None, otp=None):
+    """an existing account here, an outside person whose name or address belongs to it, the outside person's first sign-in.
+    Returns (browser, result, existing snapshot before, accounts before, mails to the existing address before)"""
+    down_user(ex_user, ex_email, otp_secret=otp)
+    up_user(out_user, out_email, "Outside", "Person", groups=["team-a"], attrs=up_attrs)
+    before = snapshot(REALM, ex_user)
+    n0, m0 = user_count(REALM), len(mails_for(ex_email))
+    show("%s %s before: existing account %s" % (c.label, tag, ex_user), before)
+    br, res = first_signin(c.alias, out_user)
+    return br, res, before, n0, m0
+
+
+def clash(c, tag, label, ex_user, ex_email, out_user, out_email, up_attrs=None, otp=None, absent=(), proof=None):
+    """R: refused with nothing created, linked or mailed. K and F: the page that comes, and what the mail's link does (proof: None, 'same', 'other')"""
+    br, res, before, n0, m0 = clash_first_page(c, tag, ex_user, ex_email, out_user, out_email, up_attrs, otp)
+    time.sleep(2)
+    after = snapshot(REALM, ex_user)
+    n1, m1 = user_count(REALM), len(mails_for(ex_email))
+    if c.arm == "R":
+        say("STATE %s %s the page: %s" % (c.label, tag, res.brief()))
+        show("%s %s after: existing account %s" % (c.label, tag, ex_user), after)
+        passfail("R", "%s %s: %s" % (c.label, tag, label + " (error page that names the existing name or address)"), res.kind == "error" and "already exists" in res.page.text.lower())
+        passfail("R", "%s %s: no mail is sent (%d to %d)" % (c.label, tag, m0, m1), m1 == m0)
+        passfail("R", "%s %s: nothing is linked to the existing account" % (c.label, tag), after["links"] == [])
+        passfail("R", "%s %s: the existing account is unchanged" % (c.label, tag), after == before)
+        passfail("R", "%s %s: no new account (%d to %d) and none under the outside name" % (c.label, tag, n0, n1), n1 == n0 and all(snapshot(REALM, a) is None for a in absent or [out_user]))
+        passfail("R", "%s %s: the person did not get in (no callback)" % (c.label, tag), res.kind != "callback")
+        return None
+    fact("%s %s (%s): the first page is" % (c.label, tag, label), res.brief())
+    if res.kind != "confirm-link":
+        show("%s %s after: existing account %s" % (c.label, tag, ex_user), after)
+        fact("%s %s: accounts %d to %d, mails to the existing address %d to %d, links of the existing account" % (c.label, tag, n0, n1, m0, m1), after["links"] if after else None)
+        return None
+    res2 = submit(br, res, ("submitAction", "linkAccount"))
+    fact("%s %s: after choosing to link, the page is" % (c.label, tag), res2.brief())
+    time.sleep(2)
+    mid = snapshot(REALM, ex_user)
+    fact("%s %s: before any proof, links of the existing account %s, accounts %d to %d, mails to the existing address %d to %d" % (
+        c.label, tag, mid["links"], n0, user_count(REALM), m0, len(mails_for(ex_email))))
+    if proof is None:
+        return br, res2, m0
+    link, n, subject = mail_link(ex_email, m0)
+    fact("%s %s: the mail to the existing address (subject)" % (c.label, tag), subject or "none arrived")
+    if not link:
+        return None
+    if proof == "same":
+        res3 = follow_mail(br, link, (out_user, PW[out_user]))
+        fact("%s %s: the link opened in the same browser leads to" % (c.label, tag), res3.brief())
+    else:
+        other = Browser()
+        res_o = follow_mail(other, link, None)
+        fact("%s %s: the link opened in another browser leads to" % (c.label, tag), res_o.brief())
+        res3 = drive(br, res2.url, (out_user, PW[out_user]))
+        fact("%s %s: afterwards the first browser, asked again, shows" % (c.label, tag), res3.brief())
+    ex_after = snapshot(REALM, ex_user)
+    show("%s %s after the proof: existing account %s" % (c.label, tag, ex_user), ex_after)
+    show("%s %s after the proof: the outside name %s" % (c.label, tag, out_user), snapshot(REALM, out_user))
+    fact("%s %s: after the proof the person is" % (c.label, tag), "signed in (callback)" if res3.kind == "callback" else res3.brief())
+    fact("%s %s: linked to the existing account" % (c.label, tag), "yes" if ex_after and ex_after["links"] else "no")
+    fact("%s %s: accounts with this address" % (c.label, tag), users_by_email(REALM, ex_email))
+    if ex_after and ex_after["links"]:
+        remember_linked(c.alias, out_user, ex_user)
+    return br, res3, m0
+
+
+def row_b(c):
+    """the same address as an existing account (also written with capital letters, by the provider that sends them)"""
+    if c.kind == "caps":
+        out, ex_email = c.n("b-out"), c.mail(c.n("b-same"))
+        clash(c, "b-capitals", "an existing address is refused, although the provider writes it with capital letters", c.n("b-ex"), ex_email, out,
+              ex_email.upper().replace("@EXAMPLE.COM", "@Example.com"),
+              up_attrs={"caps_username": c.n("b-out-name"), "caps_email": ex_email.upper().replace("@EXAMPLE.COM", "@Example.com"), "caps_first": "Out", "caps_last": "Side"},
+              absent=[out, c.n("b-out-name")])
+        return
+    for i, how in ((1, "same"), (2, "other")):
+        if c.arm == "R" and i == 2:
+            break
+        out, ex_email = c.n("b%d-out" % i), c.mail(c.n("b%d-same" % i))
+        clash(c, "b%d" % i, "an existing address is refused", c.n("b%d-ex" % i), ex_email, out, ex_email, proof=how if c.arm != "R" else None)
+
+
+def row_c(c):
+    """the same name as an existing account (and written with capital letters)"""
+    if c.kind == "caps":
+        name = c.n("c-name")
+        clash(c, "c-capitals", "an existing name is refused, although the provider writes it with capital letters", name, c.mail(c.n("c-ex")), c.n("c-out"), c.mail(c.n("c-out-mail")),
+              up_attrs={"caps_username": name.upper(), "caps_email": c.mail(c.n("c-out-mail")), "caps_first": "Out", "caps_last": "Side"}, absent=[c.n("c-out")])
+        return
+    name = c.n("c-name")
+    clash(c, "c", "an existing name is refused", name, c.mail(c.n("c-ex")), name, c.mail(c.n("c-out")), proof="same" if c.arm != "R" else None, absent=[])
+    if c.arm == "R":
+        passfail("R", "%s c control: the existing account with this name is still the only one with it" % c.label, snapshot(REALM, name) is not None and users_by_email(REALM, c.mail(c.n("c-ex"))) == [name])
+
+
+def row_d(c):
+    """an outside name equal to an existing address, and an outside address equal to an existing name"""
+    if c.kind == "caps":
+        return
+    addr = "%s-dname@example.com" % c.tag
+    clash(c, "d1", "a name that is an existing address is refused", c.n("d1-ex"), addr, addr, c.mail(c.n("d1-out-mail")), absent=[addr.lower()])
+    name = "%s-dmail@example.com" % c.tag
+    clash(c, "d2", "an address that is an existing name is refused", name, c.mail(c.n("d2-ex-mail")), c.n("d2-out"), name, absent=[c.n("d2-out")])
+
+
+def row_e(c):
+    """K and F: after a link by mail, a request for level 2: is a code asked, for which account; is the set-up offered where the account has none"""
+    if c.arm == "R" or c.kind == "caps" or not LADDER:
+        return
+    for tag, otp in (("e1", secrets.token_hex(10)), ("e2", None)):
+        out, ex_user, ex_email = c.n(tag + "-out"), c.n(tag + "-ex"), c.mail(c.n(tag + "-same"))
+        r = clash(c, tag, "an existing address, then level 2 (the existing account has %s)" % ("a code app" if otp else "no factor"), ex_user, ex_email, out, ex_email, otp=otp, proof="same")
+        if not (snapshot(REALM, ex_user) or {}).get("links"):
+            fact("%s %s: not linked, nothing further" % (c.label, tag))
+            continue
+        b2, r2 = first_signin(c.alias, out, acr="gold")
+        fact("%s %s: a later sign-in of the linked person that asks for level 2 shows" % (c.label, tag), r2.brief())
+        if r2.kind == "otp-form" and otp:
+            wrong = submit(b2, r2, extra={"otp": "000000"})
+            fact("%s %s: a wrong code" % (c.label, tag), wrong.brief())
+            b3, r3 = first_signin(c.alias, out, acr="gold")
+            ok = submit(b3, r3, extra={"otp": totp(otp)}) if r3.kind == "otp-form" else r3
+            fact("%s %s: the code of the EXISTING account's device is" % (c.label, tag), "accepted (callback)" if ok.kind == "callback" else "not accepted: " + ok.brief())
+        elif r2.kind == "totp-setup":
+            fact("%s %s: the person is offered the set-up of a code app on the existing account" % (c.label, tag), "yes")
+
+
+def row_f(c):
+    """after the first sign-in the provider changes the person's name, first name, last name and address"""
+    if c.kind == "caps":
+        return
+    name = c.n("f-chg")
+    em = c.mail(name)
+    up_user(name, em, "Before", "Name", groups=["team-a"])
+    br, res = first_signin(c.alias, name)
+    c.settle(br, res, em, name)
+    s0 = snapshot(REALM, name)
+    show("%s f after the first sign-in: %s" % (c.label, name), s0)
+    remember_linked(c.alias, name)
+    new_name, new_mail = (name + "-new" if c.kind == "oidc" else name), c.mail(name + "-new")
+    api("PUT", "/users/" + uid(UP, name), {"username": new_name, "email": new_mail, "firstName": "Changed", "lastName": "Surname", "emailVerified": True}, realm=UP)
+    PW[new_name] = PW[name]
+    save_pw()
+    remember_linked(c.alias, new_name, name)
+    br2, res2 = first_signin(c.alias, new_name)
+    fact("%s f: the next sign-in, after the provider changed name, first name, last name and address, ends at" % c.label, res2.brief())
+    if res2.kind == "verify-email":
+        res2, _ = through_mail(br2, res2, new_mail, new_name)
+        fact("%s f: after the mailed link" % c.label, res2.brief())
+    s1 = snapshot(REALM, name)
+    show("%s f after the change: %s" % (c.label, name), s1)
+    changed = sorted(k for k in ("username", "email", "firstName", "lastName") if s1 and s0[k] != s1[k])
+    fact("%s f: what changed here" % c.label, changed or "nothing")
+    fact("%s f: an account under the new name %s, accounts with the new address %s" % (c.label, "exists" if (new_name != name and snapshot(REALM, new_name)) else "does not exist", users_by_email(REALM, new_mail)))
+    if c.arm == "R":
+        passfail("R", "%s f: with IMPORT nothing the person was given at the first sign-in changes (name, first and last name, address)" % c.label, bool(s1) and not changed)
+        passfail("R", "%s f: the person still gets in (callback)" % c.label, res2.kind == "callback")
+        passfail("R", "%s f: no second account for the changed name or address" % c.label, users_by_email(REALM, new_mail) == [] and (new_name == name or snapshot(REALM, new_name) is None))
+    # the provider now sends the address of ANOTHER account here
+    other, other_mail = c.n("f-other"), c.mail(c.n("f-other-mail"))
+    down_user(other, other_mail)
+    n2 = c.n("f-clash")
+    up_user(n2, c.mail(n2), "Before", "Name", groups=["team-a"])
+    b3, r3 = first_signin(c.alias, n2)
+    c.settle(b3, r3, c.mail(n2), n2)
+    t0, o0 = snapshot(REALM, n2), snapshot(REALM, other)
+    api("PUT", "/users/" + uid(UP, n2), {"username": n2, "email": other_mail, "firstName": "Before", "lastName": "Name", "emailVerified": True}, realm=UP)
+    for u in (n2, other):
+        if sessions(REALM, u):
+            api("POST", "/users/%s/logout" % uid(REALM, u))
+    b4, r4 = first_signin(c.alias, n2)
+    fact("%s f: the provider now sends the address of another account here; the sign-in ends at" % c.label, r4.brief())
+    t1, o1 = snapshot(REALM, n2), snapshot(REALM, other)
+    s_self, s_other = sessions(REALM, n2), sessions(REALM, other)
+    show("%s f after: the person %s" % (c.label, n2), t1)
+    show("%s f after: the other account %s" % (c.label, other), o1)
+    fact("%s f: sessions after that sign-in: the person %d, the other account %d" % (c.label, s_self, s_other))
+    if c.arm == "R":
+        passfail("R", "%s f: the person gets in as themself and the other account has no session" % c.label, r4.kind == "callback" and s_self >= 1 and s_other == 0)
+        passfail("R", "%s f: the other account is unchanged" % c.label, o1 == o0)
+        passfail("R", "%s f: the person keeps the earlier address" % c.label, bool(t1) and t1["email"] == t0["email"])
+    # groups follow the provider: a changed group arrives, a removed group goes away
+    g = c.n("f-group")
+    up_user(g, c.mail(g), "Group", "Person", groups=["team-a"])
+    bg, rg = first_signin(c.alias, g)
+    c.settle(bg, rg, c.mail(g), g)
+    gs = [(snapshot(REALM, g) or {}).get("groups")]
+    i = uid(UP, g)
+    api("DELETE", "/users/%s/groups/%s" % (i, up_group("team-a")), realm=UP)
+    api("PUT", "/users/%s/groups/%s" % (i, up_group("team-b")), realm=UP)
+    first_signin(c.alias, g)
+    gs.append((snapshot(REALM, g) or {}).get("groups"))
+    api("DELETE", "/users/%s/groups/%s" % (i, up_group("team-b")), realm=UP)
+    first_signin(c.alias, g)
+    gs.append((snapshot(REALM, g) or {}).get("groups"))
+    fact("%s f: groups here after the first sign-in, after a move to another group at the provider, after removal from every group" % c.label, gs)
+    passfail(c.arm, "%s f: a changed group arrives and a removed group goes away (%s)" % (c.label, gs), gs == [["/alpha"], ["/beta"], []])
+    remember_linked(c.alias, g)
+
+
+ROWS = {"a": row_a, "b": row_b, "c": row_c, "d": row_d, "e": row_e, "f": row_f}
+
+
+def guarded(name, fn, c):
+    global FAILS
+    try:
+        fn(c)
+    except Exception as e:  # a row that cannot run is a failure of the run, not a silent skip
+        say("FAIL  %s row %s crashed: %s: %s" % (c.label, name, type(e).__name__, str(e)[:200]))
+        FAILS += 1
+
+
+# ---- the switch (g) ------------------------------------------------------------------------------------------------------------
+def linked_people():
+    return json.load(open(LINKFILE)) if os.path.exists(LINKFILE) else []
+
+
+def people_still_get_in(arm, label):
+    """everybody who was linked before still gets in, as the same account with the same links, groups and values; no account is added"""
+    people = linked_people()
+    n0 = user_count(REALM)
+    bad, checked = [], 0
+    for alias, up_name, down_name in people:
+        if up_name not in PW:
+            continue
+        i0, s0 = uid(REALM, down_name), snapshot(REALM, down_name)
+        _, res = first_signin(alias, up_name)
+        i1, s1 = uid(REALM, down_name), snapshot(REALM, down_name)
+        checked += 1
+        if res.kind != "callback" or i0 != i1 or s0 != s1 or not s0 or alias not in s0["links"]:
+            bad.append((alias, down_name, res.kind))
+    passfail("R", "%s: %d people who were linked before still get in as the same account (not: %s)" % (label, checked, bad or "none"), checked > 0 and not bad)
+    passfail("R", "%s: no account was added by those sign-ins (%d to %d)" % (label, n0, user_count(REALM)), user_count(REALM) == n0)
+
+
+def providers_hold(expect_flow, label):
+    cur = idps()
+    got = {a: p.get("firstBrokerLoginFlowAlias") for a, p in cur.items()}
+    fact("%s: the first sign-in flow each provider names in Keycloak" % label, got)
+    if expect_flow:
+        passfail("R", "%s: every provider names the chart's flow" % label, got and all(v == FLOW for v in got.values()))
+        passfail("R", "%s: the flow holds exactly idp-review-profile and idp-create-user-if-unique, both REQUIRED (%s)" % (label, flow_state()),
+                 flow_state() == [("idp-create-user-if-unique", "REQUIRED"), ("idp-review-profile", "REQUIRED")])
+    else:
+        passfail("R", "%s: no provider names the chart's flow" % label, got and all(v != FLOW for v in got.values()))
+
+
+def wait_flow_gone(label, secs=360):
+    for _ in range(secs // 5):
+        if flow_state() is None:
+            passfail("R", "%s: the chart's first sign-in flow is gone from Keycloak" % label, True)
+            return
+        time.sleep(5)
+    passfail("R", "%s: the chart's first sign-in flow is gone from Keycloak" % label, False)
+
+
+def g_switched():
+    providers_hold(True, "g after the switch to existingAccounts")
+    people_still_get_in("R", "g after the switch to existingAccounts")
+    c = Ctx("R", "up-oidc", "oidc")
+    # a clash is refused now, by the people who were able to link before
+    clash(c, "g-clash", "an existing address is refused after the switch", c.n("g-ex"), c.mail(c.n("g-same")), c.n("g-out"), c.mail(c.n("g-same")))
+
+
+def g_back():
+    providers_hold(False, "g after the way back")
+    wait_flow_gone("g after the way back")
+    people_still_get_in("R", "g after the way back")
+    c = Ctx("K", "up-oidc", "oidc")
+    br, res, before, n0, m0 = clash_first_page(c, "g-back", c.n("gb-ex"), c.mail(c.n("gb-same")), c.n("gb-out"), c.mail(c.n("gb-same")))
+    passfail("R", "g after the way back: Keycloak's own flow answers a clash again (page: %s)" % res.kind, res.kind == "confirm-link")
+
+
+def g_window(secs):
+    """first sign-ins, one new person and one clash a round, while the provider is switched (a background job of the script); printed as facts, with a verdict at the end"""
+    ex, ex_mail = "gw-existing", "gw-same@example.com"
+    down_user(ex, ex_mail)
+    t_end, rounds, kinds_new, kinds_clash, last_clash = time.time() + secs, 0, {}, {}, []
+    while time.time() < t_end:
+        rounds += 1
+        nm = "gw-new-%d" % rounds
+        up_user(nm, "%s@example.com" % nm, "Window", "Person", groups=["team-a"])
+        cl = "gw-out-%d" % rounds
+        up_user(cl, ex_mail, "Window", "Clash")
+        flow = idps().get("up-oidc", {}).get("firstBrokerLoginFlowAlias")
+        _, r1 = first_signin("up-oidc", nm)
+        _, r2 = first_signin("up-oidc", cl)
+        kinds_new[r1.kind] = kinds_new.get(r1.kind, 0) + 1
+        kinds_clash[r2.kind] = kinds_clash.get(r2.kind, 0) + 1
+        last_clash.append((flow, r2.kind))
+        say("FACT  g window round %d: provider names %r; a new person ends at %s; a clash ends at %s; steps in the flow %s" % (rounds, flow, r1.kind, r2.kind, flow_state()))
+    ex_after = snapshot(REALM, ex)
+    passfail("R", "g window: nothing was ever linked to the existing account during the switch (%d rounds; new persons %s, clashes %s)" % (rounds, kinds_new, kinds_clash), ex_after["links"] == [])
+    passfail("R", "g window: after the provider named the chart's flow every clash ended at an error page (%s)" % [k for f, k in last_clash if f == FLOW][:6],
+             all(k == "error" for f, k in last_clash if f == FLOW) and any(f == FLOW for f, k in last_clash))
+
+
+# ---- setup and waits ------------------------------------------------------------------------------------------------------------
+def upstream_setup():
+    api("POST", "", {"realm": UP, "enabled": True, "editUsernameAllowed": True, "duplicateEmailsAllowed": True, "loginWithEmailAllowed": False,
+                     "attributes": {"frontendUrl": UPSTREAM_URL}}, realm="")
+    prof = api("GET", "/users/profile", realm=UP)
+    prof["unmanagedAttributePolicy"] = "ENABLED"
+    api("PUT", "/users/profile", prof, realm=UP)
+    for g in ("team-a", "team-b"):
+        api("POST", "/groups", {"name": g}, realm=UP)
+    cb_oidc = "%s/realms/%s/broker/up-oidc/endpoint" % (PUBLIC, REALM)
+    grp = {"name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
+           "config": {"claim.name": "groups", "full.path": "false", "id.token.claim": "true", "access.token.claim": "true", "userinfo.claim": "true"}}
+    for cid, redirect, fname in (("downstream-broker", cb_oidc, "up-secret-oidc"), ("caps-broker", "%s/realms/%s/broker/up-caps/endpoint" % (PUBLIC, REALM), "up-secret-caps")):
+        sec = secrets.token_hex(16)
+        open(os.path.join(STATE, fname), "w").write(sec)
+        os.chmod(os.path.join(STATE, fname), 0o600)
+        body = {"clientId": cid, "protocol": "openid-connect", "publicClient": False, "standardFlowEnabled": True, "directAccessGrantsEnabled": False, "secret": sec,
+                "redirectUris": [redirect], "protocolMappers": [grp]}
+        if cid == "caps-broker":
+            body["defaultClientScopes"] = ["basic"]
+            for claim, attr in (("preferred_username", "caps_username"), ("email", "caps_email"), ("given_name", "caps_first"), ("family_name", "caps_last")):
+                body["protocolMappers"].append({"name": claim, "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-attribute-mapper",
+                                                "config": {"user.attribute": attr, "claim.name": claim, "jsonType.label": "String", "id.token.claim": "true",
+                                                           "access.token.claim": "true", "userinfo.claim": "true"}})
+            body["protocolMappers"].append({"name": "email_verified", "protocol": "openid-connect", "protocolMapper": "oidc-hardcoded-claim-mapper",
+                                            "config": {"claim.name": "email_verified", "claim.value": "true", "jsonType.label": "boolean", "id.token.claim": "true",
+                                                       "access.token.claim": "true", "userinfo.claim": "true"}})
+        api("POST", "/clients", body, realm=UP)
+    acs = "%s/realms/%s/broker/up-saml/endpoint" % (PUBLIC, REALM)
+    pm = lambda n, a: {"name": n, "protocol": "saml", "protocolMapper": "saml-user-property-mapper", "config": {"user.attribute": a, "attribute.name": n, "friendly.name": n, "attribute.nameformat": "Basic"}}
+    api("POST", "/clients", {"clientId": "%s/realms/%s" % (PUBLIC, REALM), "protocol": "saml", "enabled": True, "redirectUris": [acs],
+         "attributes": {"saml.server.signature": "true", "saml.assertion.signature": "false", "saml.force.post.binding": "true", "saml.authnstatement": "true",
+                        "saml.signature.algorithm": "RSA_SHA256", "saml.client.signature": "false", "saml_name_id_format": "username",
+                        "saml_assertion_consumer_url_post": acs, "saml_single_logout_service_url_post": acs + "/logout_response"},
+         "protocolMappers": [pm("email", "email"), pm("firstName", "firstName"), pm("lastName", "lastName"),
+                             {"name": "groups", "protocol": "saml", "protocolMapper": "saml-group-membership-mapper",
+                              "config": {"attribute.name": "groups", "friendly.name": "groups", "full.path": "false", "single": "false", "attribute.nameformat": "Basic"}}]}, realm=UP)
+    say("PASS  upstream realm, groups, two OIDC clients and one SAML client created")
+
+
+def idps():
+    return {p["alias"]: p for p in api("GET", "/identity-provider/instances")}
+
+
+def flow_state():
+    fl = [f for f in api("GET", "/authentication/flows") if f["alias"] == FLOW]
+    if not fl:
+        return None
+    return sorted((e.get("providerId"), e.get("requirement")) for e in api("GET", "/authentication/flows/%s/executions" % urllib.parse.quote(FLOW)))
+
+
+def realm_ready():
+    try:
+        return (len(api("GET", "/clients?clientId=%s" % CLIENT)) == 1 and api("GET", "/group-by-path/alpha").get("id") and api("GET", "/group-by-path/beta").get("id")
+                and api("GET", "")["smtpServer"].get("host"))
+    except (RuntimeError, KeyError, AttributeError):
+        return False
+
+
+def await_arm(arm):
+    a = ARMS[arm]
+    want_flow = FLOW if a["refuse"] else None
+    for _ in range(180):
+        try:
+            cur = idps()
+            ok = len(cur) >= 3 and realm_ready()
+            for alias, _k in PROVIDERS:
+                p = cur.get(alias)
+                if not p:
+                    ok = False
+                    continue
+                if str(p.get("trustEmail")).lower() != str(a["trust"]).lower() or p.get("config", {}).get("syncMode") != a["sync"]:
+                    ok = False
+                if a["refuse"] and p.get("firstBrokerLoginFlowAlias") != FLOW:
+                    ok = False
+                if not a["refuse"] and p.get("firstBrokerLoginFlowAlias") in (FLOW,):
+                    ok = False
+            fs = flow_state()
+            if a["refuse"] and fs != [("idp-create-user-if-unique", "REQUIRED"), ("idp-review-profile", "REQUIRED")]:
+                ok = False
+            if not a["refuse"] and want_flow is None and fs is not None and arm != "R":
+                pass
+            if ok:
+                say("PASS  Keycloak holds arm %s: trustEmail %s, syncMode %s, first sign-in flow %s" % (arm, a["trust"], a["sync"], "the chart's, REQUIRED review + create" if a["refuse"] else "Keycloak's own"))
+                return
+        except RuntimeError:
+            pass
+        time.sleep(5)
+    global FAILS
+    say("FAIL  Keycloak did not reach arm %s: providers %s, flow %s" % (arm, {k: (v.get("trustEmail"), v.get("firstBrokerLoginFlowAlias"), v.get("config", {}).get("syncMode")) for k, v in idps().items()}, flow_state()))
+    FAILS += 1
+
+
+def gone():
+    for _ in range(72):
+        if not idps() and flow_state() is None:
+            break
+        time.sleep(5)
+    passfail("R", "uninstall: no provider is left in Keycloak (%s)" % sorted(idps()), not idps())
+    passfail("R", "uninstall: the chart's first sign-in flow is gone from Keycloak", flow_state() is None)
+    passfail("R", "uninstall: the realm itself is still there (the realm's deletion policy keeps it)", api("GET", "")["realm"] == REALM)
+
+
+def main():
+    load_state()
+    cmd = sys.argv[1]
+    if cmd == "upstream-setup":
+        upstream_setup()
+    elif cmd == "await":
+        await_arm(sys.argv[2])
+    elif cmd == "rows":
+        arm = sys.argv[2]
+        want = sys.argv[3:] or list(ROWS)
+        say("== arm %s: trustEmail %s, provider syncMode %s, %s ==" % (arm, ARMS[arm]["trust"], ARMS[arm]["sync"], "existingAccounts: refuse" if ARMS[arm]["refuse"] else "Keycloak's own first broker login"))
+        for alias, kind in PROVIDERS:
+            for r in want:
+                guarded(r, ROWS[r], Ctx(arm, alias, kind))
+    elif cmd == "g-switched":
+        guarded("g", lambda c: g_switched(), Ctx("R", "up-oidc", "oidc"))
+    elif cmd == "g-back":
+        guarded("g", lambda c: g_back(), Ctx("R", "up-oidc", "oidc"))
+    elif cmd == "g-window":
+        guarded("g", lambda c: g_window(int(sys.argv[2])), Ctx("R", "up-oidc", "oidc"))
+    elif cmd == "gone":
+        guarded("gone", lambda c: gone(), Ctx("R", "up-oidc", "oidc"))
+    else:
+        say("unknown command " + cmd)
+        return 2
+    say("SUMMARY fails=%d" % FAILS)
+    return FAILS
+
+
+if __name__ == "__main__":
+    sys.exit(main())
