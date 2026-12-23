@@ -536,7 +536,9 @@ def accountapp(realm, user):
         check(registered is not None and len(ids) == 1 and seen[-1] == "account-page:app-listed", "%s: without a group the person signs in to the account page and sets up the first code app there; it is listed (pages %s)" % (user, seen))
         n = sessions(realm, user)
         try:
-            pg.get_by_test_id("options-toggle").or_(pg.locator("header button[aria-expanded]")).last.click()
+            who = api("GET", "/%s/users/%s" % (realm, uid(realm, user)))
+            # by the name on it: the page has a second, hidden menu button for small screens
+            pg.get_by_role("button", name=re.compile(re.escape("%s %s" % (who["firstName"], who["lastName"])))).first.click()
             pg.get_by_role("menuitem", name=re.compile(r"sign out", re.I)).first.click()
             br.settle()
             time.sleep(3)
