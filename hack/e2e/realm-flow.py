@@ -767,8 +767,9 @@ def cmd_sqlfix(what):
         back = (api("GET", "/clients/" + c["id"]).get("authenticationFlowBindingOverrides") or {}).get("browser")
         say("sqlfix: client sql-old bound to the flow sql-old-flow; Keycloak reads the binding back as %s" % ( "the same flow" if back == old else "something else: %s" % back))
     elif what == "unbind":
-        c = api("GET", "/clients?clientId=sql-old")[0]; c["authenticationFlowBindingOverrides"] = {}; api("PUT", "/clients/" + c["id"], c)
-        say("sqlfix: client sql-old unbound")
+        c = api("GET", "/clients?clientId=sql-old")[0]; c["authenticationFlowBindingOverrides"] = {"browser": ""}; api("PUT", "/clients/" + c["id"], c)     # an empty value removes the binding; an empty map changes nothing
+        back = (api("GET", "/clients/" + c["id"]).get("authenticationFlowBindingOverrides") or {}).get("browser")
+        say("sqlfix: client sql-old unbound; Keycloak reads %s" % ("no binding" if not back else "a binding still"))
 
 
 def main():
