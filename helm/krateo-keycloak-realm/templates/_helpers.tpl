@@ -997,6 +997,21 @@ realm.passwordPolicy, in a fixed order, and fails the render for a combination t
 {{- $r := (include "kr.values" . | fromYaml).realm -}}
 {{- $pp := $r.passwordPolicy | default dict -}}
 {{- $bf := $r.bruteForce | default dict -}}
+{{- /* realm.bruteForce.preset: a named set of values that the explicit keys override. An explicit enabled: false wins and the preset then contributes nothing. */ -}}
+{{- $preset := toString ($bf.preset | default "") -}}
+{{- if $preset -}}
+{{- $presets := dict "standard" (dict "enabled" true "failureFactor" 10 "waitIncrementSeconds" 300 "maxFailureWaitSeconds" 900 "permanentLockout" false) -}}
+{{- if not (hasKey $presets $preset) -}}{{- fail (printf "realm.bruteForce.preset: %q is not a known preset (known: %s)" $preset (keys $presets | sortAlpha | join ", ")) -}}{{- end -}}
+{{- $merged := dict -}}
+{{- if not (eq (toString (get $bf "enabled")) "false") -}}
+{{- range $k, $v := (get $presets $preset) -}}{{- $_ := set $merged $k $v -}}{{- end -}}
+{{- end -}}
+{{- range $k, $v := $bf -}}
+{{- if and (ne $k "preset") (not (kindIs "invalid" $v)) (ne (toString $v) "0") -}}{{- $_ := set $merged $k $v -}}{{- end -}}
+{{- end -}}
+{{- if hasKey $bf "enabled" -}}{{- if not (kindIs "invalid" $bf.enabled) -}}{{- $_ := set $merged "enabled" $bf.enabled -}}{{- end -}}{{- end -}}
+{{- $bf = $merged -}}
+{{- end -}}
 {{- $out := dict -}}
 {{- $parts := list -}}
 {{- $names := dict "minLength" "length" "upperCase" "upperCase" "lowerCase" "lowerCase" "digits" "digits" "specialChars" "specialChars" -}}
