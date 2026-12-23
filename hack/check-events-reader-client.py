@@ -31,7 +31,7 @@ EXPECTED_TYPES = sorted(
 # The types the DEFAULT realm stores, plus the ones the reader needs: what a realm that runs the reader sets.
 DEFAULT_TYPES = yaml.safe_load(open(CHART / "values.yaml"))["realm"]["events"]["types"]
 TYPES = sorted(set(DEFAULT_TYPES) | set(EXPECTED_TYPES))
-WITH_TYPES = ["--set-json", "realm.events.types=" + json.dumps(TYPES)]
+WITH_TYPES = []  # the default list is enough
 work = Path(tempfile.mkdtemp(prefix="eventsreader-"))
 dst = work / "c"
 shutil.copytree(CHART, dst)
@@ -111,14 +111,15 @@ try:
         print("(d) []: no scope CR, no scope Configuration, the client still renders")
 
     on = ["--set", "eventsReaderClient.enabled=true"] + WITH_TYPES
-    # The default realm stores every type but the failures of a sign-in through an outside provider: with the reader on, the
-    # render names them. (Whether the default list grows is decided where the defaults are.)
-    rc, _, err = render(["--set", "eventsReaderClient.enabled=true"])
+    # The default realm stores every type the reader writes records for.
     lacking = sorted(set(EXPECTED_TYPES) - set(DEFAULT_TYPES))
-    if rc == 0 or not all(t in err for t in lacking):
-        errors.append(f"(e0) the default list lacks {lacking}: want a refusal naming every one: rc={rc} {err.strip()[:300]}")
+    rc, _, err = render(["--set", "eventsReaderClient.enabled=true"])
+    if lacking or rc:
+        errors.append(f"(e0) the default realm lacks {lacking}: rc={rc} {err.strip()[:300]}")
     else:
-        print(f"(e0) the default realm lacks {len(lacking)} of the reader's {len(EXPECTED_TYPES)} types and the render is refused naming them")
+        print(f"(e0) the default realm stores all {len(EXPECTED_TYPES)} types the reader writes records for")
+    for t in ("IDENTITY_PROVIDER_LOGIN_ERROR", "IDENTITY_PROVIDER_FIRST_LOGIN_ERROR", "IDENTITY_PROVIDER_POST_LOGIN_ERROR", "IDENTITY_PROVIDER_RESPONSE_ERROR"):
+        refused(f"(e0b) a realm without {t}", on + ["--set-json", "realm.events.types=" + json.dumps([x for x in EXPECTED_TYPES if x != t])], t)
     # the chart's own list is the reader's
     only = [t for t in EXPECTED_TYPES]
     refused("(e1) a realm without one type", on + ["--set-json", "realm.events.types=" + json.dumps([t for t in only if t != "LOGIN_ERROR"])], "LOGIN_ERROR")

@@ -172,6 +172,12 @@ realm:
       - UPDATE_PROFILE_ERROR
       - UPDATE_EMAIL
       - UPDATE_EMAIL_ERROR
+      # The failures of a sign-in through an outside identity provider (a refused first sign-in, for one): the only event of such an
+      # attempt. Failures only; their successes are written beside the LOGIN.
+      - IDENTITY_PROVIDER_LOGIN_ERROR
+      - IDENTITY_PROVIDER_FIRST_LOGIN_ERROR
+      - IDENTITY_PROVIDER_POST_LOGIN_ERROR
+      - IDENTITY_PROVIDER_RESPONSE_ERROR
     listeners:
       - jboss-logging
   # Admin events: what administrators and service accounts change through the Admin API (e.g. a
