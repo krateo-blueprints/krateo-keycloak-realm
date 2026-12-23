@@ -244,11 +244,17 @@ KCVER=$(curl -fsS -H "Authorization: Bearer $(admin_token)" "$LOCAL/admin/server
 echo "Keycloak server version: $KCVER" | tee -a $OUT/versions.txt
 CHARTTGZ=$WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz
 mkdir -p $WK/state && chmod 700 $WK/state
+# The event types the realm saves are declared in the release's values (realm.events.types): the chart's own list and what the suite reads.
+# A list in values replaces the chart's list, so the defaults are taken from the chart itself.
+EVENT_TYPES_EXTRA="IDENTITY_PROVIDER_FIRST_LOGIN_ERROR IDENTITY_PROVIDER_LOGIN_ERROR IDENTITY_PROVIDER_LINK_ACCOUNT_ERROR IDENTITY_PROVIDER_POST_LOGIN_ERROR IDENTITY_PROVIDER_RESPONSE_ERROR"
+EVENT_TYPES=$( { hm show values $CHARTTGZ | awk '/^  events:/{e=1;next} e&&/^    types:/{t=1;next} t&&/^      - /{print $2;next} t&&/^ *#/{next} t{exit}'; printf '%s\n' $EVENT_TYPES_EXTRA; } | sort -u )
+EVENT_TYPES_CSV=$(printf '%s' "$EVENT_TYPES" | paste -sd, -)
+[ "$(printf '%s\n' "$EVENT_TYPES" | wc -l)" -gt 6 ] && pass "event types declared: $(printf '%s\n' "$EVENT_TYPES" | wc -l)" || { fail "event types: the chart's defaults were not read ($EVENT_TYPES_CSV)"; exit 1; }
 kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.client-id}' | base64 -d > $WK/boot-id
 kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.client-secret}' | base64 -d > $WK/boot-secret
 chmod 600 $WK/boot-id $WK/boot-secret
 pyenv() { # the scenario script's environment, then its arguments
-  env LOCAL=$LOCAL PUBLIC=$KC_PUBLIC_URL UPSTREAM_URL=$UPSTREAM_URL MAIL=http://127.0.0.1:$KC_PORT_MAIL STATE=$WK/state CALLBACK=$CALLBACK REALM=$REALM LADDER=$LADDER KCVER=$KCVER \
+  env LOCAL=$LOCAL PUBLIC=$KC_PUBLIC_URL UPSTREAM_URL=$UPSTREAM_URL MAIL=http://127.0.0.1:$KC_PORT_MAIL EVENT_TYPES=$EVENT_TYPES_CSV STATE=$WK/state CALLBACK=$CALLBACK REALM=$REALM LADDER=$LADDER KCVER=$KCVER \
     BOOT_ID_FILE=$WK/boot-id BOOT_SECRET_FILE=$WK/boot-secret PAGES=$OUT/pages python3 -I -u "$HERE/existing-accounts.py" "$@"
 }
 count_out() { # count_out LABEL: print what a scenario command printed, count its FAIL lines, a missing SUMMARY line is a failure
@@ -296,6 +302,9 @@ realm:
     ssl: "false"
   attributes:
     acr.loa.map: '{"silver":1,"gold":2}'
+  events:
+    types:
+$(printf '      - %s\n' $EVENT_TYPES)
 configuration:
   name: keycloak-admin
 oidcConfig:
@@ -445,6 +454,18 @@ all_ready() { # all_ready LABEL
   until_cmd 240 5 live_ready && pass "$1: every object of the release is Ready ($(hm get manifest ea -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq '[.items[] | select(.kind | endswith("Configuration") | not)] | length') objects)" \
     || { fail "$1: not Ready: $(not_ready_names | tr '\n' ' ')"; }
 }
+events_stable() { # a new pass of the realm controller finds the realm as declared: no update of the realm, the event types still held
+  local d u0 p0 u1 p1 t=0 up='External resource is up to date' upd='Successfully requested update of external resource'
+  d=$(kc -n $NS get deploy -o name 2>/dev/null | grep -E -- '-realm-controller$' | head -1)
+  [ -n "$d" ] || { fail "events: the realm controller deployment was not found"; return; }
+  cnt() { kc -n $NS logs $d --tail=-1 2>/dev/null | grep -F '"kind":"KeycloakRealm"' | grep -cF -- "$1" || true; }
+  p0=$(cnt "$up"); u0=$(cnt "$upd")
+  until [ "$(cnt "$up")" -gt "$p0" ] || [ $t -ge 330 ]; do sleep 10; t=$((t+10)); done
+  p1=$(cnt "$up"); u1=$(cnt "$upd")
+  [ "$p1" -gt "$p0" ] && pass "events: the realm controller passed again ('$up' $p0 -> $p1, $t s)" || fail "events: no new pass of the realm controller within $t s"
+  [ "$u1" = "$u0" ] && pass "events: no update of the realm in that pass ($u0 -> $u1)" || fail "events: the realm controller updated the realm ($u0 -> $u1 update lines)"
+  run_py events-held events-held
+}
 arm() { # arm LABEL ARM [back]: helm install or upgrade to the arm's values, everything Ready, Keycloak holds it
   local label=$1 a=$2 back=${3:-}
   mkvalues $a $back > $WK/vals-$label.yaml
@@ -457,6 +478,8 @@ arm() { # arm LABEL ARM [back]: helm install or upgrade to the arm's values, eve
 step "arm K: Keycloak's own first broker login, trustEmail true"
 arm K K
 run_py rows-K rows K
+step "the event types stay: one more pass of the realm controller does not change them"
+events_stable
 step "arm F: the same with trustEmail false"
 arm F F
 run_py rows-F rows F

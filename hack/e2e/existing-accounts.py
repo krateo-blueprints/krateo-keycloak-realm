@@ -484,17 +484,37 @@ def through_mail(br, res, addr, up_name, before=0):
 ERROR_TYPES = []
 
 
+def events_held(wait=180):
+    """the event types the suite needs (EVENT_TYPES, comma separated; the refusal type when unset) and those of them Keycloak does not hold, polled for up to WAIT seconds"""
+    want = [t for t in E.get("EVENT_TYPES", "IDENTITY_PROVIDER_FIRST_LOGIN_ERROR").split(",") if t]
+    missing = want
+    for _ in range(max(1, wait // 5)):
+        cfg = api("GET", "/events/config")
+        held = set(cfg.get("enabledEventTypes") or [])
+        missing = [t for t in want if t not in held] if cfg.get("eventsEnabled") else want
+        if not missing:
+            break
+        time.sleep(5)
+    return want, missing
+
+
 def events_on():
-    """the realm saves its events, all types (a test fixture setting made through the admin API; the chart does not render it)"""
+    """the types the suite reads are declared in the release's values (realm.events.types) and Keycloak holds them; nothing is written here, the realm controller owns the setting"""
+    global FAILS
     req = urllib.request.Request(ADMIN_URL + "/admin/serverinfo", headers={"Authorization": "Bearer " + token(ADMIN_URL)})
     info = json.load(urlopen(req, timeout=30))
     types = (info.get("enums") or {}).get("eventType") or []
     ERROR_TYPES[:] = [t for t in types if t.endswith("_ERROR")]
-    cfg = api("GET", "/events/config")
-    cfg["eventsEnabled"] = True
-    if types:
-        cfg["enabledEventTypes"] = types
-    api("PUT", "/events/config", cfg)
+    want, missing = events_held()
+    if missing:
+        say("FAIL  the event types the suite needs are not all held by Keycloak (needed %d, missing %s)" % (len(want), missing))
+        FAILS += 1
+
+
+def events_stay():
+    """after more passes of the realm controller the types are still held (the controller does not put another list back)"""
+    want, missing = events_held(wait=0)
+    passfail("R", "the event types declared in the release's values are held (%d declared, missing %s)" % (len(want), missing), not missing)
 
 
 def refusal_events():
@@ -1328,6 +1348,8 @@ def main():
                 if arm == "P" and kind == "caps":
                     continue
                 guarded(r, ROWS[r], Ctx(arm, alias, kind))
+    elif cmd == "events-held":
+        events_stay()
     elif cmd == "g-switched":
         guarded("g", lambda c: g_switched(), Ctx("R", "up-oidc", "oidc"))
     elif cmd == "g-back":
