@@ -403,6 +403,12 @@ roll "2. this tree, switches 1 and 2 in one step" true true false oidc
 [ "$(oidc_methods)" = "pwd,otp" ] && pass "OIDCConfig secondFactor methods: $(oidc_methods) (no key while keys are off)" || fail "OIDCConfig methods: $(oidc_methods)"
 [ "$(step_up_field)" = "${STEPUP:-absent}" ] && pass "OIDCConfig secondFactor.stepUp: $(step_up_field)" || fail "OIDCConfig secondFactor.stepUp: $(step_up_field)"
 py session check 2>&1 | tee -a $OUT/session.log | grep -E '^(PASS|FAIL|INFO)'; FAILS=$((FAILS + $(grep -c '^FAIL' $OUT/session.log)))
+# switch 3 puts a block into a flow in use: it is refused where the provider cannot hold a sub-flow back until it is complete
+if kc get crd keycloakauthenticationexecutions.keycloak.ogen.krateo.io -o json | jq -e '[.spec.versions[]|select(.served)|(.schema.openAPIV3Schema.properties.spec.properties // {})|has("waitFor")]|any' >/dev/null; then
+  echo "INFO  keycloak-config-kog $KOGV serves waitFor on a sub-flow"
+elif rel upgrade true true true; then fail "switch 3 was rendered although the CRD has no waitFor"
+elif grep -q 'CRD has no `waitFor` field' $WK/rel.log; then pass "switch 3 is refused by the render where the provider has no waitFor on a sub-flow"
+else fail "switch 3 refused with another message: $(tail -3 $WK/rel.log | cut -c1-300)"; fi
 if [ -n "$STEPUP" ]; then
   STEPUP=Require; roll "3. stepUp Require" true true false oidc
   [ "$(step_up_field)" = Require ] && pass "OIDCConfig secondFactor.stepUp: Require" || fail "OIDCConfig secondFactor.stepUp: $(step_up_field)"

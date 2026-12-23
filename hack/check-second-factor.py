@@ -140,6 +140,12 @@ def check(ds):
                     errors.append(f"{f}: reference max age {c['default.reference.maxAge']}, expected the longest session (36000)")
                 if c["default.reference.value"] not in ("pwd", "otp", "pop", "upstream_mfa"):
                     errors.append(f"{f}: reference value {c['default.reference.value']}")
+    # (3b) the block stays DISABLED until its own steps are there; no other sub-flow waits
+    for x in ds:
+        if x["kind"] == "KeycloakAuthenticationExecution":
+            want = tree(ds, x["spec"]["alias"]) if x["spec"].get("subFlow") and x["spec"]["alias"].endswith("-block") else None
+            if x["spec"].get("waitFor") != want:
+                errors.append(f"{x['metadata']['name']}: waitFor {x['spec'].get('waitFor')}, want {want}")
     # (4) bindings: ONE browser binding for the realm, one directGrant; waitFor of every binding equals the rendered tree
     rb = byk["KeycloakRealmFlowBinding"]
     if sorted((x["spec"]["type"], x["spec"]["flowAlias"]) for x in rb) != [("browser", F), ("directGrant", "krateo-second-factor-direct")]:
@@ -348,6 +354,7 @@ def main():
         if not caught:
             errors.append(f"self-test: {label} was not detected")
     mutant("a REQUIRED block", "templates/_helpers.tpl", '"sub" $b "req" "CONDITIONAL"', '"sub" $b "req" "REQUIRED"')
+    mutant("a block that does not wait for its steps", "templates/_helpers.tpl", '{{- $_ := set (first $s) "waitFor"', '{{- $_ := set (first $s) "ignored"')
     mutant("a wrong waitFor on the direct grant binding", "templates/secondfactor.yaml", '(dict "steps" $dg)', '(dict "steps" (list))')
     mutant("a second browser binding", "templates/secondfactor.yaml", "  type: directGrant\n", "  type: browser\n")
     mutant("no amr mapper", "templates/_helpers.tpl", '{{- include "kr.amrMapper" . | nindent 2 }}', "")

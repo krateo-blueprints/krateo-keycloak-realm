@@ -388,5 +388,41 @@ C=$(gcall GET /clients); [ "$C" = 403 ] && pass "control: list clients (needs vi
 C=$(gcall POST /clients -d '{"clientId":"x"}'); [ "$C" = 403 ] && pass "control: create a client (needs manage-clients) -> 403" || fail "control: create a client -> $C, want 403"
 C=$(curl -sS -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $GT" -H 'Content-Type: application/json' "$LOCAL/admin/realms/$GREALM" -d '{"displayName":"x"}'); [ "$C" = 403 ] && pass "control: change the realm (needs manage-realm) -> 403" || fail "control: change the realm -> $C, want 403"
 
+step "hack/admin-roles.sql: nobody but the programs holds an administration role; each kind given by hand is counted"
+ar() { # ar WHAT: one number of the query, for the realm main and the group ops
+  kc -n keycloak-system exec -i deploy/keycloak-postgres -- psql -X -qAt -v ON_ERROR_STOP=1 -U keycloak -d keycloak -v realm=$REALM -v group=ops \
+    < "$ROOT/hack/admin-roles.sql" 2>> $WK/ar.log | awk -F'|' -v w="$1" '$2 == w {print $3}'
+}
+is() { # is WHAT WANT TEXT
+  local got; got=$(ar "$1"); [ "$got" = "$2" ] && pass "admin roles: $3 ($1 $got)" || { fail "admin roles: $3: $1 is '$got', want $2"; tail -3 $WK/ar.log; }
+}
+code() { api "$@" -o /dev/null -w '%{http_code}'; }
+is group_exists 0 "the group isn't there yet"
+code POST /groups -d '{"name":"ops"}' >/dev/null; code POST /users -d '{"username":"pat","enabled":true}' >/dev/null
+OPS=$(api GET '/groups?search=ops&exact=true' | jq -r '.[0].id'); PAT=$(api GET '/users?username=pat&exact=true' | jq -r '.[0].id')
+RM=$(api GET '/clients?clientId=realm-management' | jq -r '.[0].id')
+VU=$(api GET /clients/$RM/roles/view-users | jq -c '[{id, name}]')
+is group_exists 1 "the group is found"
+is group_admin_roles 0 "a new group holds none"; is groups_with_role 0 "no group holds one"; is people_with_role 0 "no person holds one"
+is programs_with_role 1 "identity-lifecycle's service account is seen, and only as a program"
+is default_role 0 "the default role holds none"; is fine_grained 0 "fine-grained admin permissions are off"
+C=$(code POST /groups/$OPS/role-mappings/clients/$RM -d "$VU"); [ "$C" = 204 ] || fail "role to the group -> $C"
+is group_admin_roles 1 "a role given to the group by hand is counted"; is groups_with_role 1 "and the group with it"; is people_with_role 0 "but no person"
+C=$(code DELETE /groups/$OPS/role-mappings/clients/$RM -d "$VU"); [ "$C" = 204 ] || fail "role from the group -> $C"
+is group_admin_roles 0 "taken away again"
+# a role inside a role inside a role, given to a person
+for n in inner outer; do C=$(code POST /roles -d "{\"name\":\"$n\"}"); [ "$C" = 201 ] || fail "role $n -> $C"; done
+C=$(code POST /roles/inner/composites -d "$VU"); [ "$C" = 204 ] || fail "inner -> $C"
+C=$(code POST /roles/outer/composites -d "$(api GET /roles/inner | jq -c '[{id, name}]')"); [ "$C" = 204 ] || fail "outer -> $C"
+C=$(code POST /users/$PAT/role-mappings/realm -d "$(api GET /roles/outer | jq -c '[{id, name}]')"); [ "$C" = 204 ] || fail "outer to the person -> $C"
+is people_with_role 1 "a role two levels down, given to a person by hand, is counted"; is programs_with_role 1 "the programs stay the same"
+C=$(code POST /roles/default-roles-$REALM/composites -d "$VU"); [ "$C" = 204 ] || fail "default role -> $C"
+is default_role 1 "a role inside the default role is counted"
+C=$(code PUT "" -d '{"adminPermissionsEnabled":true}'); [ "$C" = 204 ] || fail "fine-grained on -> $C"
+is fine_grained 1 "fine-grained admin permissions switched on are seen"
+M=$(ar master_people)
+C=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $(admin_token)" -H 'Content-Type: application/json' "$LOCAL/admin/realms/master/users" -d '{"username":"extra","enabled":true}')
+[ "$C" = 201 ] && is master_people $((M + 1)) "one more person in master is one more" || fail "person in master -> $C"
+
 echo; echo "SUMMARY fails=$FAILS keycloak=$KCVER kog=$KOGV"
 exit $FAILS

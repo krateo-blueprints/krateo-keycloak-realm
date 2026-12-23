@@ -1618,6 +1618,11 @@ spec:
   {{- end }}
   requirement: {{ $st.req }}
   priority: {{ $st.prio }}
+  {{- with $st.waitFor }}
+  waitFor:
+    executions: {{ int .executions }}
+    configured: {{ int .configured }}
+  {{- end }}
   {{- if $st.config }}
   configAlias: {{ printf "%s-%s" .p $st.n | quote }}
   config:
@@ -1725,6 +1730,8 @@ Args: v, flow, t, prio, age, extra (a list of {n, provider, config}: more REQUIR
 {{- end -}}
 {{- $s = concat $s (include "kr.lvHaveSetup" (dict "flow" $b "t" (printf "%s-b" .t) "age" .age) | fromJsonArray) -}}
 {{- range $st := $s -}}{{- $_ := set $st "del" true -}}{{- end -}}
+{{- /* the block goes into a flow people sign in through: it stays DISABLED until its own steps are all there (half-built it would refuse the members) */ -}}
+{{- $_ := set (first $s) "waitFor" (include "kr.lvWaitFor" (dict "steps" (rest $s)) | fromJson) -}}
 {{- $s | toJson -}}
 {{- end -}}
 
@@ -1795,6 +1802,17 @@ secondFactor:
 {{- end -}}
 {{- end -}}
 {{- if $sf.enabled -}}
+{{- /* waitFor on a sub-flow: without the field the API server would drop it silently and the block would be on while it is half-built (same lookup pattern). */ -}}
+{{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakauthenticationexecutions.%s" $v.resourceGroup) -}}
+{{- if $crd -}}
+{{- range $ver := $crd.spec.versions -}}
+{{- if and $ver.served (eq $ver.name "v1") -}}
+{{- if not (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" (dict) $ver) "waitFor") -}}
+{{- fail "secondFactor.enabled: the cluster's KeycloakAuthenticationExecution CRD has no `waitFor` field, so the members of the groups could be refused while the block is being written. Install keycloak-config-kog >= 0.31.0 first (secondFactor.amr and secondFactor.oidcConfig do not need it)" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if not (and $sf.amr.enabled $sf.oidcConfig.enabled) -}}{{- fail "secondFactor.enabled needs secondFactor.amr.enabled and secondFactor.oidcConfig.enabled first (roll them one after the other: references, then the block authn reads, then the second factor itself)" -}}{{- end -}}
 {{- if not $sf.groups -}}{{- fail "secondFactor.enabled needs secondFactor.groups: the names of the groups (declared in groups[]) whose members give a second factor at every sign-in" -}}{{- end -}}
 {{- if not (and (kindIs "bool" $v.resetCredentials.disableOtpReset) $v.resetCredentials.disableOtpReset (kindIs "bool" $v.resetCredentials.forceLogin) $v.resetCredentials.forceLogin) -}}

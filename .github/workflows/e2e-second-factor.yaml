@@ -13,8 +13,8 @@ on:
   workflow_dispatch:
     inputs:
       kog_version:
-        description: "keycloak-config-kog chart version (serves waitFor on both flow binding kinds)"
-        default: "0.30.0"
+        description: "keycloak-config-kog chart version for both runs; empty: each run's own"
+        default: ""
       authn_version:
         description: "authn and authn-crds chart version that serves spec.secondFactor on the OIDCConfig"
         default: "0.83.0"
@@ -33,10 +33,13 @@ jobs:
           - name: three switches
             base: ""
             kog_base: ""
+            # secondFactor.enabled needs waitFor on a sub-flow (keycloak-config-kog 0.31.0)
+            kog: "0.31.0"
           # a realm that already has realmFlow: keycloak-config-kog first, then this chart with switches 1 and 2 in one step, and the way back
           - name: from 0.25.0 in one step
             base: "0.25.0"
             kog_base: "0.28.0"
+            kog: "0.30.0"
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,7 +57,8 @@ jobs:
         timeout-minutes: 60
         env:
           OUT: ${{ runner.temp }}/out
-          KOG_VERSION: ${{ inputs.kog_version || '0.30.0' }}
+          KOG_VERSION: ${{ inputs.kog_version || matrix.kog }}
+          KOG_REF: ${{ matrix.kog == '0.31.0' && 'bb35aadf687f7af8073668dc8d9d930cea4eecba' || '' }}
           BASE_CHART: ${{ matrix.base }}
           KOG_BASE: ${{ matrix.kog_base }}
           OASGEN_VERSION: "1.18.0"
