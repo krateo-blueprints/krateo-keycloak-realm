@@ -40,6 +40,9 @@ jobs:
           - name: from 0.25.0 in one step
             base: "0.25.0"
             kog_base: "0.28.0"
+            # the way back of the provider: 0.28.0 cannot follow 0.31.0 (status fields can only be appended), 0.28.1 can; from its commit until it is published
+            kog_back: "0.28.1"
+            kog_back_ref: "1dd45e0ad8491e9fcdb2d108bec20b6570a85fee"
             kog: "0.31.0"
     timeout-minutes: 90
     steps:
@@ -61,6 +64,8 @@ jobs:
           KOG_VERSION: ${{ inputs.kog_version || matrix.kog }}
           BASE_CHART: ${{ matrix.base }}
           KOG_BASE: ${{ matrix.kog_base }}
+          KOG_BACK: ${{ matrix.kog_back }}
+          KOG_BACK_REF: ${{ matrix.kog_back_ref }}
           OASGEN_VERSION: "1.18.0"
           AUTHN_VERSION: ${{ inputs.authn_version || '0.88.0' }}
           SNOWPLOW_VERSION: "1.12.96"

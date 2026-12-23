@@ -92,6 +92,14 @@ fi
 # KOG_BASE: the published version installed FIRST; the one above then replaces it in place, before the realm chart is upgraded and while sign-ins run.
 KOG_BASE=${KOG_BASE:-}; KOG_FIRST=${KOG_BASE:-$KOGV}
 [ -n "$KOG_BASE" ] && pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOG_BASE
+# KOG_BACK: the version to go back to at the end (status fields can only be appended, so it is not always KOG_BASE); KOG_BACK_REF packages it from a commit
+KOG_BACK=${KOG_BACK:-$KOG_BASE}
+if [ -n "${KOG_BACK_REF:-}" ]; then
+  git clone -q https://github.com/krateo-blueprints/keycloak-provider-kog.git $WK/kogback && git -C $WK/kogback checkout -q "$KOG_BACK_REF" || { fail "KOG_BACK_REF $KOG_BACK_REF"; exit 1; }
+  sed -i.bak "s/CHART_VERSION/$KOG_BACK/g" $WK/kogback/helm/keycloak-config-kog/Chart.yaml && rm -f $WK/kogback/helm/keycloak-config-kog/Chart.yaml.bak
+  hm package $WK/kogback/helm/keycloak-config-kog -d $WK/pull >/dev/null && echo "keycloak-config-kog $KOG_BACK from $KOG_BACK_REF" | tee -a $OUT/versions.txt
+elif [ -n "$KOG_BACK" ] && [ "$KOG_BACK" != "$KOG_BASE" ]; then pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOG_BACK
+fi
 # This chart (the working tree), packaged from a COPY so the CHART_VERSION placeholder is stamped without touching the tree.
 cp -R "$CHART" $WK/realm-src
 sed -i.bak "s/CHART_VERSION/0.0.0-ci/g" $WK/realm-src/Chart.yaml && rm -f $WK/realm-src/Chart.yaml.bak
@@ -465,12 +473,12 @@ CH=$BASETGZ OLD=1; roll "4. back to realm chart $BASE_CHART" false false false o
 [ -z "$(oidc_methods)" ] && pass "OIDCConfig has no secondFactor block again" || fail "OIDCConfig methods after going back: $(oidc_methods)"
 want_state "realm_browser_flow=krateo-realm-levels portal_flow=krateo-portal-stepup-levels" && pass "the flows are the same as before" || fail "state after going back: $(state)"
 if [ -n "$KOG_BASE" ]; then
-  step "5. keycloak-config-kog $KOGV -> $KOG_BASE in place"
+  step "5. keycloak-config-kog $KOGV -> $KOG_BACK in place"
   signins_start kog-back
   IDS=$(kc get keycloakauthenticationexecutions.keycloak.ogen.krateo.io -A -o json | jq -S '[.items[]|{n:(.metadata.namespace+"/"+.metadata.name),u:.metadata.uid,i:.status.id}]|sort_by(.n)')
-  (cd $WK/pull && hm upgrade keycloak-config-kog ./keycloak-config-kog-$KOG_BASE.tgz -n $NS \
+  (cd $WK/pull && hm upgrade keycloak-config-kog ./keycloak-config-kog-$KOG_BACK.tgz -n $NS \
     --set keycloak.baseUrl=$KC_URL --set auth.bootstrap.enabled=true --set auth.bootstrap.namespace=keycloak-system) > $WK/k3.log 2>&1 \
-    && pass "keycloak-config-kog back at $KOG_BASE in place" || { fail "KOG back"; tail -20 $WK/k3.log; exit 1; }
+    && pass "keycloak-config-kog back at $KOG_BACK in place" || { fail "KOG back"; tail -20 $WK/k3.log; exit 1; }
   sleep 60
   waitfor 60 kc -n $NS wait --for=condition=Ready restdefinition --all --timeout=5s && settle && pass "every RestDefinition and every object of the release is Ready after it" || { fail "not Ready after going back"; exit 1; }
   signins_end kog-back "the provider goes back"
@@ -481,7 +489,7 @@ if [ -n "$KOG_BASE" ]; then
   want_state "realm_browser_flow=krateo-realm-levels portal_flow=krateo-portal-stepup-levels" && pass "it changes no flow" || fail "going back changed a flow: $(state)"
   cmp_steps back && pass "step settings: nothing differs" || fail "step settings: something differs after going back"
   srows off after
-  echo "INFO  waitFor served by $KOG_BASE: $(kc get crd keycloakauthenticationexecutions.keycloak.ogen.krateo.io -o json | jq '[.spec.versions[]|select(.served)|(.schema.openAPIV3Schema.properties.spec.properties // {})|has("waitFor")]|any')"
+  echo "INFO  waitFor served by $KOG_BACK: $(kc get crd keycloakauthenticationexecutions.keycloak.ogen.krateo.io -o json | jq '[.spec.versions[]|select(.served)|(.schema.openAPIV3Schema.properties.spec.properties // {})|has("waitFor")]|any')"
 fi
 echo; echo "== done FAILS=$FAILS $(now) =="
 exit $FAILS
