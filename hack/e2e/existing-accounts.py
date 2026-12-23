@@ -49,7 +49,7 @@ def urlopen(req, data=None, timeout=30):
 FLOW = "first-sign-in-new-account"
 REQUIRED_PAIR = [("idp-create-user-if-unique", "REQUIRED")]
 PROVIDERS = [tuple(x.split(":")) for x in E["PROVIDERS"].split(",")] if E.get("PROVIDERS") else [("up-oidc", "oidc"), ("up-saml", "saml"), ("up-caps", "caps")]
-ARMS = {"K": dict(trust=True, sync="FORCE", refuse=False), "F": dict(trust=False, sync="FORCE", refuse=False), "R": dict(trust=False, sync="IMPORT", refuse=True),
+ARMS = {"K0": dict(trust=True, sync="FORCE", refuse=False), "K": dict(trust=True, sync="FORCE", refuse=False), "F": dict(trust=False, sync="FORCE", refuse=False), "R": dict(trust=False, sync="IMPORT", refuse=True),
         "P": dict(trust=False, sync="IMPORT", refuse=True, prefix=True)}
 ACCOUNT = PUBLIC + "/realms/%s/account" % REALM
 LADDER = E.get("LADDER", "1") == "1"
@@ -1328,6 +1328,9 @@ def main():
                 if arm == "P" and kind == "caps":
                     continue
                 guarded(r, ROWS[r], Ctx(arm, alias, kind))
+    elif cmd == "idp-flow":
+        fact("realm's own first broker login flow", api("GET", "").get("firstBrokerLoginFlow"))
+        fact("the first sign-in flow each provider names (Keycloak's own when none)", {k: v.get("firstBrokerLoginFlowAlias") for k, v in sorted(idps().items())})
     elif cmd == "g-switched":
         guarded("g", lambda c: g_switched(), Ctx("R", "up-oidc", "oidc"))
     elif cmd == "g-back":

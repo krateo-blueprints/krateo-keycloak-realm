@@ -330,6 +330,8 @@ users: []
 # Refused at render: a duplicate alias, a duplicate mapper name within a provider, a providerId other than oidc or saml, a
 # mapper group that is neither a declared groups[] name nor a full path under one, `oidc` on a saml provider (and the reverse),
 # `claims` on a saml provider and `attributes` on an oidc one, existingAccounts together with firstBrokerLoginFlowAlias, and a first sign-in flow whose alias another flow of the chart already has.
+# Every provider says what its first sign-in does: `existingAccounts: refuse`, or `firstBrokerLoginFlowAlias` naming a flow of your own choosing (Keycloak's own
+# is "first broker login"). A provider with neither is refused at render, naming both.
 # Both kinds are rendered with krateo.io/deletion-policy: delete whatever deletionPolicy says: they grant access, so removing a provider
 # or a mapper from here (or uninstalling) deletes it in Keycloak too (a provider's delete removes users' federated links, not the users).
 # A mapper's full-path group (/tenants/sub) should exist in Keycloak (declare it under groups[].children, or create it in Keycloak). If it does not,
@@ -345,8 +347,8 @@ identityProviders: []
 #    storeToken: false             # optional
 #    linkOnly: false               # optional
 #    hideOnLogin: false            # optional
-#    firstBrokerLoginFlowAlias: first broker login   # optional: the flow Keycloak runs at the first sign-in. Not together with existingAccounts
-#    existingAccounts: refuse      # optional, the only value for now. A first sign-in through this provider always gets a NEW account, and a name or an
+#    firstBrokerLoginFlowAlias: first broker login   # the flow Keycloak runs at the first sign-in; set this or existingAccounts, not both
+#    existingAccounts: refuse      # instead of the flow above; the only value for now. A first sign-in through this provider always gets a NEW account, and a name or an
 #                                  # address that belongs to an existing account is refused (Keycloak's error page), never linked. The chart renders the
 #                                  # first sign-in flow itself (one for every provider that sets it: "first-sign-in-new-account", with Keycloak's
 #                                  # step idp-create-user-if-unique, REQUIRED, and no step that confirms, reviews or links).

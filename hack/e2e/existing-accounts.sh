@@ -84,6 +84,9 @@ pull oci://ghcr.io/krateo-blueprints/charts/keycloak-operator $KCCHARTV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak $KCCHARTV
 pull oci://ghcr.io/external-secrets/charts/external-secrets $ESOV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOGV
+# The published realm chart an installation updates from (arm K0).
+PUBV=${PUBLISHED_VERSION:-0.30.0}
+pull oci://ghcr.io/krateo-blueprints/charts/krateo-keycloak-realm $PUBV
 # This chart (the working tree), packaged from a COPY so the CHART_VERSION placeholder is stamped without touching the tree.
 cp -R "$CHART" $WK/realm-src
 sed -i.bak "s/CHART_VERSION/0.0.0-ci/g" $WK/realm-src/Chart.yaml && rm -f $WK/realm-src/Chart.yaml.bak
@@ -272,16 +275,16 @@ kc -n $NS create secret generic upstream-oidc-client --from-file=clientSecret=$W
 kc -n $NS create secret generic upstream-caps-client --from-file=clientSecret=$WK/state/up-secret-caps >/dev/null && pass "Secret upstream-caps-client" || fail "Secret upstream-caps-client"
 
 # ---- the release under test --------------------------------------------------------------------------------------------------
-# mkvalues ARM [back]: K, F or R; "back" is the way back from R: the OIDC provider names no flow at all, the others name Keycloak's own explicitly.
+# mkvalues ARM [back]: K, F or R; "back" is the way back from R: every provider names Keycloak's own flow again.
 prefix_mapper() { # arm P: the user name mapper that gives each person the name "<alias>-<name at the provider>" (IMPORT: made once)
   [ "$arm" = P ] || return 0
   printf '      - name: local-name\n        type: %s\n        syncMode: IMPORT\n        config:\n          template: "%s"\n          target: LOCAL\n' "$1" "$2"
 }
 mkvalues() {
   local arm=$1 back=${2:-} trust sync fo ft
-  case $arm in K) trust=true sync=FORCE;; F) trust=false sync=FORCE;; R|P) trust=false sync=IMPORT;; esac
-  if [ "$arm" = R ] || [ "$arm" = P ]; then fo='    existingAccounts: refuse'; ft=$fo
-  elif [ "$back" = back ]; then fo=''; ft='    firstBrokerLoginFlowAlias: first broker login'
+  case $arm in K|K0) trust=true sync=FORCE;; F) trust=false sync=FORCE;; R|P) trust=false sync=IMPORT;; esac
+  if [ "$arm" = K0 ]; then fo=''; ft=''   # the published chart, an installation without a line about the first sign-in
+  elif [ "$arm" = R ] || [ "$arm" = P ]; then fo='    existingAccounts: refuse'; ft=$fo
   else fo='    firstBrokerLoginFlowAlias: first broker login'; ft=$fo; fi
   cat <<YAML
 realm:
@@ -445,18 +448,31 @@ all_ready() { # all_ready LABEL
   until_cmd 240 5 live_ready && pass "$1: every object of the release is Ready ($(hm get manifest ea -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq '[.items[] | select(.kind | endswith("Configuration") | not)] | length') objects)" \
     || { fail "$1: not Ready: $(not_ready_names | tr '\n' ' ')"; }
 }
+same_as_published() { # rows b before and after the update: the same answers (names and numbers left out)
+  local f='\] b[12a-z-]* ' n0 n1
+  n0=$(grep '^FACT' $WK/py-rows-K0.out | grep -E "$f" | sed -E 's/\bk0-/k-/g; s/\[K0\//[K\//g; s/[0-9]+/N/g')
+  n1=$(grep '^FACT' $WK/py-rows-K.out | grep -E "$f" | sed -E 's/[0-9]+/N/g')
+  [ -n "$n0" ] && [ "$n0" = "$n1" ] && pass "update from the published chart $PUBV with only the line added: rows b answer the same ($(printf '%s\n' "$n0" | wc -l) facts compared)" \
+    || { fail "update from the published chart $PUBV: rows b answer differently"; diff <(printf '%s\n' "$n0") <(printf '%s\n' "$n1") | head -20; }
+}
 arm() { # arm LABEL ARM [back]: helm install or upgrade to the arm's values, everything Ready, Keycloak holds it
-  local label=$1 a=$2 back=${3:-}
+  local label=$1 a=$2 back=${3:-} chart=${CHART:-$CHARTTGZ}
   mkvalues $a $back > $WK/vals-$label.yaml
-  if hm status ea -n $NS >/dev/null 2>&1; then hm upgrade ea $CHARTTGZ -n $NS -f $WK/vals-$label.yaml > $WK/h-$label.log 2>&1; else hm install ea $CHARTTGZ -n $NS -f $WK/vals-$label.yaml > $WK/h-$label.log 2>&1; fi \
+  if hm status ea -n $NS >/dev/null 2>&1; then hm upgrade ea $chart -n $NS -f $WK/vals-$label.yaml > $WK/h-$label.log 2>&1; else hm install ea $chart -n $NS -f $WK/vals-$label.yaml > $WK/h-$label.log 2>&1; fi \
     && pass "release ea: arm $label" || { fail "release ea arm $label"; tail -20 $WK/h-$label.log; exit 1; }
   all_ready "arm $label"
   run_py await-$label await $a
 }
 
-step "arm K: Keycloak's own first broker login, trustEmail true"
+step "arm K0: the published chart $PUBV, providers without a line about the first sign-in (what Keycloak does when no flow is named)"
+CHART=$WK/pull/krateo-keycloak-realm-$PUBV.tgz arm K0 K0
+run_py idp-flow-K0 idp-flow
+run_py rows-K0 rows K0 b
+step "arm K: the update from the published chart to this one, adding only the line firstBrokerLoginFlowAlias: first broker login"
 arm K K
+run_py idp-flow-K idp-flow
 run_py rows-K rows K
+same_as_published
 step "arm F: the same with trustEmail false"
 arm F F
 run_py rows-F rows F
@@ -476,7 +492,7 @@ step "arm P: R plus a user name mapper that gives each person the name <alias>-<
 arm P P
 run_py left-out-P left-out P
 run_py rows-P rows P a b c f k p
-step "the way back: the OIDC provider names no flow, the others name Keycloak's own"
+step "the way back: every provider names Keycloak's own flow again"
 arm back K back
 run_py g-back g-back
 step "uninstall: the providers and the flow go, the realm stays"

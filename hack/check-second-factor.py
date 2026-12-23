@@ -32,7 +32,7 @@ ON = {
     "userProfile": {"enabled": True},
     "resetCredentials": {"disableOtpReset": True, "forceLogin": True},
     "groups": [{"name": "alpha"}, {"name": "beta"}],
-    "identityProviders": [{"alias": "up", "providerId": "oidc"}, {"alias": "plain", "providerId": "oidc"}, {"alias": "saml", "providerId": "saml"}],
+    "identityProviders": [{"alias": "up", "providerId": "oidc", "firstBrokerLoginFlowAlias": "first broker login"}, {"alias": "plain", "providerId": "oidc", "firstBrokerLoginFlowAlias": "first broker login"}, {"alias": "saml", "providerId": "saml", "firstBrokerLoginFlowAlias": "first broker login"}],
     "secondFactor": {"amr": {"enabled": True}, "oidcConfig": {"enabled": True}, "enabled": True, "groups": ["alpha"], "upstreams": [{"alias": "up", "acceptedValues": ["otp", "m.fa"]}]},
 }
 
@@ -279,7 +279,7 @@ def main():
         if [m["value"] for m in o["spec"]["secondFactor"]["methods"]] != ["pwd", "otp"]:
             errors.append(f"keys off: methods {o['spec']['secondFactor']['methods']} (pop only with realmFlowSecurityKeys)")
     # people from an identity provider: their level 2 proves the factor too
-    ap = docs(merge(LAD, {"identityProviders": [{"alias": "plain", "providerId": "oidc"}], "secondFactor": {"amr": {"enabled": True}}}))
+    ap = docs(merge(LAD, {"identityProviders": [{"alias": "plain", "providerId": "oidc", "firstBrokerLoginFlowAlias": "first broker login"}], "secondFactor": {"amr": {"enabled": True}}}))
     got = sorted((s.get("config") or {}).get("default.reference.value") for (_, f), ss in kids(ap).items() if "-after-provider" in f for s in ss
                  if "default.reference.value" in (s.get("config") or {}))
     if got != ["otp", "otp", "pop"]:

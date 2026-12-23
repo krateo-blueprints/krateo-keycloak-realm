@@ -323,6 +323,7 @@ users:
 identityProviders:
   - alias: upstream-oidc
     providerId: oidc
+    firstBrokerLoginFlowAlias: first broker login
     syncMode: FORCE
     clientSecretRef:
       name: grp-upstream-idp

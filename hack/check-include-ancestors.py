@@ -63,7 +63,7 @@ def adv(name, group, value, kind="oidc", sync="FORCE", key="groups", inc=True, *
 
 
 def prov(mappers_, kind="oidc", alias="up"):
-    return {"alias": alias, "providerId": kind, "mappers": mappers_}
+    return {"alias": alias, "providerId": kind, "firstBrokerLoginFlowAlias": "first broker login", "mappers": mappers_}
 
 
 def cp(o):

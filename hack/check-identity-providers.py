@@ -70,7 +70,7 @@ OIDC = {"alias": "upstream-oidc", "providerId": "oidc", "displayName": "Upstream
                  "validateSignature": True, "useJwksUrl": True, "backchannelSupported": False},
         "mappers": [{"name": "team-a", "type": "oidc-advanced-group-idp-mapper", "syncMode": "FORCE", "group": "tenants",
                      "claims": [{"key": "groups", "value": "team-a"}]}]}
-SAML = {"alias": "upstream-saml", "providerId": "saml", "enabled": False,
+SAML = {"alias": "upstream-saml", "providerId": "saml", "enabled": False, "firstBrokerLoginFlowAlias": "first broker login",
         "saml": {"entityId": "https://kc.example.invalid/realms/krateo", "idpEntityId": "https://idp.example.invalid/saml",
                  "singleSignOnServiceUrl": "https://idp.example.invalid/saml/sso", "signingCertificate": "MIICexample",
                  "validateSignature": True, "wantAuthnRequestsSigned": False, "postBindingAuthnRequest": True,
@@ -140,7 +140,7 @@ try:
                             "jwksUrl": "https://idp.example.invalid/realms/up/certs", "defaultScope": "openid email profile",
                             "validateSignature": "true", "useJwksUrl": "true", "backchannelSupported": "false", "syncMode": "FORCE"}}
     want_saml = {"configurationRef": {"name": "keycloak-admin", "namespace": "default"}, "realm": "krateo", "alias": "upstream-saml",
-                 "providerId": "saml", "enabled": False,
+                 "providerId": "saml", "enabled": False, "firstBrokerLoginFlowAlias": "first broker login",
                  "config": {"entityId": "https://kc.example.invalid/realms/krateo", "idpEntityId": "https://idp.example.invalid/saml",
                             "singleSignOnServiceUrl": "https://idp.example.invalid/saml/sso", "signingCertificate": "MIICexample",
                             "validateSignature": "true", "wantAuthnRequestsSigned": "false", "postBindingAuthnRequest": "true",
@@ -195,7 +195,7 @@ try:
     names = []
     probe = []
     for a, ms in (("a-b", ["c", "C", "x-y", "x_y"]), ("a", ["b-c", "b.c"]), ("p" * 63, ["m" * 80, "m" * 79 + "z"])):
-        probe.append({"alias": a, "providerId": "oidc", "mappers": [{"name": m, "type": "oidc-hardcoded-group-idp-mapper", "group": "tenants"} for m in ms]})
+        probe.append({"alias": a, "providerId": "oidc", "firstBrokerLoginFlowAlias": "first broker login", "mappers": [{"name": m, "type": "oidc-hardcoded-group-idp-mapper", "group": "tenants"} for m in ms]})
     rc, out, err = helm(cur, probe, ["--set-json", 'groups=[{"name":"tenants"}]'])
     if rc:
         errors.append(f"names: render failed: {err[:300]}")

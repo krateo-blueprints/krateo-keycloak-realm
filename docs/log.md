@@ -9,6 +9,12 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Unreleased — every outside provider says what its first sign-in does
+
+**What.** A provider of `identityProviders[]` now sets `existingAccounts: refuse` or `firstBrokerLoginFlowAlias` (a flow of your own choosing; Keycloak's own is `first broker login`). With neither, the render stops with a sentence that names both. Both together are refused, as before. No new key.
+
+**Breaking.** A release with a provider that sets neither stops at render. The line `firstBrokerLoginFlowAlias: first broker login` keeps what the release does today: a provider that names none uses the realm's first broker login flow, which is Keycloak's own `first broker login` unless the realm was changed, and the line names that flow. `hack/e2e/existing-accounts.sh` updates from the published chart to this one with only that line added and compares the answers.
+
 ## Unreleased — `identityProviders[].existingAccounts`: a first sign-in never links to an existing account
 
 **What.** New optional key per provider, the only value `refuse` (unset renders exactly what it did, `hack/check-existing-accounts.py` compares byte for byte with the merge base). The chart renders one first sign-in flow of its own, `first-sign-in-new-account`, once for every provider that sets it: `idp-create-user-if-unique` (REQUIRED, the only step; name, address and the other details come from the provider). With that step REQUIRED, Keycloak answers a name or an address that belongs to an existing account with an error page and creates and links nothing. The flow has no step that confirms, verifies or links. The provider names it in `firstBrokerLoginFlowAlias`; the two keys together are refused, and so is an alias another flow of the chart already has.

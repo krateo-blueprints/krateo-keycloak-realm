@@ -78,7 +78,7 @@ def providers(refuse=(), plain=True):
             p["firstBrokerLoginFlowAlias"] = "first broker login"
         ps.append(p)
     if plain:
-        ps.append({"alias": "up-plain", "providerId": "oidc"})
+        ps.append({"alias": "up-plain", "providerId": "oidc", "firstBrokerLoginFlowAlias": "first broker login"})
     return ps
 
 
@@ -173,7 +173,7 @@ try:
     # one provider uses it, the others keep what they had
     ds1 = docs(render(cur, {"identityProviders": providers(refuse=("up-oidc",))}))
     b1 = {d["spec"]["alias"]: d["spec"].get("firstBrokerLoginFlowAlias") for d in kinds(ds1, "KeycloakIdentityProvider")}
-    ok(b1 == {"up-oidc": FLOW, "up-saml": "first broker login", "up-plain": None}, f"render: provider flows {b1}")
+    ok(b1 == {"up-oidc": FLOW, "up-saml": "first broker login", "up-plain": "first broker login"}, f"render: provider flows {b1}")
     # no provider uses it: no flow object, whatever else is on
     ds0 = docs(render(cur, {"identityProviders": providers()}))
     ok(FLOW not in flow_aliases(ds0), "render: the flow is rendered although no provider sets existingAccounts")
@@ -218,6 +218,15 @@ try:
     two = providers(refuse=("up-oidc",))
     two[0]["firstBrokerLoginFlowAlias"] = "first broker login"
     refused("both existingAccounts and firstBrokerLoginFlowAlias", cur, {"identityProviders": two}, "identityProviders[up-oidc]", "both set")
+    # a provider says what its first sign-in does: neither stops, either one renders, both stops (above)
+    none = [{"alias": "up-none", "providerId": "oidc"}]
+    refused("neither existingAccounts nor firstBrokerLoginFlowAlias", cur, {"identityProviders": none}, "identityProviders[up-none]", "existingAccounts: refuse", "firstBrokerLoginFlowAlias")
+    refused("an empty firstBrokerLoginFlowAlias is not a choice", cur, {"identityProviders": [dict(none[0], firstBrokerLoginFlowAlias="")]}, "identityProviders[up-none]")
+    for label, one in (("existingAccounts: refuse", dict(none[0], existingAccounts="refuse")), ("firstBrokerLoginFlowAlias", dict(none[0], firstBrokerLoginFlowAlias="first broker login")),
+                       ("a flow of the installation's own", dict(none[0], firstBrokerLoginFlowAlias="my first sign-in"))):
+        p = render(cur, {"identityProviders": [one]})
+        ok(p.returncode == 0, f"either choice renders ({label}): {p.stderr.strip()[:200]}")
+    refused("the second provider says nothing", cur, {"identityProviders": providers(plain=False) + none}, "identityProviders[up-none]")
     bad = providers(refuse=("up-oidc",))
     bad[0]["existingAccounts"] = "link"
     refused("a value other than refuse (schema)", cur, {"identityProviders": bad}, "existingAccounts")
@@ -247,7 +256,7 @@ try:
     # user name prefix: no alias is the beginning of another (with a hyphen) where a provider uses ${ALIAS} in a user name mapper; no local user starts with such an alias
     def pfx(a1, a2, tmpl="${ALIAS}-${CLAIM.preferred_username}", users=()):
         m = [{"name": "pfx", "type": "oidc-username-idp-mapper", "syncMode": "IMPORT", "config": {"template": tmpl, "target": "LOCAL"}}]
-        return {"identityProviders": [{"alias": a1, "providerId": "oidc", "mappers": m}, {"alias": a2, "providerId": "oidc"}], "users": [{"username": u, "groups": []} for u in users]}
+        return {"identityProviders": [{"alias": a1, "providerId": "oidc", "firstBrokerLoginFlowAlias": "first broker login", "mappers": m}, {"alias": a2, "providerId": "oidc", "firstBrokerLoginFlowAlias": "first broker login"}], "users": [{"username": u, "groups": []} for u in users]}
     refused("alias prefix: one alias begins with another and a hyphen", cur, pfx("ab", "ab-c"), '"ab"', '"ab-c"', "${ALIAS}")
     refused("alias prefix: the other one uses the template", cur, {"identityProviders": list(reversed(pfx("ab", "ab-c")["identityProviders"]))}, '"ab-c"')
     ok(render(cur, pfx("ab", "ab-c", tmpl="${CLAIM.preferred_username}")).returncode == 0, "alias prefix: without ${ALIAS} in a template the same aliases must render")

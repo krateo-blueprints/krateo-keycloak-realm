@@ -1889,6 +1889,10 @@ error message if the authenticator was required"). No step of this flow confirms
 {{- end -}}
 {{- end -}}
 {{- range $i, $p := $v.identityProviders -}}
+{{- /* A provider says what its first sign-in does: existingAccounts: refuse, or a flow of the installation's choosing (firstBrokerLoginFlowAlias; Keycloak's own is "first broker login"). */ -}}
+{{- if not (or $p.existingAccounts $p.firstBrokerLoginFlowAlias) -}}
+{{- fail (printf "identityProviders[%s] does not say what its first sign-in does. Choose one: existingAccounts: refuse (a name or address of an existing account is refused), or firstBrokerLoginFlowAlias: <flow> (a flow of your own choosing; Keycloak's own is \"first broker login\")" $p.alias) -}}
+{{- end -}}
 {{- if $p.existingAccounts -}}
 {{- if ne (toString $p.existingAccounts) "refuse" -}}
 {{- fail (printf "identityProviders[%s].existingAccounts %q is not supported: the only value is refuse" $p.alias (toString $p.existingAccounts)) -}}
