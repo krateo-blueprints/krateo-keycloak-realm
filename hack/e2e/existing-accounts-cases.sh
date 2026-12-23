@@ -19,6 +19,8 @@
 #   - The group GROUP_A exists in REALM and UP_GROUP_A in UP_REALM. The outside realm lets the script create users (admin API) and does not require a second step.
 #   - With trustEmail false and realm.verifyEmail true a new person is asked to confirm the address by mail. MAIL is the address of a mail sink with the API of
 #     mailpit (/api/v1/messages) that receives the realm's mail; without it the rows that need a mail FAIL (R) or print what they could.
+#   - Row j needs REALM to declare brute-force protection with failureFactor 3, waitIncrementSeconds 60 and maxFailureWaitSeconds 120 (realm.bruteForce of the
+#     release); the row checks that Keycloak holds them and fails otherwise.
 #   - REALM saves the event type IDENTITY_PROVIDER_FIRST_LOGIN_ERROR (realm.events.types of the release; the script writes no setting, it checks that Keycloak
 #     holds it, or the types listed in EVENT_TYPES, comma separated) so that the refusal can be checked by the event error federated_identity_account_exists as
 #     well as by the HTTP status 409.

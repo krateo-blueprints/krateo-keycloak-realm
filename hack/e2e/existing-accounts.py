@@ -973,37 +973,35 @@ def row_j(c):
     if c.arm != "R" or c.kind != "oidc":
         return
     realm = api("GET", "")
-    api("PUT", "", dict(realm, bruteForceProtected=True, failureFactor=3, maxFailureWaitSeconds=120, waitIncrementSeconds=60))
-    try:
-        owner, em, out, ctl = c.n("j-owner"), c.mail(c.n("j-same")), c.n("j-out"), c.n("j-ctl")
-        oid = down_user_pw(owner, em)
-        down_user_pw(ctl, c.mail(ctl))
-        cid = uid(REALM, ctl)
-        up_user(out, em, "Outside", "Person")
-        kinds, codes = [], []
-        e0, _ = refusal_events()
-        for _ in range(5):
-            _, r = first_signin(c.alias, out)
-            kinds.append(r.kind)
-            codes.append(r.code)
-        for _ in range(10):
-            e1, _ = refusal_events()
-            if e1 >= e0 + 5:
-                break
-            time.sleep(1)
-        passfail("R", "%s j: five refusals in a row, each an error page with status 409 (%s)" % (c.label, codes), kinds == ["error"] * 5 and codes == [409] * 5)
-        passfail("R", "%s j: at least five refusal events (%d to %d)" % (c.label, e0, e1), e1 >= e0 + 5)
-        det = api("GET", "/attack-detection/brute-force/users/" + oid)
-        passfail("R", "%s j: the existing account has no failed attempt and is not locked (%s)" % (c.label, {k: det.get(k) for k in ("numFailures", "disabled")}), det.get("numFailures") == 0 and not det.get("disabled"))
-        r = login_local(Browser(), owner)
-        passfail("R", "%s j: the owner signs in with the password" % c.label, r.kind == "account-return")
-        # control: the failure counter sees failed passwords at all
-        for _ in range(2):
-            login_local(Browser(), ctl, wrong=True)
-        dc = api("GET", "/attack-detection/brute-force/users/" + cid)
-        passfail("R", "%s j: control: two wrong passwords of another account are counted (%s)" % (c.label, dc.get("numFailures")), dc.get("numFailures") == 2)
-    finally:
-        api("PUT", "", realm)
+    held = {k: realm.get(k) for k in ("bruteForceProtected", "failureFactor", "waitIncrementSeconds", "maxFailureWaitSeconds")}
+    passfail("R", "%s j: Keycloak holds the realm's declared brute-force values (%s)" % (c.label, held), held == {"bruteForceProtected": True, "failureFactor": 3, "waitIncrementSeconds": 60, "maxFailureWaitSeconds": 120})
+    owner, em, out, ctl = c.n("j-owner"), c.mail(c.n("j-same")), c.n("j-out"), c.n("j-ctl")
+    oid = down_user_pw(owner, em)
+    down_user_pw(ctl, c.mail(ctl))
+    cid = uid(REALM, ctl)
+    up_user(out, em, "Outside", "Person")
+    kinds, codes = [], []
+    e0, _ = refusal_events()
+    for _ in range(5):
+        _, r = first_signin(c.alias, out)
+        kinds.append(r.kind)
+        codes.append(r.code)
+    for _ in range(10):
+        e1, _ = refusal_events()
+        if e1 >= e0 + 5:
+            break
+        time.sleep(1)
+    passfail("R", "%s j: five refusals in a row, each an error page with status 409 (%s)" % (c.label, codes), kinds == ["error"] * 5 and codes == [409] * 5)
+    passfail("R", "%s j: at least five refusal events (%d to %d)" % (c.label, e0, e1), e1 >= e0 + 5)
+    det = api("GET", "/attack-detection/brute-force/users/" + oid)
+    passfail("R", "%s j: the existing account has no failed attempt and is not locked (%s)" % (c.label, {k: det.get(k) for k in ("numFailures", "disabled")}), det.get("numFailures") == 0 and not det.get("disabled"))
+    r = login_local(Browser(), owner)
+    passfail("R", "%s j: the owner signs in with the password" % c.label, r.kind == "account-return")
+    # control: the failure counter sees failed passwords at all
+    for _ in range(3):
+        login_local(Browser(), ctl, wrong=True)
+    dc = api("GET", "/attack-detection/brute-force/users/" + cid)
+    passfail("R", "%s j: control: three wrong passwords of another account lock it (%s)" % (c.label, {k: dc.get(k) for k in ("numFailures", "disabled")}), dc.get("numFailures") == 3 and dc.get("disabled") is True)
 
 
 def row_p(c):

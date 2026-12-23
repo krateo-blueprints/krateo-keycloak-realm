@@ -303,6 +303,11 @@ realm:
     ssl: "false"
   attributes:
     acr.loa.map: '{"silver":1,"gold":2}'
+  bruteForce:
+    enabled: true
+    failureFactor: 3
+    waitIncrementSeconds: 60
+    maxFailureWaitSeconds: 120
   events:
     types:
 $(printf '      - %s\n' $EVENT_TYPES)
