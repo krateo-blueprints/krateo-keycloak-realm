@@ -35,6 +35,14 @@ When the sign-in is older than the client allows (`max_age`), Keycloak shows its
 
 With `realmFlowSecurityKeys` the render also refuses, naming them, while a `KeycloakClientFlowBinding` that this release does not own still names the old flow.
 
+What a key does then (`e2e-realm-flow`, with a simulated key; try a real one in the browsers you support):
+
+* A key is registered on the account page (Account security, Signing in), after the existing factor. **Known limit:** an invitation offers the code app only, because Keycloak can force one kind when a person has none; a key is added afterwards.
+* For a critical action the person chooses between code and key ("Try another way"). A person with only a key is asked for the key, and no app is demanded.
+* A person may have several keys; each needs a name of its own. Two are the best protection against losing one.
+* **Losing one of several factors:** use another one, and delete the lost key on the account page, or let an administrator do it (admin console: Users, the person, Credentials, delete the entry). The other factors stay.
+* **Losing the last one:** the person can still sign in with the password but reaches no level 2, and nothing new is offered. After an administrator has made sure who is asking and deleted the entry, the person sets up a code app at the next critical action, and can then add a new key.
+
 ## What people notice
 
 * Plain sign-ins do not change: a person without an app signs in with the password; a person with a code app is asked for it, as before.
