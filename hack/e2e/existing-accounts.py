@@ -616,7 +616,7 @@ def clash(c, tag, label, ex_user, ex_email, out_user, out_email, up_attrs=None, 
         if e1 == e0:
             fact("%s %s: no refusal event; the error events of the realm by (type, error)" % (c.label, tag), event_kinds())
         passfail("R" if c.dec else c.arm, "%s %s: no mail is sent (%d to %d)" % (c.label, tag, m0, m1), m1 == m0)
-        passfail("R" if c.dec else c.arm, "%s %s: nothing is linked to the existing account" % (c.label, tag), after["links"] == [])
+        passfail("R" if c.dec else c.arm, "%s %s: nothing is the existing account lists the provider" % (c.label, tag), after["links"] == [])
         passfail("R" if c.dec else c.arm, "%s %s: the existing account is unchanged" % (c.label, tag), after == before)
         passfail("R" if c.dec else c.arm, "%s %s: no new account (%d to %d) and none under the outside name" % (c.label, tag, n0, n1), n1 == n0 and all(snapshot(REALM, a) is None for a in ([c.dn(out_user)] if absent is None else absent)))
         passfail("R" if c.dec else c.arm, "%s %s: the person did not get in (no callback)" % (c.label, tag), res.kind != "callback")
@@ -627,10 +627,10 @@ def clash(c, tag, label, ex_user, ex_email, out_user, out_email, up_attrs=None, 
         fact("%s %s: accounts %d to %d, mails to the existing address %d to %d, links of the existing account" % (c.label, tag, n0, n1, m0, m1), after["links"] if after else None)
         return None
     res2 = submit(br, res, ("submitAction", "linkAccount"))
-    fact("%s %s: after choosing to link, the page is" % (c.label, tag), res2.brief())
+    fact("%s %s: after the second choice on that page, the page is" % (c.label, tag), res2.brief())
     time.sleep(2)
     mid = snapshot(REALM, ex_user)
-    fact("%s %s: before any proof, links of the existing account %s, accounts %d to %d, mails to the existing address %d to %d" % (
+    fact("%s %s: before the mail is used, links of the existing account %s, accounts %d to %d, mails to the existing address %d to %d" % (
         c.label, tag, mid["links"], n0, user_count(REALM), m0, len(mails_for(ex_email))))
     if proof is None:
         return br, res2, m0
@@ -648,10 +648,10 @@ def clash(c, tag, label, ex_user, ex_email, out_user, out_email, up_attrs=None, 
         res3 = drive(br, res2.url, (out_user, PW[out_user]))
         fact("%s %s: afterwards the first browser, asked again, shows" % (c.label, tag), res3.brief())
     ex_after = snapshot(REALM, ex_user)
-    show("%s %s after the proof: existing account %s" % (c.label, tag, ex_user), ex_after)
-    show("%s %s after the proof: the outside name %s" % (c.label, tag, out_user), snapshot(REALM, out_user))
-    fact("%s %s: after the proof the person is" % (c.label, tag), "signed in (callback)" if res3.kind == "callback" else res3.brief())
-    fact("%s %s: linked to the existing account" % (c.label, tag), "yes" if ex_after and ex_after["links"] else "no")
+    show("%s %s after the mail's link: existing account %s" % (c.label, tag, ex_user), ex_after)
+    show("%s %s after the mail's link: the outside name %s" % (c.label, tag, out_user), snapshot(REALM, out_user))
+    fact("%s %s: after the mail's link the person is" % (c.label, tag), "signed in (callback)" if res3.kind == "callback" else res3.brief())
+    fact("%s %s: the existing account lists the provider" % (c.label, tag), "yes" if ex_after and ex_after["links"] else "no")
     fact("%s %s: accounts with this address" % (c.label, tag), users_by_email(REALM, ex_email))
     if ex_after and ex_after["links"]:
         remember_linked(c.alias, out_user, ex_user)
@@ -810,6 +810,40 @@ def row_f(c):
     fact("%s f: groups here after the first sign-in, after a move to another group at the provider, after removal from every group" % c.label, gs)
     passfail(c.arm, "%s f: a changed group arrives and a removed group goes away (%s)" % (c.label, gs), gs == [["/" + GROUP_A], ["/beta"], []])
     remember_linked(c.alias, g, c.dn(g))
+
+
+def up_rename(old, new):
+    """a person is renamed at the provider (the user name there changes; address and the rest stay). The password stays, so the person signs in under the new name"""
+    api("PUT", "/users/" + uid(UP, old), {"username": new}, realm=UP)
+    PW[new] = PW[old]
+    save_pw()
+
+
+def row_k(c):
+    """a person is renamed at the provider after the first sign-in"""
+    if c.kind == "caps":
+        return
+    old, new, em = c.n("k-old"), c.n("k-new"), c.mail(c.n("k"))
+    up_user(old, em, "Rename", "Person", groups=[UP_GROUP_A])
+    br, res = first_signin(c.alias, old)
+    c.settle(br, res, em, old)
+    s0, i0 = snapshot(REALM, c.dn(old)), uid(REALM, c.dn(old))
+    up_rename(old, new)
+    n0 = user_count(REALM)
+    br, res = first_signin(c.alias, new)
+    res = c.settle(br, res, em, new)
+    s1, n1 = snapshot(REALM, c.dn(old)), user_count(REALM)
+    fact("%s k: after the rename at the provider the sign-in ends at" % c.label, res.brief()[:160])
+    if c.kind == "oidc":
+        remember_linked(c.alias, new, c.dn(old))
+        passfail("R" if c.dec else c.arm, "%s k: the same account, with the same name, signs in (accounts %d to %d)" % (c.label, n0, n1),
+                 res.kind == "callback" and uid(REALM, c.dn(old)) == i0 and s1["username"] == s0["username"] and n1 == n0)
+    elif c.dec:
+        # the NameID is the user name: the renamed person is a new person here, with the address of the account that exists
+        passfail("R", "%s k: a person known by a changed NameID with the same address is refused (409), nothing is linked, no account is added" % c.label,
+                 res.kind == "error" and res.code == 409 and n1 == n0 and snapshot(REALM, c.dn(old)) == s0)
+    else:
+        fact("%s k: accounts %d to %d; the account of the old name lists" % (c.label, n0, n1), s1["links"])
 
 
 def down_user_pw(username, email):
@@ -980,7 +1014,7 @@ def row_p(c):
             passfail("R", "%s p: the person signs in at the account page (to try the name change)" % c.label, False)
 
 
-ROWS = {"a": row_a, "b": row_b, "c": row_c, "d": row_d, "e": row_e, "f": row_f, "h": row_h, "i": row_i, "j": row_j, "p": row_p}
+ROWS = {"a": row_a, "b": row_b, "c": row_c, "d": row_d, "e": row_e, "f": row_f, "h": row_h, "k": row_k, "i": row_i, "j": row_j, "p": row_p}
 
 
 def guarded(name, fn, c):

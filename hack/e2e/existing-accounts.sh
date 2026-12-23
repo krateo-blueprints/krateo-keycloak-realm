@@ -475,7 +475,7 @@ run_py left-out-R left-out R
 step "arm P: R plus a user name mapper that gives each person the name <alias>-<name at the provider>"
 arm P P
 run_py left-out-P left-out P
-run_py rows-P rows P a b c f p
+run_py rows-P rows P a b c f k p
 step "the way back: the OIDC provider names no flow, the others name Keycloak's own"
 arm back K back
 run_py g-back g-back
