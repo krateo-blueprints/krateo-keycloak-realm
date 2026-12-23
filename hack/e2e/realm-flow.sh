@@ -384,6 +384,8 @@ sleep 20
 rel upgrade "$CHARTTGZ" true true && pass "after rebinding to the new flow the chart renders with realmFlowSecurityKeys" || { fail "keys render after rebinding"; tail -5 $WK/rel.log; }
 sleep 30
 rows keys
+py keyrows > $OUT/keyrows.log 2>&1; rc=$?; grep -E '^(PASS|FAIL|INFO)' $OUT/keyrows.log; n=$(grep -cE '^(PASS|FAIL)' $OUT/keyrows.log)
+[ "$rc" = 0 ] || FAILS=$((FAILS + rc)); [ "$n" = 16 ] || { fail "the key rows did not run to the end ($n of 16 verdicts)"; tail -5 $OUT/keyrows.log; }
 py keycheck rf-other 2>&1 | tee -a $OUT/keys.log | grep -E '^(PASS|FAIL|INFO)'; FAILS=$((FAILS + $(grep -c '^FAIL' $OUT/keys.log)))
 screens=$(ls $OUT/shots 2>/dev/null | wc -l | tr -d ' '); echo "screenshots: $screens"
 
