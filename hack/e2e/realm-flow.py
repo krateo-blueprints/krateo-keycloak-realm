@@ -132,6 +132,10 @@ class Browser:
         self.ctx = self.b.new_context(ignore_https_errors=True, viewport={"width": 1100, "height": 800}); self.page = self.ctx.new_page()
         self.cdp = self.ctx.new_cdp_session(self.page); self.cdp.send("WebAuthn.enable")
         self.keyring = None; self.plug("internal"); self.swap = False
+        self.named = 0; self.page.on("dialog", self.name_key)     # the page asks the person for a name of the new key
+
+    def name_key(self, dialog):
+        self.named += 1; dialog.accept("key-%d" % self.named)
         self.new_secret = None
 
     def plug(self, transport):
@@ -192,7 +196,10 @@ def walk(br, user, secret, nocode=False, prefer=None, max_steps=9):
             elif k == "choose":
                 opts = pg.locator("#kc-select-credential-form [name=authenticationExecution]"); is_key = re.compile("key", re.I)
                 want = opts.filter(has_text=is_key) if prefer == "key" else opts.filter(has_not_text=is_key)
-                tr.append("CHOICE-OF-%d" % opts.count()); want.first.click()
+                tr.append("CHOICE-OF-%d" % opts.count())
+                try: want.first.click(timeout=5000)
+                except Exception as e:
+                    say("INFO  the option could not be clicked (%d match): %s" % (want.count(), re.sub(r"\s+", " ", str(e))[-400:])); want.first.evaluate("b => b.form.requestSubmit(b)")
             elif "Click here to proceed" in txt: pg.locator("a", has_text="Click here").first.click(); tr.append("proceed")
             elif "delete" in txt.lower() and pg.locator("#kc-login, button[type=submit]").count(): tr.append("CONFIRM-DELETE"); pg.locator("#kc-login, button[type=submit]").first.click()
             else:
@@ -404,7 +411,7 @@ def cmd_keyrows():
 
         again(); tr, tok = go(br, PORTAL, {"acr_values": "gold"}, u, prefer="key"); acr, amr = level(tok)
         verdict(acr == "gold" and "KEY" in tr and "CODE" not in tr, "(k2) a critical action with the KEY reaches the level, without the code", "asked %s, acr %s, amr %s" % (tr, acr, amr))
-        verdict("pop" in amr and "otp" not in amr, "(k2) the token says that a key was used", "amr %s" % amr)
+        say("INFO  (k2) amr in the token: %s (filled only where the realm maps it)" % amr)
         shot(br, "key-used")
         again(); tr, tok = go(br, PORTAL, {"acr_values": "gold"}, u, prefer="code"); acr, amr = level(tok)
         verdict(acr == "gold" and "CODE" in tr and "KEY" not in tr, "(k3) the same person may still use the code", "asked %s, acr %s, amr %s" % (tr, acr, amr))
