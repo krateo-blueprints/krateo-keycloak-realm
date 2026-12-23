@@ -72,15 +72,17 @@ rg_rel() { # rg_rel install|upgrade ; the log is $WK/rel.log
   if [ "$1" = install ]; then hm install sf "$CHARTTGZ" -n $NS -f $WK/rg-values.yaml > $WK/rel.log 2>&1
   else hm upgrade sf "$CHARTTGZ" -n $NS -f $WK/rg-values.yaml > $WK/rel.log 2>&1; fi
 }
-rg_env() { kc -n $NS get deploy authn -o json | jq -r '[.spec.template.spec.containers[0].env[]?|select(.name=="AUTHN_SECOND_FACTOR_REQUIRED_GROUPS")|.value][0] // "unset"'; }
+step_up_field() { kc -n $NS get oidcconfig $OIDCNAME -o json | jq -r '.spec.secondFactor.stepUp // "absent"'; }
+# the setting authn's chart renders into its ConfigMap (a JSON list, only when the list is not empty); "unset" when no ConfigMap holds it
+rg_env() { kc -n $NS get cm -o json | jq -c '[.items[].data.AUTHN_SECOND_FACTOR_REQUIRED_GROUPS // empty | fromjson] | first // "unset"'; }
 authn_list() { # authn_list JSON-LIST: the list authn refuses without proof, rolled on its own (the chart value secondFactor.requiredGroups)
   hm upgrade authn ./authn-$AUTHNV.tgz -n $NS --reuse-values --set-json "secondFactor.requiredGroups=$1" > $WK/au.log 2>&1 || { fail "authn upgrade with requiredGroups $1"; tail -5 $WK/au.log; return 1; }
   kc -n $NS patch deploy authn --type json -p '[{"op":"add","path":"/spec/template/spec/containers/0/livenessProbe/initialDelaySeconds","value":90}]' >/dev/null 2>&1
   kc -n $NS rollout status deploy/authn --timeout=600s >/dev/null || { fail "authn not Ready with requiredGroups $1"; return 1; }
   waitfor 36 bash -c "curl -fsS $AUTHN_LOCAL/strategies | jq -e '[.[]|select(.kind==\"oidc\" and .name==\"$OIDCNAME\")]|length==1'" || { fail "authn does not list the OIDCConfig"; return 1; }
   local env; env=$(rg_env)
-  if [ "$1" = '[]' ]; then [ "$env" = unset ] && pass "authn runs with no required group (the setting is not rendered)" || fail "authn is told '$env' with an empty list"
-  else [ "$env" != unset ] && pass "authn runs with requiredGroups $1 (the pod's setting is set, $(echo "$env" | tr ',' '\n' | grep -c .) entries)" || fail "authn has no setting although the list is $1"; fi
+  if [ "$1" = '[]' ]; then [ "$env" = '"unset"' ] && pass "authn runs with no required group (the setting is not rendered)" || fail "authn is told $env with an empty list"
+  else [ "$env" = "$1" ] && pass "authn runs with requiredGroups $env" || fail "authn is told $env, want $1"; fi
 }
 rgrows() { # rgrows PHASE MINIMUM-VERDICTS ARGS... : the rows of one phase; verdicts are printed and counted, and a run that gave fewer verdicts than expected is a FAIL
   local ph=$1 min=$2 L; shift 2

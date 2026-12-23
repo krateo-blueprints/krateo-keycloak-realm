@@ -760,8 +760,10 @@ def cmd_sqlfix(what):
         say("sqlfix: the member with a code app and a key joined sqlcheck")
     elif what == "bind":
         old = [f for f in api("GET", "/authentication/flows") if f["alias"] == OLD][0]["id"]
-        api("POST", "/clients", {"clientId": "sql-old", "enabled": True, "publicClient": True, "standardFlowEnabled": True, "authenticationFlowBindingOverrides": {"browser": old}})
-        say("sqlfix: client sql-old bound to the old flow %s" % OLD)
+        api("POST", "/clients", {"clientId": "sql-old", "enabled": True, "publicClient": True, "standardFlowEnabled": True})
+        c = api("GET", "/clients?clientId=sql-old")[0]; c["authenticationFlowBindingOverrides"] = {"browser": old}; api("PUT", "/clients/" + c["id"], c)
+        back = (api("GET", "/clients/" + c["id"]).get("authenticationFlowBindingOverrides") or {}).get("browser")
+        say("sqlfix: client sql-old bound to the old flow %s; Keycloak reads the binding back as %s" % (OLD, "the same flow" if back == old else "something else: %s" % back))
     elif what == "unbind":
         c = api("GET", "/clients?clientId=sql-old")[0]; c["authenticationFlowBindingOverrides"] = {}; api("PUT", "/clients/" + c["id"], c)
         say("sqlfix: client sql-old unbound")
