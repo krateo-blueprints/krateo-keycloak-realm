@@ -1154,6 +1154,9 @@ serviceAccountsEnabled: false
 {{- with .rootUrl }}
 rootUrl: {{ . | quote }}
 {{- end }}
+{{- with .baseUrl }}
+baseUrl: {{ . | quote }}
+{{- end }}
 redirectUris:
   {{- toYaml .redirectUris | nindent 2 }}
 {{- if .webOrigins }}

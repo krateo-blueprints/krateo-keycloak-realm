@@ -280,6 +280,13 @@ for redirects, want in (
             errs.append(f"email-actions: must not set {k}")
     if "post.logout.redirect.uris" in a or "pkce.code.challenge.method" in a:
         errs.append(f"email-actions: needs no post-logout URIs or PKCE attribute: {a}")
+# parentClient.baseUrl: absent unless set, then on the portal's client only.
+ea, portal = actions(["https://cmp.example.com/auth?kind=oidc"])
+if "baseUrl" in portal:
+    errs.append(f"baseUrl is rendered without being set: {portal.get('baseUrl')!r}")
+ea, portal = actions(["https://cmp.example.com/auth?kind=oidc"], "--set", "parentClient.baseUrl=https://cmp.example.com")
+if portal.get("baseUrl") != "https://cmp.example.com" or "baseUrl" in ea:
+    errs.append(f"parentClient.baseUrl: portal {portal.get('baseUrl')!r}, email-actions {ea.get('baseUrl')!r}")
 # Override replaces the derived list; disabled and a portal-less render produce no client.
 ea, portal = actions(["https://cmp.example.com/auth?kind=oidc"], "--set", "emailActionsClient.redirectUris[0]=https://cmp.example.com/welcome")
 if not ea or ea.get("redirectUris") != ["https://cmp.example.com/welcome"] or portal.get("redirectUris") != ["https://cmp.example.com/auth?kind=oidc"]:
