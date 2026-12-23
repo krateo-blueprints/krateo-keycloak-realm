@@ -178,6 +178,12 @@ realm:
       - IDENTITY_PROVIDER_FIRST_LOGIN_ERROR
       - IDENTITY_PROVIDER_POST_LOGIN_ERROR
       - IDENTITY_PROVIDER_RESPONSE_ERROR
+      # An outside provider linked to an account (a first sign-in to an existing account, or a person adding one) and its failures, a link
+      # replaced, and the person removing one. An administrator's removal is an admin event. Stored ahead of the reader that records them.
+      - FEDERATED_IDENTITY_LINK
+      - FEDERATED_IDENTITY_LINK_ERROR
+      - FEDERATED_IDENTITY_OVERRIDE_LINK
+      - REMOVE_FEDERATED_IDENTITY
     listeners:
       - jboss-logging
   # Admin events: what administrators and service accounts change through the Admin API (e.g. a

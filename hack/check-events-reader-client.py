@@ -118,6 +118,17 @@ try:
         errors.append(f"(e0) the default realm lacks {lacking}: rc={rc} {err.strip()[:300]}")
     else:
         print(f"(e0) the default realm stores all {len(EXPECTED_TYPES)} types the reader writes records for")
+    # The default list also holds the account-linking types, stored ahead of the reader version that records them; the render does not require them.
+    LINKING = ["FEDERATED_IDENTITY_LINK", "FEDERATED_IDENTITY_LINK_ERROR", "FEDERATED_IDENTITY_OVERRIDE_LINK", "REMOVE_FEDERATED_IDENTITY"]
+    if not set(LINKING) <= set(DEFAULT_TYPES):
+        errors.append(f"(e0c) the default list lacks {sorted(set(LINKING) - set(DEFAULT_TYPES))}")
+    else:
+        print("(e0c) the default list also stores the account-linking types")
+    rc, _, err = render(["--set", "eventsReaderClient.enabled=true", "--set-json", "realm.events.types=" + json.dumps(EXPECTED_TYPES)])
+    if rc:
+        errors.append(f"(e0d) a list with only the types of this version is refused: {err.strip()[:200]}")
+    else:
+        print("(e0d) a list with exactly the types of this version renders (the linking types are not required)")
     for t in ("IDENTITY_PROVIDER_LOGIN_ERROR", "IDENTITY_PROVIDER_FIRST_LOGIN_ERROR", "IDENTITY_PROVIDER_POST_LOGIN_ERROR", "IDENTITY_PROVIDER_RESPONSE_ERROR"):
         refused(f"(e0b) a realm without {t}", on + ["--set-json", "realm.events.types=" + json.dumps([x for x in EXPECTED_TYPES if x != t])], t)
     # the chart's own list is the reader's
