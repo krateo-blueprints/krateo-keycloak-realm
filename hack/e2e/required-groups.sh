@@ -11,6 +11,8 @@
 
 RGKEYS=false
 RGOIDC=true
+RGENABLED=false
+RGPROFILE=false
 rg_values() { # the values of this leg; RGKEYS (realmFlowSecurityKeys) and RGOIDC (secondFactor.oidcConfig.enabled)
   cat <<YAML
 realm:
@@ -20,7 +22,7 @@ realm:
 configuration:
   name: keycloak-admin
 userProfile:
-  enabled: false
+  enabled: $RGPROFILE
 emailActionsClient:
   enabled: false
 parentClient:
@@ -64,7 +66,9 @@ secondFactor:
   oidcConfig:
     enabled: $RGOIDC
     stepUp: "$([ "$RGOIDC" = true ] && echo Require)"
-  enabled: false
+  enabled: $RGENABLED
+  groups:
+    - admins
 YAML
 }
 rg_rel() { # rg_rel install|upgrade ; the log is $WK/rel.log
@@ -75,23 +79,28 @@ rg_rel() { # rg_rel install|upgrade ; the log is $WK/rel.log
 step_up_field() { kc -n $NS get oidcconfig $OIDCNAME -o json | jq -r '.spec.secondFactor.stepUp // "absent"'; }
 # the setting authn's chart renders into its ConfigMap (a JSON list, only when the list is not empty); "unset" when no ConfigMap holds it
 rg_env() { kc -n $NS get cm -o json | jq -c '[.items[].data.AUTHN_SECOND_FACTOR_REQUIRED_GROUPS // empty | fromjson] | first // "unset"'; }
+authn_pods() { kc -n $NS get pods -o json | jq -r '[.items[]|select(.metadata.name|startswith("authn-"))|select(.metadata.deletionTimestamp|not)|.metadata.uid]|sort|join(",")'; }
 authn_list() { # authn_list JSON-LIST: the list authn refuses without proof, rolled on its own (the chart value secondFactor.requiredGroups)
+  local pods0; pods0=$(authn_pods)
   hm upgrade authn ./authn-$AUTHNV.tgz -n $NS --reuse-values --set-json "secondFactor.requiredGroups=$1" > $WK/au.log 2>&1 || { fail "authn upgrade with requiredGroups $1"; tail -5 $WK/au.log; return 1; }
   kc -n $NS patch deploy authn --type json -p '[{"op":"add","path":"/spec/template/spec/containers/0/livenessProbe/initialDelaySeconds","value":90}]' >/dev/null 2>&1
   kc -n $NS rollout status deploy/authn --timeout=600s >/dev/null || { fail "authn not Ready with requiredGroups $1"; return 1; }
   waitfor 36 bash -c "curl -fsS $AUTHN_LOCAL/strategies | jq -e '[.[]|select(.kind==\"oidc\" and .name==\"$OIDCNAME\")]|length==1'" || { fail "authn does not list the OIDCConfig"; return 1; }
   local env; env=$(rg_env)
+  [ "$(authn_pods)" != "$pods0" ] && echo "INFO  authn restarted when its list changed to $1 (a new pod; the list is a setting of its Deployment)" || echo "INFO  authn did NOT restart when its list changed to $1"
   if [ "$1" = '[]' ]; then [ "$env" = '"unset"' ] && pass "authn runs with no required group (the setting is not rendered)" || fail "authn is told $env with an empty list"
   else [ "$env" = "$1" ] && pass "authn runs with requiredGroups $env" || fail "authn is told $env, want $1"; fi
 }
 rgrows() { # rgrows PHASE MINIMUM-VERDICTS ARGS... : the rows of one phase; verdicts are printed and counted, and a run that gave fewer verdicts than expected is a FAIL
   local ph=$1 min=$2 L; shift 2
   L=$(mktemp "$OUT/rows-rg-$ph-XXXXXX.log")
-  py rg "$@" 2>&1 | tee -a "$L" | grep -E '^(PASS|FAIL|INFO)'
+  py ${RGCMD:-rg} "$@" 2>&1 | tee -a "$L" | grep -E '^(PASS|FAIL|INFO)'
   FAILS=$((FAILS + $(grep -c '^FAIL' "$L")))
   local n; n=$(grep -cE '^(PASS|FAIL)' "$L")
   [ "$n" -ge "$min" ] && pass "phase $ph ran to the end ($n verdicts, at least $min expected)" || { fail "phase $ph gave $n verdicts, expected at least $min"; tail -8 "$L"; }
 }
+rgrows2() { RGCMD=rg2 rgrows "$@"; }
+authn_warns() { kc -n $NS logs deploy/authn --tail=-1 2>/dev/null | grep -ci warn; }
 grp_ready() { curl -fsS -o /dev/null -H "Authorization: Bearer $(admin_token)" "$LOCAL/admin/realms/$REALM/group-by-path/$1"; }
 dbq_count() { # dbq_count GROUP [OLDFLOW] [ALIASES]: the lines of hack/second-factor-count.sql
   kc -n keycloak-system exec -i deploy/keycloak-postgres -- psql -X -qAt -v ON_ERROR_STOP=1 -U keycloak -d keycloak -v realm=$REALM -v group="$1" -v oldflow="${2:-krateo-portal-stepup}" -v aliases="${3:-}" \
@@ -151,6 +160,10 @@ got=$(cnt clients_old_flow); [ "$got" = 0 ] && pass "second-factor-count.sql: th
 py sqlfix unbind
 got=$(cnt clients_old_flow sqlcheck sql-old-flow); [ "$got" = 0 ] && pass "second-factor-count.sql: and none once it is unbound (clients_old_flow $got)" || fail "second-factor-count.sql: clients_old_flow is '$got' after unbinding, want 0"
 
+step "i. two code apps for one member, the first one lost (the list is [\"/admins\"])"
+authn_list '["/admins"]' || exit 1
+rgrows2 i 5 i
+
 step "e. two groups in the list: [\"/admins\", \"/approvers\"]"
 authn_list '["/admins","/approvers"]' || exit 1
 rgrows e 10 e
@@ -190,12 +203,28 @@ rgrows f1 4 f1
 
 step "f. the wrong order: the list on, secondFactor.oidcConfig off (warning row)"
 authn_list '["/admins","/approvers"]' || exit 1
+W0=$(authn_warns); P0=$(authn_pods)
 RGOIDC=false; roll_realm "secondFactor.oidcConfig off while the list is on"
+W1=$(authn_warns); [ "$W0" = "$W1" ] && [ "$(authn_pods)" = "$P0" ] && pass "switching oidcConfig off while the list is on: authn did not restart and logged no new warning about it ($W0 matching lines before and after)" || fail "after oidcConfig off: authn log lines about a missing proof $W0 -> $W1, pods changed: $([ "$(authn_pods)" = "$P0" ] && echo no || echo yes)"
 [ -z "$(oidc_methods)" ] && pass "OIDCConfig has no secondFactor block" || fail "OIDCConfig methods: $(oidc_methods)"
 sleep 20
 rgrows f2 3 f2
 step "f. repaired by emptying the list"
 authn_list '[]' || exit 1
 rgrows f1-repaired 4 f1
+
+srows() { :; }                       # the rows of the other legs are not run here
+rel() { rg_rel upgrade; }            # roll (second-factor.sh) upgrades with this leg's values
+
+step "k. the list on, secondFactor.enabled on (the same group), sign-ins running during the switch"
+authn_list '["/admins"]' || exit 1
+RGOIDC=true RGENABLED=true RGPROFILE=true; roll "k. secondFactor.enabled on" true true true on
+rgrows2 k 8 k
+
+step "l. secondFactor.enabled off again while the list stays on, then on again"
+RGENABLED=false; roll "l. secondFactor.enabled off" true true false oidc
+rgrows2 l 7 l
+RGENABLED=true; roll "l. secondFactor.enabled on again" true true true on
+rgrows2 k-again 8 k
 
 echo; echo "== done FAILS=$FAILS $(now) =="

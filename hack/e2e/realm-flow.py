@@ -178,8 +178,12 @@ def walk(br, user, secret, nocode=False, prefer=None, max_steps=9):
                 if prefer == "key" and pg.locator("#try-another-way").count(): tr.append("try-another-way"); pg.click("#try-another-way"); br.settle(); continue
                 if nocode: tr.append("CODE-ASKED"); break
                 tr.append("CODE")
+                devices = pg.locator("div[id^=kc-otp-credential]")
                 if secret != st()["seed"]:
-                    t = pg.locator("div[id^=kc-otp-credential]", has_text="app-")
+                    t = devices.filter(has_text="app-")
+                    if t.count(): t.first.click()
+                elif devices.count() > 1:                       # two apps: the first one is the one without the name "app-..." of an added one
+                    t = devices.filter(has_not_text="app-")
                     if t.count(): t.first.click()
                 pg.fill("input[name=otp]", fresh_totp(secret)); pg.click("#kc-login")
             elif k == "totp-setup":
@@ -617,14 +621,16 @@ def authn_login(code, verifier):
     return c, cause
 
 
-def via(br, user, key, secret=None, **kw):
+def via(br, user, key, secret=None, peek=None, **kw):
     """A sign-in in the browser BR at the address authn offers under KEY (authCodeURL or secondFactorAuthCodeURL), then authn's answer. Returns (what was asked, status, cause)."""
     url = strategy().get(key)
     if not url:
         return ["NO-ADDRESS:" + key], None, ""
     v, c = pkce()
     url += ("&" if "?" in url else "?") + urllib.parse.urlencode({"code_challenge": c, "code_challenge_method": "S256"})
-    br.goto(url); tr = walk(br, user, secret or st()["seed"], **kw)
+    br.goto(url)
+    if peek: peek(br)
+    tr = walk(br, user, secret or st()["seed"], **kw)
     if CB["last"] and "code=" in CB["last"]:
         code = urllib.parse.parse_qs(urllib.parse.urlsplit(CB["last"]).query)["code"][0]
         s, cause = authn_login(code, v)
@@ -698,7 +704,7 @@ def cmd_rg(what, *args):
             say("INFO  (f) wrong order: strategies offer secondFactorAuthCodeURL: %s" % ("yes" if strategy().get("secondFactorAuthCodeURL") else "no"))
             for label, paths in (("member of /admins", ("admins",)), ("member of /approvers", ("approvers",))):
                 u = person_in(True, *paths); br = Browser(p); t, s, c = via(br, u, "authCodeURL"); br.close()
-                verdict(s == 403, "(f) wrong order: %s is refused" % label, "asked %s, authn %s %s" % (t, s, c))
+                verdict(s == 403 and c == "SignInMethodNotAllowed", "(f) wrong order: %s is refused with 403 SignInMethodNotAllowed" % label, "asked %s, authn %s %s" % (t, s, c))
                 say("INFO  (f) wrong order: %s: authn answers %s, cause %s" % (label, s, c))
             like_c(p, "(f) wrong order: person in neither", "devs")
         elif what == "h":                    # h1 (keys on), then wait for the realm to be rolled to keys off, then h2
@@ -735,6 +741,65 @@ def cmd_rg(what, *args):
             t5, s5, c5 = via(br, u, "secondFactorAuthCodeURL", prefer="code")
             verdict("CODE" in t5 and "KEY" not in t5 and s5 == 200, "(h) keys off again: the code of the same person still works -> authn 200", "asked %s, authn %s %s" % (t5, s5, c5))
             br.close()
+    return FAILS
+
+
+def devices_page(br):
+    """What the code page shows when the person holds more than one app: the names, and which one is preselected. Names only, never a code."""
+    pg = br.page
+    try:
+        names = [re.sub(r"\s+", " ", t).strip()[:40] for t in pg.locator("div[id^=kc-otp-credential]").all_inner_texts()]
+        checked = pg.locator("div[id^=kc-otp-credential] input:checked, input[name=selectedCredentialId]:checked").evaluate_all("els => els.map(e => e.closest('div[id^=kc-otp-credential]') ? e.closest('div[id^=kc-otp-credential]').innerText.trim().slice(0, 40) : e.value.slice(0, 8))")
+        say("INFO  (i) the code page offers %d device(s): %s; preselected: %s" % (len(names), names, checked or "none marked"))
+    except Exception as e:
+        say("INFO  (i) the code page could not be read: %s" % str(e)[:80])
+
+
+def cmd_rg2(what):
+    listen()
+    with sync_playwright() as p:
+        if what == "i":                      # two code apps, one lost
+            u = person_in(True, "admins"); br = Browser(p)
+            go(br, PORTAL, {}, u, nocode=True)
+            tr, _ = go(br, "account-console", {"kc_action": "CONFIGURE_TOTP"}, u)
+            secret2 = getattr(br, "new_secret", None); br.close()
+            verdict(tr[:2] == ["CODE", "SET-UP-APP"] and n_of(u, "otp") == 2 and secret2, "(i) a second code app is added on the account page, the existing code first", "asked %s, apps %d" % (tr, n_of(u, "otp")))
+            b2 = Browser(p); t1, s1, c1 = via(b2, u, "authCodeURL")
+            t2, s2, c2 = via(b2, u, "secondFactorAuthCodeURL", peek=devices_page)
+            verdict(refused_for_code(t1, s1, c1) and "CODE" in t2 and s2 == 200, "(i) with two apps: the code of the FIRST app -> authn 200", "password only: authn %s %s; then asked %s, authn %s" % (s1, c1, t2, s2)); b2.close()
+            b3 = Browser(p); via(b3, u, "authCodeURL")
+            t3, s3, c3 = via(b3, u, "secondFactorAuthCodeURL", secret=secret2, peek=devices_page)
+            verdict("CODE" in t3 and s3 == 200, "(i) in a new browser the code of the SECOND app -> authn 200", "asked %s, authn %s %s" % (t3, s3, c3))
+            first = [c["id"] for c in api("GET", "/users/%s/credentials" % uid(u)) if c["type"] == "otp" and c.get("userLabel") == "t"]
+            b3.ctx.clear_cookies(); go(b3, PORTAL, {}, u, nocode=True)
+            tr, _ = go(b3, "account-console", {"kc_action": "delete_credential:" + first[0]}, u, secret=secret2)
+            verdict(len(first) == 1 and "CODE" in tr and "CONFIRM-DELETE" in tr and n_of(u, "otp") == 1, "(i) the first app is deleted on the account page after the code of the second", "asked %s, apps %d" % (tr, n_of(u, "otp"))); b3.close()
+            b4 = Browser(p); via(b4, u, "authCodeURL")
+            t4, s4, c4 = via(b4, u, "secondFactorAuthCodeURL", secret=secret2)
+            verdict("CODE" in t4 and s4 == 200, "(i) the first app is gone: the second app's code -> authn 200", "asked %s, authn %s %s" % (t4, s4, c4)); b4.close()
+        elif what == "k":                    # secondFactor.enabled on, the list on
+            u = person_in(True, "admins"); br = Browser(p); t, s_, c = via(br, u, "authCodeURL")
+            verdict(s_ == 200 and t.count("CODE") == 1 and t[:2] == ["password", "CODE"], "(k) member with an app at the portal client: exactly ONE code question, authn 200 (the list is on, so 200 means the proof was there)", "asked %s, authn %s %s" % (t, s_, c)); br.close()
+            u = person_in(False, "admins"); br = Browser(p); t, s_, c = via(br, u, "authCodeURL")
+            say("INFO  (k) member without an app at the portal client: asked %s, authn %s %s" % (t, s_, c))
+            sec = getattr(br, "new_secret", None)
+            if "SET-UP-APP" in t and sec:
+                t2, s2, c2 = via(br, u, "secondFactorAuthCodeURL", secret=sec)
+                verdict(s2 == 200 and "CODE" in t2, "(k) member without an app: the code of the new app -> authn 200", "asked %s, authn %s %s" % (t2, s2, c2))
+            else:
+                verdict(False, "(k) member without an app: the set-up of an app was not offered", "asked %s" % t)
+            br.close()
+            for client in ("account-console", APPC):
+                u = person_in(True, "admins"); br = Browser(p); tr, tok = go(br, client, {}, u); br.close()
+                verdict(tr.count("CODE") == 1 and bool(tok), "(k) member with an app at %s (no authn): asked for the code" % client, str(tr))
+                u = person_in(False, "admins"); br = Browser(p); tr, tok = go(br, client, {}, u); br.close()
+                verdict("SET-UP-APP" in tr and bool(tok), "(k) member without an app at %s (no authn): the set-up of an app is offered" % client, str(tr))
+                u = person_in(False, "devs"); br = Browser(p); tr, tok = go(br, client, {}, u); br.close()
+                verdict("CODE" not in tr and "SET-UP-APP" not in tr and bool(tok), "(k) control: a person who is not a member at %s: not asked" % client, str(tr))
+        elif what == "l":                    # secondFactor.enabled off again, the list still on: the rows of a and b
+            like_a(p, "(l) member with a code app", "admins")
+            like_a(p, "(l) member without a code app", "admins", app=False)
+            like_c(p, "(l) person outside the list", "devs")
     return FAILS
 
 
@@ -786,6 +851,7 @@ def main():
     elif c == "keycheck": sys.exit(cmd_keycheck(sys.argv[2]))
     elif c == "keyrows": sys.exit(cmd_keyrows())
     elif c == "rg": sys.exit(cmd_rg(*sys.argv[2:]))
+    elif c == "rg2": sys.exit(cmd_rg2(sys.argv[2]))
     elif c == "sqlfix": cmd_sqlfix(sys.argv[2])
     elif c == "loop": cmd_loop(*sys.argv[2:5])
     elif c == "session": cmd_session(sys.argv[2]); sys.exit(FAILS)
