@@ -47,6 +47,7 @@ CTX = ssl.create_default_context(cafile=E["CA_FILE"]) if E.get("CA_FILE") else N
 def urlopen(req, data=None, timeout=30):
     return urllib.request.build_opener(urllib.request.HTTPSHandler(context=CTX)).open(req, data, timeout)
 FLOW = "first-sign-in-new-account"
+REQUIRED_PAIR = [("idp-create-user-if-unique", "REQUIRED"), ("idp-review-profile", "REQUIRED")]
 PROVIDERS = [tuple(x.split(":")) for x in E["PROVIDERS"].split(",")] if E.get("PROVIDERS") else [("up-oidc", "oidc"), ("up-saml", "saml"), ("up-caps", "caps")]
 ARMS = {"K": dict(trust=True, sync="FORCE", refuse=False), "F": dict(trust=False, sync="FORCE", refuse=False), "R": dict(trust=False, sync="IMPORT", refuse=True),
         "P": dict(trust=False, sync="IMPORT", refuse=True, prefix=True)}
@@ -467,9 +468,9 @@ def first_signin(alias, up_name, acr=None):
     return br, drive(br, start(alias, acr), (up_name, PW[up_name]))
 
 
-def through_mail(br, res, addr, up_name):
-    """a verify-email page: the person's mail is read and its link opened in the same browser. Returns (result after the link, mails that arrived)"""
-    before = len(mails_for(addr))
+def through_mail(br, res, addr, up_name, before=0):
+    """a verify-email page: the person's mail is read and its link opened in the same browser. `before` is how many mails the address had before the sign-in
+    (0 for an address that only this person has). Returns (result after the link, mails that arrived)"""
     link, n, _ = mail_link(addr, before)
     if not link:
         return Result("no-mail"), n - before
@@ -971,9 +972,10 @@ def people_still_get_in(arm, label):
         if up_name not in PW:
             continue
         i0, s0 = uid(REALM, down_name), snapshot(REALM, down_name)
+        m0 = len(mails_for(s0["email"])) if s0 else 0
         br, res = first_signin(alias, up_name)
-        if res.kind == "verify-email":  # an address that the provider changed and that is not confirmed yet (FORCE): not what is checked here
-            res, _ = through_mail(br, res, s0["email"], up_name)
+        if res.kind == "verify-email":  # an address that is not confirmed yet: the person confirms it, which is not what is checked here
+            res, _ = through_mail(br, res, s0["email"], up_name, m0)
         i1, s1 = uid(REALM, down_name), snapshot(REALM, down_name)
         checked += 1
         drop = lambda x: {k: v for k, v in (x or {}).items() if k != "emailVerified"}
@@ -1038,16 +1040,21 @@ def g_window(secs):
         cl = "gw-out-%d" % rounds
         up_user(cl, ex_mail, "Window", "Clash")
         flow = idps().get("up-oidc", {}).get("firstBrokerLoginFlowAlias")
+        st0 = flow_state()
         _, r1 = first_signin("up-oidc", nm)
         _, r2 = first_signin("up-oidc", cl)
+        settled = flow == FLOW and st0 == REQUIRED_PAIR and flow_state() == REQUIRED_PAIR
         kinds_new[r1.kind] = kinds_new.get(r1.kind, 0) + 1
         kinds_clash[r2.kind] = kinds_clash.get(r2.kind, 0) + 1
-        last_clash.append((flow, r2.kind))
+        last_clash.append((settled, r2.kind, r2.code))
         say("FACT  g window round %d: provider names %r; a new person ends at %s; a clash ends at %s; steps in the flow %s" % (rounds, flow, r1.kind, r2.kind, flow_state()))
     ex_after = snapshot(REALM, ex)
     passfail("R", "g window: nothing was ever linked to the existing account during the switch (%d rounds; new persons %s, clashes %s)" % (rounds, kinds_new, kinds_clash), ex_after["links"] == [])
-    passfail("R", "g window: after the provider named the chart's flow every clash ended at an error page (%s)" % [k for f, k in last_clash if f == FLOW][:6],
-             all(k == "error" for f, k in last_clash if f == FLOW) and any(f == FLOW for f, k in last_clash))
+    done = [(k, c_) for st, k, c_ in last_clash if st]
+    part = [(k, c_) for st, k, c_ in last_clash if not st and k == "error"]
+    fact("g window: rounds while the flow was still being built that ended at an error page (nobody got in, nothing was created or linked)", len(part))
+    passfail("R", "g window: once the provider named the chart's flow with both steps REQUIRED, every clash ended at the error page with status 409 (%d rounds)" % len(done),
+             bool(done) and all(k == "error" and c_ == 409 for k, c_ in done))
 
 
 # ---- setup and waits ------------------------------------------------------------------------------------------------------------
