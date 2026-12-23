@@ -39,7 +39,7 @@ realm:
     defaultLocale: en
 ```
 
-`enabled: true` needs at least one `supportedLocales` entry, and `defaultLocale` must be one of them. The texts of a language come from the Keycloak theme; a language the theme has no texts for shows English. `supportedLocales` needs a keycloak-config-kog whose KeycloakRealm declares it, otherwise the render fails and names it. `oidcConfig.graphics.displayNameKey` (and the same key of a listed public client) lets the portal translate the sign-in button.
+`enabled: true` needs at least one `supportedLocales` entry, and `defaultLocale` must be one of them. The texts of a language come from the Keycloak theme; a language the theme has no texts for shows English. `supportedLocales` needs a keycloak-config-kog whose KeycloakRealm declares it, otherwise the render fails and names it. `oidcConfig.graphics.displayNameKey` (and the same key of a listed public client) lets the portal translate the sign-in button; it needs authn-crds >= 0.66.0, the first release whose OIDCConfig declares `graphics.displayNameKey` (the render fails, naming it, where the installed CRD lacks it).
 
 How Keycloak chooses, read from the source of Keycloak 26.8.3 (not run here):
 
