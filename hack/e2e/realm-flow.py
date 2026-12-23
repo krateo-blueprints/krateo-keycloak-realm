@@ -194,12 +194,12 @@ def walk(br, user, secret, nocode=False, prefer=None, max_steps=9):
                 if nocode: tr.append("KEY-ASKED"); break          # a person with the password only holds no key
                 tr.append("KEY"); pg.click("#authenticateWebAuthnButton")
             elif k == "choose":
-                opts = pg.locator("#kc-select-credential-form [name=authenticationExecution]"); is_key = re.compile("key", re.I)
+                opts = pg.locator("li:has(#kc-select-credential-form) [role=button], #kc-select-credential-form button"); is_key = re.compile("key", re.I)
                 want = opts.filter(has_text=is_key) if prefer == "key" else opts.filter(has_not_text=is_key)
                 tr.append("CHOICE-OF-%d" % opts.count())
                 try: want.first.click(timeout=5000)
                 except Exception as e:
-                    say("INFO  the option could not be clicked (%d match): %s" % (want.count(), re.sub(r"\s+", " ", str(e))[-400:])); want.first.evaluate("b => b.form.requestSubmit(b)")
+                    say("INFO  the option could not be clicked (%d match): %s" % (want.count(), re.sub(r"\s+", " ", str(e))[-400:])); tr.append("NO-SUCH-OPTION"); break
             elif "Click here to proceed" in txt: pg.locator("a", has_text="Click here").first.click(); tr.append("proceed")
             elif "delete" in txt.lower() and pg.locator("#kc-login, button[type=submit]").count(): tr.append("CONFIRM-DELETE"); pg.locator("#kc-login, button[type=submit]").first.click()
             else:
