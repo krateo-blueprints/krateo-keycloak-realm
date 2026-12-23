@@ -382,6 +382,12 @@ cmp_steps() {
 }
 step_config_id() { api GET "/authentication/flows/$(jq -rn --arg f "$1" '$f|@uri')/executions" | jq -r --arg p "$2" '[.[]|select(.providerId==$p and .level==0)][0].authenticationConfig // empty'; }
 step_config() { api GET "/authentication/config/$1"; }
+# sign-ins that run while the provider itself is replaced: no flow changes, so not one may fail, at any moment
+signins_start() { rm -f $WK/stop; : > $OUT/loop-$1.log; py loop $WK/stop $OUT/loop-$1.log members > $OUT/loop-$1.out 2>&1 & SLP=$!; sleep 30; }
+signins_end() { # NAME LABEL
+  sleep 30; touch $WK/stop; wait $SLP 2>/dev/null; local n b; n=$(wc -l < $OUT/loop-$1.log | tr -d ' '); b=$(awk '$4!="OK"' $OUT/loop-$1.log | wc -l | tr -d ' ')
+  [ "$n" -ge 5 ] && [ "$b" = 0 ] && pass "sign-ins while $2: none of $n failed" || fail "sign-ins while $2: $b of $n failed (at least 5 are needed)"
+}
 # (Keycloak shows a setting it has no name for as "**********", so for "by.hand" only its presence is read here)
 steps_before() { # one declared setting changed by hand and one undeclared added on step A; one undeclared added on step B
   cmp_steps before; local rc=$?
@@ -423,6 +429,7 @@ srows off
 if [ -n "$KOG_BASE" ]; then
   step "0b. a setting changed by hand before the provider is upgraded"; steps_before
   step "1. keycloak-config-kog $KOG_BASE -> $KOGV in place"
+  signins_start kog-up
   (cd $WK/pull && hm upgrade keycloak-config-kog ./keycloak-config-kog-$KOGV.tgz -n $NS \
     --set keycloak.baseUrl=$KC_URL --set auth.bootstrap.enabled=true --set auth.bootstrap.namespace=keycloak-system) > $WK/k2.log 2>&1 \
     && pass "keycloak-config-kog upgraded in place" || { fail "KOG upgrade"; tail -20 $WK/k2.log; exit 1; }
@@ -430,6 +437,7 @@ if [ -n "$KOG_BASE" ]; then
     && pass "the new CRDs are served" || { fail "the new CRDs are not served"; exit 1; }
   waitfor 60 kc -n $NS wait --for=condition=Ready restdefinition --all --timeout=5s && settle && pass "every RestDefinition and every object of the release is Ready after it" || { fail "not Ready after the KOG upgrade"; exit 1; }
   want_state "realm_browser_flow=krateo-realm-levels portal_flow=krateo-portal-stepup-levels" && pass "it changes no flow" || fail "the KOG upgrade changed a flow: $(state)"
+  signins_end kog-up "the provider is upgraded"
   steps_after
 fi
 py session save | tee -a $OUT/session.log
@@ -456,6 +464,25 @@ fi
 CH=$BASETGZ OLD=1; roll "4. back to realm chart $BASE_CHART" false false false off
 [ -z "$(oidc_methods)" ] && pass "OIDCConfig has no secondFactor block again" || fail "OIDCConfig methods after going back: $(oidc_methods)"
 want_state "realm_browser_flow=krateo-realm-levels portal_flow=krateo-portal-stepup-levels" && pass "the flows are the same as before" || fail "state after going back: $(state)"
+if [ -n "$KOG_BASE" ]; then
+  step "5. keycloak-config-kog $KOGV -> $KOG_BASE in place"
+  signins_start kog-back
+  IDS=$(kc get keycloakauthenticationexecutions.keycloak.ogen.krateo.io -A -o json | jq -S '[.items[]|{n:(.metadata.namespace+"/"+.metadata.name),u:.metadata.uid,i:.status.id}]|sort_by(.n)')
+  (cd $WK/pull && hm upgrade keycloak-config-kog ./keycloak-config-kog-$KOG_BASE.tgz -n $NS \
+    --set keycloak.baseUrl=$KC_URL --set auth.bootstrap.enabled=true --set auth.bootstrap.namespace=keycloak-system) > $WK/k3.log 2>&1 \
+    && pass "keycloak-config-kog back at $KOG_BASE in place" || { fail "KOG back"; tail -20 $WK/k3.log; exit 1; }
+  sleep 60
+  waitfor 60 kc -n $NS wait --for=condition=Ready restdefinition --all --timeout=5s && settle && pass "every RestDefinition and every object of the release is Ready after it" || { fail "not Ready after going back"; exit 1; }
+  signins_end kog-back "the provider goes back"
+  # with the older provider's controllers at work for a while: nothing is created again, nothing moves
+  sleep 240; settle && pass "still Ready 4 min later" || fail "not Ready 4 min later"
+  [ "$(kc get keycloakauthenticationexecutions.keycloak.ogen.krateo.io -A -o json | jq -S '[.items[]|{n:(.metadata.namespace+"/"+.metadata.name),u:.metadata.uid,i:.status.id}]|sort_by(.n)')" = "$IDS" ] \
+    && pass "the same sign-in steps as before, none created again ($(jq length <<<"$IDS"))" || fail "sign-in steps were created again"
+  want_state "realm_browser_flow=krateo-realm-levels portal_flow=krateo-portal-stepup-levels" && pass "it changes no flow" || fail "going back changed a flow: $(state)"
+  cmp_steps back && pass "step settings: nothing differs" || fail "step settings: something differs after going back"
+  srows off after
+  echo "INFO  waitFor served by $KOG_BASE: $(kc get crd keycloakauthenticationexecutions.keycloak.ogen.krateo.io -o json | jq '[.spec.versions[]|select(.served)|(.schema.openAPIV3Schema.properties.spec.properties // {})|has("waitFor")]|any')"
+fi
 echo; echo "== done FAILS=$FAILS $(now) =="
 exit $FAILS
 fi
