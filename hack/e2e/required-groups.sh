@@ -93,11 +93,11 @@ rgrows() { # rgrows PHASE MINIMUM-VERDICTS ARGS... : the rows of one phase; verd
   [ "$n" -ge "$min" ] && pass "phase $ph ran to the end ($n verdicts, at least $min expected)" || { fail "phase $ph gave $n verdicts, expected at least $min"; tail -8 "$L"; }
 }
 grp_ready() { curl -fsS -o /dev/null -H "Authorization: Bearer $(admin_token)" "$LOCAL/admin/realms/$REALM/group-by-path/$1"; }
-dbq_count() { # dbq_count GROUP [OLDFLOW]: the lines of hack/second-factor-count.sql
-  kc -n keycloak-system exec -i deploy/keycloak-postgres -- psql -X -qAt -v ON_ERROR_STOP=1 -U keycloak -d keycloak -v realm=$REALM -v group="$1" -v oldflow="${2:-krateo-portal-stepup}" \
+dbq_count() { # dbq_count GROUP [OLDFLOW] [ALIASES]: the lines of hack/second-factor-count.sql
+  kc -n keycloak-system exec -i deploy/keycloak-postgres -- psql -X -qAt -v ON_ERROR_STOP=1 -U keycloak -d keycloak -v realm=$REALM -v group="$1" -v oldflow="${2:-krateo-portal-stepup}" -v aliases="${3:-}" \
     < "$ROOT/hack/second-factor-count.sql" 2>> $WK/count.err
 }
-cnt() { dbq_count "${2:-sqlcheck}" "${3:-}" | awk -F'|' -v w="$1" '$2 == w {print $3}'; }
+cnt() { dbq_count "${2:-sqlcheck}" "${3:-}" "${4:-}" | awk -F'|' -v w="$1" '$2 == w {print $3}'; }
 cnt_is() { # cnt_is WHAT WANT TEXT
   local got; got=$(cnt "$1"); [ "$got" = "$2" ] && pass "second-factor-count.sql: $3 ($1 $got)" || { fail "second-factor-count.sql: $3: $1 is '$got', want $2"; tail -3 $WK/count.err; }
 }
@@ -138,6 +138,12 @@ cnt_atleast people_password 5 "people with a password are seen (the query sees c
 cnt_is clients_old_flow 0 "no client is bound to the old flow"
 cnt_atleast clients_bound 1 "bindings are seen (the portal's own)"
 [ "$(dbq_count nosuchgroup | awk -F'|' '$2=="group_exists"{print $3} $2=="people"{print "p" $3}' | tr '\n' ' ')" = "0 p0 " ] && pass "second-factor-count.sql: a group that does not exist says group_exists 0 and people 0" || fail "second-factor-count.sql: unknown group: $(dbq_count nosuchgroup | tr '\n' ' ')"
+cnt_atleast accounts 5 "accounts are seen (the query sees names)"
+cnt_is names_like_alias 0 "no alias given: no name counted"
+py sqlfix names
+for a in "customer-oidc,customer-saml:3" "customer-other:0" "customer:0"; do
+  got=$(cnt names_like_alias sqlcheck "" "${a%%:*}"); [ "$got" = "${a##*:}" ] && pass "second-factor-count.sql: aliases ${a%%:*}: names_like_alias $got (letters, digits and hyphens only are compared, case ignored)" || fail "second-factor-count.sql: aliases ${a%%:*}: names_like_alias is '$got', want ${a##*:}"
+done
 # this realm was installed with realmFlow, so the old portal flow was never made: a flow of its own stands for the old steps, named by the query's oldflow
 py sqlfix bind
 got=$(cnt clients_old_flow sqlcheck sql-old-flow); [ "$got" = 1 ] && pass "second-factor-count.sql: a client bound to the flow named as the old one is counted (clients_old_flow $got)" || fail "second-factor-count.sql: clients_old_flow is '$got' with a client bound to sql-old-flow, want 1"

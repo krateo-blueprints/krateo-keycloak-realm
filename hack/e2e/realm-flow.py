@@ -758,6 +758,10 @@ def cmd_sqlfix(what):
         hk = open(os.path.join(WORK, "rg-hk")).read().strip()
         put_group(hk, api("GET", "/group-by-path/sqlcheck")["id"])
         say("sqlfix: the member with a code app and a key joined sqlcheck")
+    elif what == "names":
+        for n in ("customer-oidc-x", "customer.x", "customer-oidcx", "Customer-SAML-y", "customer-oidc_-z"):
+            api("POST", "/users", {"username": n, "enabled": True})
+        say("sqlfix: five accounts named after a provider's alias, some of them not matching")
     elif what == "bind":
         # a flow of its own stands for "the old steps": this realm was installed with realmFlow, so the old portal flow was never made
         api("POST", "/authentication/flows", {"alias": "sql-old-flow", "description": "stands for the old sign-in steps", "providerId": "basic-flow", "topLevel": True, "builtIn": False})
