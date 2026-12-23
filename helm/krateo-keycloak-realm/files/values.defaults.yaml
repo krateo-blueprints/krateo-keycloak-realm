@@ -172,6 +172,22 @@ realm:
       - UPDATE_PROFILE_ERROR
       - UPDATE_EMAIL
       - UPDATE_EMAIL_ERROR
+      # The failures of a sign-in through an outside identity provider (a refused first sign-in, for one): the only event of such an
+      # attempt. Failures only; their successes are written beside the LOGIN.
+      - IDENTITY_PROVIDER_LOGIN_ERROR
+      - IDENTITY_PROVIDER_FIRST_LOGIN_ERROR
+      - IDENTITY_PROVIDER_POST_LOGIN_ERROR
+      - IDENTITY_PROVIDER_RESPONSE_ERROR
+      # An outside provider linked to an account (a first sign-in to an existing account, or a person adding one) and its failures, a link
+      # replaced, and the person removing one. An administrator's removal is an admin event. Stored ahead of the reader that records them.
+      - FEDERATED_IDENTITY_LINK
+      - FEDERATED_IDENTITY_LINK_ERROR
+      - FEDERATED_IDENTITY_OVERRIDE_LINK
+      - REMOVE_FEDERATED_IDENTITY
+      # An account that came into being through a sign-in through an outside provider or by self-registration, and the failed attempts at
+      # the latter. An account made by an administrator is an admin event. Stored ahead of the reader that records them.
+      - REGISTER
+      - REGISTER_ERROR
     listeners:
       - jboss-logging
   # Admin events: what administrators and service accounts change through the Admin API (e.g. a
@@ -720,6 +736,28 @@ groupsClient:
   roles:
     - manage-users
     - view-identity-providers
+  # As identityLifecycle.extraDefaultClientScopes: Keycloak >= 26.8.2 answers 401 on the Admin REST API to a token without kc-admin-api.
+  extraDefaultClientScopes:
+    - kc-admin-api
+
+# The client of identity-lifecycle's IDENTITY PROVIDER EVENTS READER (its `eventsReader` values block; `identity-lifecycle events`):
+# confidential, service account only, built exactly like identityLifecycle's (the same template). The reader calls Keycloak's admin
+# API with client_credentials and the Secret below, which it mounts (eventsReader.realms[].clientSecretRef), and writes the realm's
+# stored user events as audit records. Its service account holds EXACTLY `roles` of `roleClientId`: view-events (read the stored
+# events) and view-users (a person's name is looked up by id: GET /users/{id} needs view-users or manage-users, query-users alone is
+# refused), the smallest set that does all of that. It never writes anything. The render is refused when the realm does not store
+# the event types the reader writes records for (realm.events.enabled and realm.events.types). Needs keycloak-config-kog >= 0.8.0
+# (and >= 0.26.0 for extraDefaultClientScopes). Set eventsReader.realms[].clientId and .clientSecretRef to these defaults.
+eventsReaderClient:
+  enabled: false
+  clientId: identity-lifecycle-events
+  secret:
+    name: identity-lifecycle-events-idp
+    key: clientSecret
+  roleClientId: realm-management
+  roles:
+    - view-events
+    - view-users
   # As identityLifecycle.extraDefaultClientScopes: Keycloak >= 26.8.2 answers 401 on the Admin REST API to a token without kc-admin-api.
   extraDefaultClientScopes:
     - kc-admin-api
