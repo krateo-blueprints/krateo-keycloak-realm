@@ -19,7 +19,7 @@ on:
     inputs:
       kog_ref:
         description: "git ref of krateo-blueprints/keycloak-provider-kog to package (waitFor on both flow binding kinds)"
-        default: "feat/realm-flow-binding"
+        default: "0.30.0"
 
 permissions:
   contents: read
@@ -61,7 +61,7 @@ jobs:
         env:
           OUT: ${{ runner.temp }}/out
           BASE_CHART: ${{ matrix.base }}
-          KOG_REF: ${{ inputs.kog_ref || 'feat/realm-flow-binding' }}
+          KOG_REF: ${{ inputs.kog_ref || '0.30.0' }}
           KOG_BASE: ${{ matrix.kog_base }}
           OASGEN_VERSION: ${{ matrix.oasgen }}
           AUTHN_VERSION: ${{ matrix.authn }}
