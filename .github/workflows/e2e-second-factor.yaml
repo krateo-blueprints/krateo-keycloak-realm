@@ -1,6 +1,6 @@
 name: e2e-second-factor
 
-# Kind end-to-end of secondFactor (hack/e2e/second-factor.sh), on top of stepUpLadder.realmFlow, with real browser sign-ins: the three switches rolled one
+# Kind end-to-end of secondFactor (hack/e2e/second-factor.sh), plus a leg that sets authn's secondFactor.requiredGroups (hack/e2e/required-groups.sh), on top of stepUpLadder.realmFlow, with real browser sign-ins: the three switches rolled one
 # after the other (amr, oidcConfig, enabled) with the rows of each state, exactly one realm browser binding, the direct grant flow, and the switches backed
 # out in the opposite order. keycloak-config-kog and authn are the published charts (the KOG serves waitFor on the binding kinds). No secrets: Keycloak runs in the cluster and every credential is generated inside it.
 on:
@@ -9,6 +9,8 @@ on:
       - "helm/krateo-keycloak-realm/**"
       - "hack/e2e/second-factor.sh"
       - "hack/e2e/realm-flow.py"
+      - "hack/e2e/required-groups.sh"
+      - "hack/second-factor-count.sql"
       - "hack/step-settings*"
       - ".github/workflows/e2e-second-factor.yaml"
   workflow_dispatch:
@@ -51,7 +53,13 @@ jobs:
             kog: "0.31.0"
             kog_late: "1"
             kc: "0.16.0"
-    timeout-minutes: 90
+          # authn's secondFactor.requiredGroups against this chart's levels (hack/e2e/required-groups.sh): secondFactor.enabled stays false
+          - name: required groups
+            leg: required-groups
+            base: ""
+            kog_base: ""
+            kog: "0.31.0"
+    timeout-minutes: ${{ matrix.leg == 'required-groups' && 120 || 90 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,8 +73,9 @@ jobs:
           install_only: true
 
       - name: End-to-end
-        timeout-minutes: 80
+        timeout-minutes: ${{ matrix.leg == 'required-groups' && 105 || 80 }}
         env:
+          LEG: ${{ matrix.leg }}
           OUT: ${{ runner.temp }}/out
           KOG_VERSION: ${{ inputs.kog_version || matrix.kog }}
           BASE_CHART: ${{ matrix.base }}
@@ -92,6 +101,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: e2e-second-factor-${{ matrix.base || 'switches' }}${{ matrix.kog_late && '-late' }}
+          name: e2e-second-factor-${{ matrix.leg || matrix.base || 'switches' }}${{ matrix.kog_late && '-late' }}
           path: ${{ runner.temp }}/out
           if-no-files-found: warn
