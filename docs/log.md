@@ -9,7 +9,7 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
-## Unreleased
+## 2026-12-24 — 0.33.0: a minimum sign-in level for a client, signing out at the provider
 
 ### `clients[].stepUp`: a client can ask for a minimum sign-in level
 
