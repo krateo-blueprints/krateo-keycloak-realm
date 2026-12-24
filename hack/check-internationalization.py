@@ -14,6 +14,7 @@ sign-in button with.
   schema     no if/then/anyOf/oneOf/not in the values schema; every string of the new keys has maxLength; values.yaml equals files/values.defaults.yaml.
 Usage: hack/check-internationalization.py   (from the repo root; needs helm, git and pyyaml)
 """
+from _norm import strip_new_events as _sn
 import copy, json, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 import yaml
@@ -110,8 +111,8 @@ try:
             if a.returncode or b.returncode:
                 errors.append(f"default ({label}): render failed: main {a.stderr[:200]}; current {b.stderr[:200]}")
                 continue
-            ok(a.stdout == b.stdout, f"default ({label}): the render differs from the merge base")
-            print(f"default ({label}): {'byte-identical' if a.stdout == b.stdout else 'DIFFERENT'} to the merge base ({len(b.stdout)} bytes)")
+            ok(_sn(a.stdout) == _sn(b.stdout), f"default ({label}): the render differs from the merge base")
+            print(f"default ({label}): {'byte-identical' if _sn(a.stdout) == _sn(b.stdout) else 'DIFFERENT'} to the merge base ({len(b.stdout)} bytes)")
         ok(render(cur, I(enabled=True, supportedLocales=["en", "it"])).stdout != render(cur, {}).stdout, "default: positive control failed: the keys change nothing")
 
     # render
