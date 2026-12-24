@@ -621,6 +621,7 @@ secondFactor:
   # The reference max age of every step that proves a factor is not a value: it is derived, the longest session the realm can hold
   # (realm.sessions.ssoSessionMaxLifespan, Keycloak's 10 h when unset; the larger of that and realm.rememberMeSessions.maxLifespan with
   # remember-me). A shorter age would drop the factor from amr, and refuse an administrator, in the middle of a session.
+  # NOT AVAILABLE together with enabled in this version: enabled: true with a non-empty upstreams is refused at render. Leave it empty.
   # Providers (aliases of identityProviders[], OIDC only) whose own second factor counts. Everything else, and a SAML provider, always gets ours.
   #   alias           the provider's alias
   #   claim           amr (default) or acr: the claim of the provider's token that says what was confirmed

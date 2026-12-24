@@ -1820,10 +1820,20 @@ secondFactor:
     {{- end }}
 {{- end -}}
 
+{{- /* secondFactor.upstreams is not available together with secondFactor.enabled in this version. This is the one place that refuses it:
+delete this define and its include in kr.checkSecondFactor to lift the refusal. With enabled false, upstreams renders as it always did. */ -}}
+{{- define "kr.checkSecondFactorUpstreams" -}}
+{{- $v := include "kr.values" . | fromYaml -}}
+{{- if and $v.secondFactor.enabled $v.secondFactor.upstreams -}}
+{{- fail "secondFactor.upstreams is not available together with secondFactor.enabled in this version: leave upstreams empty" -}}
+{{- end -}}
+{{- end -}}
+
 {{- /* The three switches of secondFactor, rolled one after the other on a running installation: amr, oidcConfig, enabled. Each is refused without the one before it. */ -}}
 {{- define "kr.checkSecondFactor" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
 {{- $sf := $v.secondFactor -}}
+{{- include "kr.checkSecondFactorUpstreams" . -}}
 {{- if or $sf.amr.enabled $sf.oidcConfig.enabled $sf.enabled -}}
 {{- if not (and $v.stepUpLadder.enabled $v.stepUpLadder.realmFlow) -}}{{- fail "secondFactor needs stepUpLadder.enabled and stepUpLadder.realmFlow: the references and the block are part of the realm's flow with levels, which is also the one realm binding" -}}{{- end -}}
 {{- end -}}

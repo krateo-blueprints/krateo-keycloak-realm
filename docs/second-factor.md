@@ -24,7 +24,7 @@ A running installation moves in three steps; each is refused without the one bef
 | `secondFactor.groups` | names of groups declared in `groups[]`; the chart sets the group attribute on exactly these |
 | `secondFactor.attribute.name` / `.value` | the group attribute the condition reads (default `second-factor: required`) |
 | `secondFactor.directGrantFlowAlias` | alias of the direct grant flow (the browser flow is `stepUpLadder.realmFlowAlias`) |
-| `secondFactor.upstreams[]` | OIDC identity providers whose own second factor counts: `alias`, `claim` (`amr` or `acr`), `acceptedValues` (plain values) |
+| `secondFactor.upstreams[]` | OIDC identity providers whose own second factor counts: `alias`, `claim` (`amr` or `acr`), `acceptedValues` (plain values). Not available together with `secondFactor.enabled` in this version: the render refuses `enabled: true` with a non-empty `upstreams` (leave it empty) |
 
 It also needs `userProfile.enabled` and `realm.attributes["acr.loa.map"]` with a level 1 and a level 2 acr.
 

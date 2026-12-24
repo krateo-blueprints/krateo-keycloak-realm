@@ -11,6 +11,12 @@ timestamp: 2026-11-11T00:00:00Z
 
 ## Unreleased
 
+### Breaking: `secondFactor.upstreams` is not available together with `secondFactor.enabled`
+
+`secondFactor.enabled: true` with a non-empty `secondFactor.upstreams` now stops at render: "secondFactor.upstreams is not available together with secondFactor.enabled in this version: leave upstreams empty". `upstreams` with `enabled: false` renders as before.
+
+**Breaking.** A release that sets both stops at render. **What to do:** set `secondFactor.upstreams: []` (every sign-in through such a provider then gets the realm's own second factor like any other), or keep `secondFactor.enabled: false`. The refusal is one named check (`kr.checkSecondFactorUpstreams` in `_helpers.tpl`); `hack/check-second-factor.py` expects it.
+
 ### Breaking: Every outside provider says what its first sign-in does
 
 A provider of `identityProviders[]` now sets `existingAccounts: refuse` or `firstBrokerLoginFlowAlias` (a flow of your own choosing; Keycloak's own is `first broker login`). With neither, the render stops with a sentence that names both. Both together are refused, as before. No new key.
