@@ -19,7 +19,7 @@ on:
         default: "0.27.0"
       kc_blueprint_ref:
         description: "commit of krateo-blueprints/krateo-keycloak-blueprint with keycloak.truststores"
-        default: "6593b79d675a76b4118f96e8bee63632b335d6a2"
+        default: "e50886ebaf3a7fe7a189ced8a72ede8b340bf5af"
 
 permissions:
   contents: read
@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: krateo-blueprints/krateo-keycloak-blueprint
-          ref: ${{ inputs.kc_blueprint_ref || '6593b79d675a76b4118f96e8bee63632b335d6a2' }}
+          ref: ${{ inputs.kc_blueprint_ref || 'e50886ebaf3a7fe7a189ced8a72ede8b340bf5af' }}
           path: kc-blueprint
 
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
