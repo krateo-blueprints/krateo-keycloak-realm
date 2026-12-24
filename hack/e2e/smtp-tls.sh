@@ -423,6 +423,86 @@ until_cmd 120 5 curl -fsS "$LOCAL/realms/master/.well-known/openid-configuration
 waitfor 60 kc -n keycloak-system wait --for=condition=Ready keycloak/keycloak --timeout=5s
 attempt unknown yes "d (control): the same server, authority B now known"
 
+# ---- what the chart's README says about a ConfigMap source: measured here --------------------------------------------------------------------------
+kc_helm() { # kc_helm RELEASE TRUSTSTORES-JSON [more helm args]: the Keycloak chart with the same values as the install, a different list (never --reuse-values)
+  local rel=$1 ts=$2; shift 2
+  hm upgrade --install "$rel" ./keycloak-0.0.0-ci.tgz -n keycloak-system --set-json "keycloak.truststores=$ts" \
+    --set keycloak.hostname=$KC_PUBLIC_URL --set keycloak.ingress.enabled=false \
+    --set-json 'keycloak.additionalOptions=[{"name":"hostname-backchannel-dynamic","value":"true"}]' \
+    --set db.provider=external --set db.host=keycloak-postgres --set db.secret.create=false --set db.secret.name=keycloak-db "$@" > $WK/kc-up.log 2>&1
+}
+serving() { curl -fsS --max-time 4 "$LOCAL/realms/master/.well-known/openid-configuration" >/dev/null 2>&1; }
+kc_ready() { kc -n keycloak-system wait --for=condition=Ready keycloak/keycloak --timeout=5s >/dev/null 2>&1; }
+pod_uid() { kc -n keycloak-system get pod keycloak-0 -o jsonpath='{.metadata.uid}' 2>/dev/null; }
+swap_realm_host() { # swap_realm_host HOST: the realm's mail server, everything else as in step a
+  realm_values "$1" 587 true false keycloak-smtp > $WK/realm-x.yaml
+  hm upgrade smtp $CHARTTGZ -n $NS -f $WK/realm-x.yaml > $WK/r-x.log 2>&1 && pass "release smtp upgraded (mail server $1)" || { fail "realm upgrade for $1"; tail -20 $WK/r-x.log; exit 1; }
+  ready_wait "mail server" smtp; wait_smtp "$1" 587 true false
+}
+# until_trusted SINK SECONDS: asks for the mail every 10 s until the inbox grows (the new authority is trusted) or the time is up; prints the seconds
+until_trusted() {
+  local sink=$1 max=$2 t0 before; t0=$(date +%s); before=$(inbox $sink $EMAIL)
+  while [ $(( $(date +%s) - t0 )) -lt "$max" ]; do
+    forgot >/dev/null 2>&1
+    sleep 8
+    [ "$(inbox $sink $EMAIL)" -gt "$before" ] && { echo $(( $(date +%s) - t0 )); return 0; }
+  done
+  echo none; return 1
+}
+step "f: which keys of a ConfigMap are read: a ConfigMap source holding a certificate under a key of any name, and a text file that is no certificate"
+mkca c; mkca e
+mailserver mail-cm c 587 starttls
+mailserver mail-cm2 e 587 starttls
+SINK_PORT_cm=18028 SINK_PORT_cm2=18029
+pf -n $NS svc/mail-cm $SINK_PORT_cm:8025 & PF_PIDS+=($!)
+pf -n $NS svc/mail-cm2 $SINK_PORT_cm2:8025 & PF_PIDS+=($!)
+for sk in cm cm2; do p=SINK_PORT_$sk; waitfor 24 curl -fsS http://127.0.0.1:${!p}/api/v1/messages || { fail "inbox mail-$sk"; exit 1; }; done
+kc -n keycloak-system create configmap mail-ca-cm --from-file=anything.txt=$WK/ca-c.crt --from-literal=notes.md='this file is not a certificate' >/dev/null && pass "the ConfigMap mail-ca-cm holds authority C's public certificate under the key anything.txt and a text file notes.md"
+POD0=$(pod_uid); T0=$(date +%s)
+TS_BOTH='[{"name":"mail-ca","secret":{"name":"mail-ca"}},{"name":"mail-ca-cm","configMap":{"name":"mail-ca-cm"}}]'
+kc_helm keycloak "$TS_BOTH" && pass "helm upgrade keycloak: a ConfigMap entry added next to the Secret" || { fail "helm upgrade with the ConfigMap"; tail -20 $WK/kc-up.log; exit 1; }
+until_cmd 120 2 sh -c "[ \"\$(kubectl --kubeconfig $KCFG -n keycloak-system get pod keycloak-0 -o jsonpath='{.metadata.uid}' 2>/dev/null)\" != '$POD0' ]" && echo "MEASURED: adding a ConfigMap entry replaced the pod $(( $(date +%s) - T0 )) s after the upgrade"
+until_cmd 120 5 serving && pass "Keycloak starts and answers with a text file in the ConfigMap's folder ($(( $(date +%s) - T0 )) s after the upgrade): a file that is no certificate did not stop it" || fail "Keycloak does not answer with notes.md in the ConfigMap"
+waitfor 60 kc_ready
+echo "MEASURED: the folder of the source in the pod: $(kc -n keycloak-system exec keycloak-0 -- ls /opt/keycloak/conf/truststores/configmap-mail-ca-cm 2>&1 | tr '\n' ' ')"
+echo "MEASURED: Keycloak's log about the text file: $(kc -n keycloak-system logs keycloak-0 2>&1 | grep -i -E 'notes.md|truststore|not a valid|could not parse|skipp' | head -3 | cut -c1-240 | tr '\n' '|')"
+swap_realm_host mail-cm.$NS.svc.cluster.local
+attempt cm yes "f: the certificate under the key anything.txt of the ConfigMap is trusted"
+
+step "g: the CA in the ConfigMap changes (C replaced by E): restart, and the time until the new authority is trusted"
+swap_realm_host mail-cm2.$NS.svc.cluster.local
+attempt cm2 no "g (before): authority E is not known yet"
+POD1=$(pod_uid); T0=$(date +%s)
+kc -n keycloak-system create configmap mail-ca-cm --from-file=anything.txt=$WK/ca-e.crt --from-literal=notes.md='this file is not a certificate' --dry-run=client -o yaml | kc -n keycloak-system apply -f - >/dev/null && pass "the ConfigMap's certificate is replaced by E's"
+TT=$(until_trusted cm2 420)
+[ "$TT" != none ] && pass "g: authority E is trusted $TT s after the change (the mail of Forgot password? arrived)" || fail "g: authority E was not trusted within 420 s"
+[ "$(pod_uid)" != "$POD1" ] && echo "MEASURED: a changed ConfigMap replaced the Keycloak pod: yes" || echo "MEASURED: a changed ConfigMap replaced the Keycloak pod: no (the same pod uid)"
+waitfor 60 kc_ready
+swap_realm_host mail-cm.$NS.svc.cluster.local
+attempt cm no "g: authority C is no longer trusted after it left the ConfigMap"
+
+step "h: a ConfigMap that does not exist and is not optional: an instance that is RUNNING, then a fresh one"
+POD2=$(pod_uid); T0=$(date +%s)
+TS_MISSING='[{"name":"mail-ca","secret":{"name":"mail-ca"}},{"name":"mail-ca-cm","configMap":{"name":"mail-ca-cm"}},{"name":"late","configMap":{"name":"late-ca"}}]'
+kc_helm keycloak "$TS_MISSING" && pass "helm upgrade keycloak: a third entry names the ConfigMap late-ca, which does not exist" || { fail "helm upgrade with a missing ConfigMap"; tail -20 $WK/kc-up.log; exit 1; }
+SERVED=0; TOTAL=0
+for _ in $(seq 1 24); do TOTAL=$((TOTAL+1)); serving && SERVED=$((SERVED+1)); sleep 5; done
+echo "MEASURED: 120 s after the option was switched on without the ConfigMap: Keycloak answered $SERVED of $TOTAL times; pod replaced: $([ "$(pod_uid)" != "$POD2" ] && echo yes || echo no); pod: $(kc -n keycloak-system get pod keycloak-0 --no-headers 2>&1 | tr -s ' ' | cut -c1-80); Keycloak CR: $(kc -n keycloak-system get keycloak keycloak -o json | jq -c '[.status.conditions[]? | {type, status, message}]' | cut -c1-400)"
+echo "MEASURED: annotations of the StatefulSet naming what is missing: $(kc -n keycloak-system get sts keycloak -o json | jq -c '.metadata.annotations | with_entries(select(.key | test("missing|watch")))')"
+kc -n keycloak-system create configmap late-ca --from-file=late.crt=$WK/ca-c.crt >/dev/null; T1=$(date +%s)
+until_cmd 120 5 serving && echo "MEASURED: the ConfigMap created: Keycloak answers $(( $(date +%s) - T1 )) s later" || echo "MEASURED: the ConfigMap created: Keycloak did not answer within 600 s"
+waitfor 120 kc_ready && pass "h: Keycloak is Ready again $(( $(date +%s) - T1 )) s after the ConfigMap was created" || fail "h: Keycloak is not Ready after the ConfigMap was created"
+# fresh instance: a second Keycloak (its own database, the same chart) whose only truststore entry is a missing ConfigMap
+kc -n keycloak-system exec deploy/keycloak-postgres -- psql -U keycloak -d postgres -c 'create database kcfresh' >/dev/null 2>&1 || echo "(the database for the fresh instance could not be made)"
+if kc_helm kcfresh '[{"name":"nope","configMap":{"name":"no-such-ca"}}]' --set keycloak.name=kcfresh --set db.database=kcfresh --set keycloak.hostname=https://kcfresh.example.com --set bootstrapAdmin.enabled=false; then
+  sleep 90
+  echo "MEASURED: a FRESH instance with a missing, non-optional ConfigMap after 90 s: pods: $(kc -n keycloak-system get pods -l app.kubernetes.io/instance=kcfresh --no-headers 2>&1 | tr -s ' ' | cut -c1-90 | tr '\n' '|'); Keycloak CR: $(kc -n keycloak-system get keycloak kcfresh -o json 2>/dev/null | jq -c '[.status.conditions[]? | {type, status, message}]' | cut -c1-300)"
+  kc -n keycloak-system create configmap no-such-ca --from-file=ca.crt=$WK/ca-c.crt >/dev/null; T2=$(date +%s)
+  waitfor 120 kc -n keycloak-system wait --for=condition=Ready keycloak/kcfresh --timeout=5s && echo "MEASURED: the fresh instance is Ready $(( $(date +%s) - T2 )) s after the ConfigMap was created" || echo "MEASURED: the fresh instance was NOT Ready 600 s after the ConfigMap was created"
+else
+  echo "MEASURED: the fresh instance could not be installed: $(tail -3 $WK/kc-up.log | tr '\n' ' ' | cut -c1-300)"
+fi
+
 step "e: the credentials stay out of Keycloak's log and the controllers' logs"
 kc -n keycloak-system logs keycloak-0 > $WK/kc-all.log 2>&1
 for d in $(kc -n $NS get deploy -o name 2>/dev/null | grep -E -- '-(realm|controller)$'); do kc -n $NS logs "$d" --tail=-1 >> $WK/kc-all.log 2>&1; done
