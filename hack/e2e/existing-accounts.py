@@ -566,7 +566,7 @@ def down_group(path):
 class Ctx:
     def __init__(self, arm, alias, kind):
         self.arm, self.alias, self.kind = arm, alias, kind
-        self.tag = "%s-%s" % (arm.lower(), {"oidc": "o", "saml": "s", "caps": "c"}[kind])
+        self.tag = "%s-%s%s" % (arm.lower(), {"oidc": "o", "saml": "s", "caps": "c"}[kind], E.get("NAME_SUFFIX", ""))   # NAME_SUFFIX: a second pass in the same realm makes other people
         self.label = "[%s/%s]" % (arm, kind)
         self.dec = arm in ("R", "P")                  # the arms whose rows decide (PASS or FAIL)
         self.prefix = bool(ARMS[arm].get("prefix"))   # the person's name here is "<alias>-<name at the provider>"

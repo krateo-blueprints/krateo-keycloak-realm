@@ -533,6 +533,21 @@ step "arm P: R plus a user name mapper that gives each person the name <alias>-<
 arm P P
 run_py left-out-P left-out P
 run_py rows-P rows P a b c f k p x
+# The row report of existing-accounts-cases.sh, through the same main loop (STRICT_ROWS=1, rows named): a row that applies nowhere in arm P ends with status 90 and
+# the line NOTHING RAN; a row that applies ends with status 0 and RAN n checks. The second pass makes other people (NAME_SUFFIX); its FAIL lines count like any.
+strict_py() { # strict_py LABEL WANT_STATUS WANT_LINE ROW: one named row, the status and a line of the report are checked
+  local l=$1 want=$2 pat=$3; shift 3
+  STRICT_ROWS=1 ROWS_NAMED=1 NAME_SUFFIX=-strict pyenv rows P "$@" > $WK/py-$l.out 2>&1; local rc=$?
+  count_out $l
+  if [ "$want" = 0 ]; then
+    [ $rc -eq 0 ] || [ "$(grep -c '^FAIL' $WK/py-$l.out || true)" -gt 0 ] || fail "$l: the status is $rc, expected 0"
+  else
+    [ $rc -eq "$want" ] && pass "$l: the status is $want" || fail "$l: the status is $rc, expected $want"
+  fi
+  grep -Eq "$pat" $WK/py-$l.out && pass "$l: the report has a line like $pat" || fail "$l: the report has no line like $pat"
+}
+strict_py strict-nothing 90 '^NOTHING RAN: row i ' i
+strict_py strict-ran 0 '^RAN [1-9][0-9]* checks: row a for ' a
 step "the way back: every provider names Keycloak's own flow again"
 arm back K back
 run_py g-back g-back
