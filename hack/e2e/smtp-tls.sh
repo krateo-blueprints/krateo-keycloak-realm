@@ -461,7 +461,7 @@ kc -n keycloak-system create configmap mail-ca-cm --from-file=anything.txt=$WK/c
 POD0=$(pod_uid); T0=$(date +%s)
 TS_BOTH='[{"name":"mail-ca","secret":{"name":"mail-ca"}},{"name":"mail-ca-cm","configMap":{"name":"mail-ca-cm"}}]'
 kc_helm keycloak "$TS_BOTH" && pass "helm upgrade keycloak: a ConfigMap entry added next to the Secret" || { fail "helm upgrade with the ConfigMap"; tail -20 $WK/kc-up.log; exit 1; }
-until_cmd 120 2 sh -c "[ \"\$(kubectl --kubeconfig $KCFG -n keycloak-system get pod keycloak-0 -o jsonpath='{.metadata.uid}' 2>/dev/null)\" != '$POD0' ]" && echo "MEASURED: adding a ConfigMap entry replaced the pod $(( $(date +%s) - T0 )) s after the upgrade"
+until_cmd 120 2 sh -c "[ \"\$(kubectl --kubeconfig $KCFG -n keycloak-system get pod keycloak-0 -o jsonpath='{.metadata.uid}' 2>/dev/null)\" != '$POD0' ]" && echo "MEASURED: adding a ConfigMap entry replaced the pod $(( $(date +%s) - T0 )) s after the upgrade" || fail "f: VOID: the pod was not replaced within 240 s after a ConfigMap entry was added, so the restart time could not be measured"
 until_cmd 120 5 serving && pass "Keycloak starts and answers with a text file in the ConfigMap's folder ($(( $(date +%s) - T0 )) s after the upgrade): a file that is no certificate did not stop it" || fail "Keycloak does not answer with notes.md in the ConfigMap"
 waitfor 60 kc_ready
 echo "MEASURED: the folder of the source in the pod: $(kc -n keycloak-system exec keycloak-0 -- ls /opt/keycloak/conf/truststores/configmap-mail-ca-cm 2>&1 | tr '\n' ' ')"
@@ -496,17 +496,17 @@ for _ in $(seq 1 24); do TOTAL=$((TOTAL+1)); serving && SERVED=$((SERVED+1)); sl
 echo "MEASURED: 120 s after the option was switched on without the ConfigMap: Keycloak answered $SERVED of $TOTAL times; pod replaced: $([ "$(pod_uid)" != "$POD2" ] && echo yes || echo no); pod: $(kc -n keycloak-system get pod keycloak-0 --no-headers 2>&1 | tr -s ' ' | cut -c1-80); Keycloak CR: $(kc -n keycloak-system get keycloak keycloak -o json | jq -c '[.status.conditions[]? | {type, status, message}]' | cut -c1-400)"
 echo "MEASURED: annotations of the StatefulSet naming what is missing: $(kc -n keycloak-system get sts keycloak -o json | jq -c '.metadata.annotations | with_entries(select(.key | test("missing|watch")))')"
 kc -n keycloak-system create configmap late-ca --from-file=late.crt=$WK/ca-c.crt >/dev/null; T1=$(date +%s)
-until_cmd 120 5 serving && echo "MEASURED: the ConfigMap created: Keycloak answers $(( $(date +%s) - T1 )) s later" || echo "MEASURED: the ConfigMap created: Keycloak did not answer within 600 s"
+until_cmd 120 5 serving && echo "MEASURED: the ConfigMap created: Keycloak answers $(( $(date +%s) - T1 )) s later" || fail "h: VOID: Keycloak did not answer within 600 s after the missing ConfigMap was created"
 waitfor 120 kc_ready && pass "h: Keycloak is Ready again $(( $(date +%s) - T1 )) s after the ConfigMap was created" || fail "h: Keycloak is not Ready after the ConfigMap was created"
 # fresh instance: a second Keycloak (its own database, the same chart) whose only truststore entry is a missing ConfigMap
-kc -n keycloak-system exec deploy/keycloak-postgres -- psql -U keycloak -d postgres -c 'create database kcfresh' >/dev/null 2>&1 || echo "(the database for the fresh instance could not be made)"
-if kc_helm kcfresh '[{"name":"nope","configMap":{"name":"no-such-ca"}}]' --set keycloak.name=kcfresh --set db.database=kcfresh --set keycloak.hostname=https://kcfresh.example.com --set bootstrapAdmin.enabled=false; then
+kc -n keycloak-system exec deploy/keycloak-postgres -- psql -U keycloak -d postgres -c 'create database kcfresh' >/dev/null 2>&1 || fail "h: VOID: the database for the fresh instance could not be made, so the fresh start could not be measured"
+if kc_helm kcfresh '[{"name":"nope","configMap":{"name":"no-such-ca"}}]' --set keycloak.name=kcfresh --set db.database=kcfresh --set keycloak.hostname=https://kcfresh.example.com --set bootstrapAdmin.enabled=false --set bootstrapAdmin.service.enabled=false; then
   sleep 90
   echo "MEASURED: a FRESH instance with a missing, non-optional ConfigMap after 90 s: pods: $(kc -n keycloak-system get pods -l app.kubernetes.io/instance=kcfresh --no-headers 2>&1 | tr -s ' ' | cut -c1-90 | tr '\n' '|'); Keycloak CR: $(kc -n keycloak-system get keycloak kcfresh -o json 2>/dev/null | jq -c '[.status.conditions[]? | {type, status, message}]' | cut -c1-300)"
   kc -n keycloak-system create configmap no-such-ca --from-file=ca.crt=$WK/ca-c.crt >/dev/null; T2=$(date +%s)
-  waitfor 120 kc -n keycloak-system wait --for=condition=Ready keycloak/kcfresh --timeout=5s && echo "MEASURED: the fresh instance is Ready $(( $(date +%s) - T2 )) s after the ConfigMap was created" || echo "MEASURED: the fresh instance was NOT Ready 600 s after the ConfigMap was created"
+  waitfor 120 kc -n keycloak-system wait --for=condition=Ready keycloak/kcfresh --timeout=5s && echo "MEASURED: the fresh instance is Ready $(( $(date +%s) - T2 )) s after the ConfigMap was created" || fail "h: the fresh instance was NOT Ready 600 s after the ConfigMap was created"
 else
-  echo "MEASURED: the fresh instance could not be installed: $(tail -3 $WK/kc-up.log | tr '\n' ' ' | cut -c1-300)"
+  fail "h: VOID: the fresh instance could not be installed, so the fresh start could not be measured: $(tail -3 $WK/kc-up.log | tr '\n' ' ' | cut -c1-300)"
 fi
 
 echo; echo "SUMMARY fails=$FAILS keycloak=$KCVER kog=$KOGV oasgen=$OASGENV authn=$AUTHNV snowplow=$SNOWV"
