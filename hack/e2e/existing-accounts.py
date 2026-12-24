@@ -1057,7 +1057,60 @@ def row_p(c):
             passfail("R", "%s p: the person signs in at the account page (to try the name change)" % c.label, False)
 
 
-ROWS = {"a": row_a, "b": row_b, "c": row_c, "d": row_d, "e": row_e, "f": row_f, "h": row_h, "k": row_k, "i": row_i, "j": row_j, "p": row_p}
+def crossed_providers(first, second, name, direction):
+    """one made-up person at the outside provider signs in here for the first time through provider `first` and gets an account; then the same person signs in
+    through provider `second` with the same address: refused (HTTP 409, the event error federated_identity_account_exists), the first account unchanged and linked
+    to the first provider only, no second account, no mail, no session for the second attempt. Control: the person signs in again through the first provider."""
+    tag, em = "x-" + direction, first.mail(name)
+    up_user(name, em, "Cross", "Person", groups=[UP_GROUP_A])
+    br, res = first_signin(first.alias, name)
+    res = first.settle(br, res, em, name)
+    ex = first.dn(name)
+    snap = snapshot(REALM, ex)
+    show("%s %s after the first sign-in through %s: %s" % (first.label, tag, first.alias, ex), snap)
+    passfail("R", "%s %s: the person gets in through %s (callback) and has one account linked to it only" % (first.label, tag, first.alias),
+             res.kind == "callback" and bool(snap) and snap["links"] == [first.alias] and snap["email"] == em)
+    if not snap or snap["links"] != [first.alias]:
+        return
+    remember_linked(first.alias, name, ex)
+    e0, _ = refusal_events()
+    n0, m0, s0 = user_count(REALM), len(mails_for(em)), sessions(REALM, ex)
+    br2, res2 = first_signin(second.alias, name)
+    for _ in range(10):   # the event is written a moment after the page
+        e1, e_all = refusal_events()
+        if e1 > e0:
+            break
+        time.sleep(1)
+    after = snapshot(REALM, ex)
+    n1, m1, s1 = user_count(REALM), len(mails_for(em)), sessions(REALM, ex)
+    show("%s %s after the attempt through %s: %s" % (first.label, tag, second.alias, ex), after)
+    say("FACT  %s %s: the page's sentence (HTTP %s): %s" % (first.label, tag, res2.code, res2.page.text[:600] if res2.page else ""))
+    passfail("R", "%s %s: through %s with the same address: an error page, HTTP status 409" % (first.label, tag, second.alias), res2.kind == "error" and res2.code == 409)
+    passfail("R", "%s %s: the event error federated_identity_account_exists is recorded (%d to %d)" % (first.label, tag, e0, e1), e1 > e0)
+    passfail("R", "%s %s: the first account is unchanged" % (first.label, tag), after == snap)
+    passfail("R", "%s %s: it still lists exactly one provider, %s" % (first.label, tag, first.alias), bool(after) and after["links"] == [first.alias])
+    passfail("R", "%s %s: no second account (%d to %d; the address belongs to %s only)" % (first.label, tag, n0, n1, ex),
+             n1 == n0 and users_by_email(REALM, em) == [ex] and (second.dn(name) == ex or snapshot(REALM, second.dn(name)) is None))
+    passfail("R", "%s %s: no mail is sent (%d to %d)" % (first.label, tag, m0, m1), m1 == m0)
+    passfail("R", "%s %s: no session for the second attempt (%d to %d) and no callback" % (first.label, tag, s0, s1), s1 == s0 and res2.kind != "callback")
+    br3, res3 = first_signin(first.alias, name)
+    passfail("R", "%s %s: control: the same person signs in again through %s and gets in (callback)" % (first.label, tag, first.alias), res3.kind == "callback")
+
+
+def row_x(c):
+    """the same person through both providers (OIDC and SAML) with the same address, in both directions; arms R and P"""
+    if not c.dec or c.kind != "oidc":
+        return
+    saml = [a for a, k in PROVIDERS if k == "saml"]
+    passfail(c.arm, "%s x: a SAML provider is set up next to the OIDC one" % c.label, bool(saml))
+    if not saml:
+        return
+    s = Ctx(c.arm, saml[0], "saml")
+    crossed_providers(c, s, c.n("x-fwd"), "oidc-then-saml")
+    crossed_providers(s, c, s.n("x-rev"), "saml-then-oidc")
+
+
+ROWS = {"a": row_a, "b": row_b, "c": row_c, "d": row_d, "e": row_e, "f": row_f, "h": row_h, "k": row_k, "i": row_i, "j": row_j, "p": row_p, "x": row_x}
 
 
 def guarded(name, fn, c):

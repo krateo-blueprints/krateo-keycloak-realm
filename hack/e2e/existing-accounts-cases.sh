@@ -26,7 +26,8 @@
 #     well as by the HTTP status 409.
 #   - ROWS: the rows to run: a (a new person), b (the same address), c (the same name, capitals), d (a name that is an address and the reverse), f (changed
 #     name, address and groups), h (the way out: the old account deleted), j (five refusals do not lock the existing account), p (arm P: the alias in the name),
-#     i (adding a provider on the account page; arm K or R). Default: a b c d.
+#     i (adding a provider on the account page; arm K or R), x (arm R or P: the same person signs in through the OIDC and then the SAML provider with the same
+#     address, and the other way round; needs one provider of each kind in PROVIDERS). Default: a b c d.
 set -u
 KC_URL=${KC_URL:-https://keycloak.example.com}
 REALM=${REALM:-platform}

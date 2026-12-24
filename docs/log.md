@@ -9,6 +9,10 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## Next release
+
+**tests**: `hack/e2e/existing-accounts.py` has a new row `x`: the same person, with one address, signs in for the first time through the OIDC provider and then through the SAML provider, and the other way round; with `existingAccounts: refuse` the second sign-in is refused (HTTP 409, `federated_identity_account_exists`), the first account stays unchanged with one linked provider, and the person gets in again through the first provider. Arms R and P; the default rows of `existing-accounts-cases.sh` stay `a b c d`.
+
 ## 2026-12-24 — 0.33.0: a minimum sign-in level for a client, signing out at the provider
 
 ### `clients[].stepUp`: a client can ask for a minimum sign-in level

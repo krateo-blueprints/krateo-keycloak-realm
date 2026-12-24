@@ -11,6 +11,7 @@
 #   K  Keycloak's own "first broker login", trustEmail true            F  the same, trustEmail false
 #   R  identityProviders[].existingAccounts: refuse, trustEmail false, provider syncMode IMPORT, group mappers FORCE
 # Rows (docs in hack/e2e/existing-accounts.py): a a new person; b the same address; c the same name (and capital letters); d a name that is an address and the reverse;
+#   x (R, P) the same person through the OIDC and the SAML provider with one address, both directions: the second sign-in is refused, the first account stays;
 #   e (K, F) level 2 after a link; f the provider changes name, first name and address, and groups; g the switch K -> R and back by helm upgrade, with sign-ins while it
 #   happens; and the uninstall. The rows of K and F print FACT lines; the rows of R print PASS or FAIL, and the exit status is the number of FAIL lines.
 # LADDER=1 (default) runs the realm with stepUpLadder.realmFlow (the flow after every sign-in through a provider is then in use); LADDER=0 without it.
@@ -531,7 +532,7 @@ run_py left-out-R left-out R
 step "arm P: R plus a user name mapper that gives each person the name <alias>-<name at the provider>"
 arm P P
 run_py left-out-P left-out P
-run_py rows-P rows P a b c f k p
+run_py rows-P rows P a b c f k p x
 step "the way back: every provider names Keycloak's own flow again"
 arm back K back
 run_py g-back g-back
