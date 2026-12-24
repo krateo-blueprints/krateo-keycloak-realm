@@ -13,16 +13,18 @@
 #   groupsClient   (any Keycloak) release grp: the groups-service client's own token creates, describes, changes and deletes a group, adds and removes a
 #               person, reads the members, the identity providers and a provider's mappers; a call outside its roles (create a provider or a client,
 #               change the realm) is 403
-#   eventsReaderClient (any Keycloak) release evr, in four states: on (the client in Keycloak, its service account holds exactly view-events and
+#   eventsReaderClient (any Keycloak) release evr, in five states: on (the client in Keycloak, its service account holds exactly view-events and
 #               view-users, kc-admin-api is a default scope, and its own token reads GET /events with 200); off with deletionPolicy orphan (its three CRs
 #               are gone, the Password generator, the ExternalSecret and the Secret stay, the client stays in Keycloak with its rights and its token
-#               still works); on again (the same client is adopted, same internal id, the Secret unchanged by sha256, everything Ready); and
+#               still works); on again (the same client is adopted, same internal id, the Secret unchanged by sha256, everything Ready);
+#               the published chart BACK_VERSION without the key and this chart again (the client and its Secret stay the same both ways); and
 #               eventsReaderClient.deletionPolicy delete then off, the chart-wide policy staying orphan (the client is gone from Keycloak, the Secret stays; the realm and the portal client
 #               keep the orphan policy and stay)
 #   < 26.8.2    both releases reconcile; main's KeycloakClientDefaultClientScope is not Ready (the scope does not exist), ctrl renders none;
 #               the same call is 200 for both (no scope check on that Keycloak)
 # Every credential is generated inside this script and never printed. Exit status: the number of FAIL lines.
 set -uo pipefail
+BACKV=${BACK_VERSION:-0.31.0}  # the published chart of the way back: one from before eventsReaderClient
 OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.61.0} SNOWV=${SNOWPLOW_VERSION:-1.12.90} KCCHARTV=${KC_CHART_VERSION:-0.10.0} KOGV=${KOG_VERSION:?KOG_VERSION (a keycloak-config-kog release serving KeycloakClientDefaultClientScope)}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -86,6 +88,7 @@ pull oci://ghcr.io/krateo-blueprints/charts/keycloak-operator $KCCHARTV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak $KCCHARTV
 pull oci://ghcr.io/external-secrets/charts/external-secrets 2.15.0
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOGV
+pull oci://ghcr.io/krateo-blueprints/charts/krateo-keycloak-realm $BACKV
 # This chart (the working tree), packaged from a COPY so the CHART_VERSION placeholder is stamped without touching the tree.
 cp -R "$CHART" $WK/realm-src
 sed -i.bak "s/CHART_VERSION/0.0.0-ci/g" $WK/realm-src/Chart.yaml && rm -f $WK/realm-src/Chart.yaml.bak
@@ -487,6 +490,25 @@ until_cmd 120 5 ev_all_ready && pass "again: the client and its role mapping$([ 
 [ "$(ev_cid)" = "$CID1" ] && pass "again: the same client is adopted (same internal id)" || fail "again: the client's id is '$(ev_cid)', was $CID1"
 [ "$(ev_secret_hash)" = "$H1" ] && pass "again: the Secret is unchanged (sha256)" || fail "again: the Secret changed"
 ev_assert_client "again"
+
+# 3b. the last published chart, which has no eventsReaderClient, straight from "on" with the key out of the values; then this chart again
+step "evr: the published chart $BACKV without the key, then this chart again"
+BPKG=$WK/pull/krateo-keycloak-realm-$BACKV.tgz
+hm template evr $BPKG -n $NS -f $WK/evr-values.yaml --set eventsReaderClient.enabled=true > $WK/back-key.yaml 2> $WK/back-key.log && ! grep -q "$ERC" $WK/back-key.yaml \
+  && pass "back: $BACKV knows no eventsReaderClient: with the key set it renders, and nothing of the client" || { fail "back: $BACKV with the key set does not render, or renders the client"; tail -5 $WK/back-key.log; }
+hm upgrade evr $BPKG -n $NS -f $WK/evr-values.yaml > $WK/r-evr.log 2>&1 && pass "back: helm upgrade to $BACKV" || { fail "back: upgrade to $BACKV"; tail -20 $WK/r-evr.log; exit 1; }
+until_cmd 60 5 ev_cr_gone && pass "back: the client's CRs ($WANTCR) are gone from the cluster" || fail "back: $(ev_cr_count) of the client's CRs are still there"
+until_cmd 60 5 ready keycloakrealm.keycloak.ogen.krateo.io $ER && pass "back: realm evr Ready under $BACKV" || fail "back: realm evr not Ready under $BACKV"
+ev_generators "back"
+sleep 20
+[ "$(ev_cid)" = "$CID1" ] && pass "back: the client stays in Keycloak, same internal id" || fail "back: the client in Keycloak is '$(ev_cid)', was $CID1"
+[ "$(ev_secret_hash)" = "$H1" ] && pass "back: the Secret is unchanged (sha256)" || fail "back: the Secret changed"
+ev_assert_client "back"
+evr_up true "" && pass "forward: helm upgrade to this chart with eventsReaderClient.enabled=true" || { fail "forward: upgrade"; tail -20 $WK/r-evr.log; exit 1; }
+until_cmd 120 5 ev_all_ready && pass "forward: all of the client's CRs are Ready" || { fail "forward: not all Ready"; kc -n $NS get $KCL,$RMK,$KD 2>&1 | grep evr; }
+[ "$(ev_cid)" = "$CID1" ] && pass "forward: the same client is adopted (same internal id)" || fail "forward: the client's id is '$(ev_cid)', was $CID1"
+[ "$(ev_secret_hash)" = "$H1" ] && pass "forward: the Secret is unchanged (sha256)" || fail "forward: the Secret changed"
+ev_assert_client "forward"
 
 # 4. off with the client's own deletionPolicy delete (the chart-wide one stays orphan): the policy is read from the CR, so it is set while the client is on, and only then is the client switched off
 step "evr: eventsReaderClient.deletionPolicy delete, then enabled=false"
