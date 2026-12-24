@@ -9,7 +9,7 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
-## Unreleased
+## 2026-12-24 — 0.32.0: sign-in languages, what a first sign-in through an outside provider does, more stored events, the events reader client
 
 ### Breaking: `secondFactor.upstreams` is not available together with `secondFactor.enabled`
 
@@ -51,7 +51,7 @@ Nothing is removed from the list, and nothing else in the realm changes (`hack/e
 **Run end to end.** `hack/e2e/languages.sh` (workflow `e2e-languages`) sets the languages through this chart and keycloak-config-kog and reads the sign-in page in a real browser: the update from the published chart with no languages leaves the realm identical apart from the event types this release adds (exactly those), the languages arrive exactly as set, the page is Italian with `ui_locales`, with `Accept-Language` and as `defaultLocale`, a language taken out of the list goes, the keys taken out of the values leave the realm as it was, the refusal names the release where the installed KeycloakRealm lacks `supportedLocales`, and the way back to the published chart keeps what the realm held, languages on or off. Pages only; no mail is read.
 
 **Checks.** `enabled: true` without a locale, a `defaultLocale` that is not in the list, a locale listed twice and a malformed code each fail the render with a plain sentence. `supportedLocales` is refused where the installed KeycloakRealm CRD lacks it, `displayNameKey` where the OIDCConfig CRD lacks it (an older CRD would drop them silently). The keycloak-config-kog release that declares `supportedLocales` is written in one place, `kr.kogSupportedLocalesFloor`.
-**Needs.** A keycloak-config-kog whose KeycloakRealm declares `supportedLocales` (set at release); the texts of a second language come from the Keycloak theme, not from this chart.
+**Needs.** A keycloak-config-kog whose KeycloakRealm declares `supportedLocales` (0.32.0); the texts of a second language come from the Keycloak theme, not from this chart.
 
 ## 2026-12-23 — 0.31.0: `identityProviders[].existingAccounts`: a first sign-in never links to an existing account
 

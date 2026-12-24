@@ -37,20 +37,20 @@ jobs:
             base: ""
             kog_base: ""
             # secondFactor.enabled needs waitFor on a sub-flow (keycloak-config-kog 0.31.0)
-            kog: "0.31.0"
+            kog: "0.32.0"
           # a realm that already has realmFlow: keycloak-config-kog first, then this chart with switches 1 and 2 in one step, and the way back
           - name: from 0.25.0 in one step
             base: "0.25.0"
             kog_base: "0.28.0"
-            # the way back of the provider: 0.28.0 cannot follow 0.31.0 (status fields can only be appended), 0.28.1 can
+            # the way back of the provider: 0.28.0 cannot follow 0.31.0 or later (status fields can only be appended), 0.28.1 can
             kog_back: "0.28.1"
-            kog: "0.31.0"
+            kog: "0.32.0"
           # the other order: this chart first, on the older keycloak-config-kog, which is upgraded afterwards; back in the opposite order
           - name: from 0.25.0, the provider afterwards
             base: "0.25.0"
             kog_base: "0.28.0"
             kog_back: "0.28.1"
-            kog: "0.31.0"
+            kog: "0.32.0"
             kog_late: "1"
             kc: "0.16.0"
           # authn's secondFactor.requiredGroups against this chart's levels (hack/e2e/required-groups.sh): secondFactor.enabled stays false
@@ -58,7 +58,7 @@ jobs:
             leg: required-groups
             base: ""
             kog_base: ""
-            kog: "0.31.0"
+            kog: "0.32.0"
     timeout-minutes: ${{ matrix.leg == 'required-groups' && 120 || 90 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

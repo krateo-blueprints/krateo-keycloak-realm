@@ -2,7 +2,7 @@ name: e2e-existing-accounts
 
 # Kind end-to-end of identityProviders[].existingAccounts with REAL brokered sign-ins (the browser's exchange played with an HTTP client, one cookie jar per
 # browser, every page parsed and every form submitted as the page asks; no script runs) and real mails read from a sink. Two realms of one Keycloak: "upstream"
-# (an OIDC and a SAML provider, a test fixture) and "down" (THIS chart from the working tree, keycloak-config-kog 0.31.0 and the delegation stack).
+# (an OIDC and a SAML provider, a test fixture) and "down" (THIS chart from the working tree, keycloak-config-kog 0.32.0 and the delegation stack).
 # Arms K (Keycloak's own first broker login, trustEmail true), F (the same, trustEmail false) and R (existingAccounts: refuse, trustEmail false, provider syncMode
 # IMPORT, group mappers FORCE); rows a to f, the switch from F to R and the way back by helm upgrade, the uninstall. The rows of K and F print facts, those of R PASS or FAIL.
 # Keycloak 26.8.3 (keycloak chart 0.10.0) and the oldest this repository's workflows run, 26.6.3 (0.4.2); and 26.8.3 without stepUpLadder.realmFlow.
@@ -18,8 +18,8 @@ on:
   workflow_dispatch:
     inputs:
       kog_version:
-        description: "keycloak-config-kog chart (>= 0.30.0 with the realm flow; the default is 0.31.0)"
-        default: "0.31.0"
+        description: "keycloak-config-kog chart (>= 0.30.0 with the realm flow; the default is 0.32.0)"
+        default: "0.32.0"
 
 permissions:
   contents: read
@@ -55,7 +55,7 @@ jobs:
           OUT: ${{ runner.temp }}/out
           KC_CHART_VERSION: ${{ matrix.kc_chart }}
           LADDER: ${{ matrix.ladder }}
-          KOG_VERSION: ${{ inputs.kog_version || '0.31.0' }}
+          KOG_VERSION: ${{ inputs.kog_version || '0.32.0' }}
           OASGEN_VERSION: "1.17.0"
         run: hack/e2e/existing-accounts.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
 

@@ -1989,7 +1989,7 @@ name. Refused only where a provider USES such a template, so releases without on
 
 {{- /* The keycloak-config-kog release that declares KeycloakRealm.spec.supportedLocales. The number is set at release and is written ONLY here;
 the refusal below, which names it, is the one place the chart says it. */ -}}
-{{- define "kr.kogSupportedLocalesFloor" -}}NEXT-RELEASE{{- end -}}
+{{- define "kr.kogSupportedLocalesFloor" -}}0.32.0{{- end -}}
 
 {{- /* realm.internationalization: the three keys must agree before anything is applied, in plain sentences. enabled true needs at least one
 supported locale; a defaultLocale, when there are supported locales, must be one of them; no locale twice. Unset renders nothing and is not checked. */ -}}

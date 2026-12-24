@@ -48,7 +48,7 @@ jobs:
         env:
           OUT: ${{ runner.temp }}/out
           KC_CHART_VERSION: ${{ inputs.kc_chart || '0.14.0' }}
-          KOG_VERSION: ${{ inputs.kog_version || '0.30.0' }}
+          KOG_VERSION: ${{ inputs.kog_version || '0.32.0' }}
           OASGEN_VERSION: "1.17.0"
           AUTHN_VERSION: "0.74.0"
           SNOWPLOW_VERSION: "1.12.93"

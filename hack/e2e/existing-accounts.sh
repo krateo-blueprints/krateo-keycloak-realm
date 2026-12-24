@@ -16,7 +16,7 @@
 # LADDER=1 (default) runs the realm with stepUpLadder.realmFlow (the flow after every sign-in through a provider is then in use); LADDER=0 without it.
 # Every credential is generated inside this script and never printed.
 set -uo pipefail
-OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.89.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.10.0} KOGV=${KOG_VERSION:-0.31.0} ESOV=${ESO_VERSION:-2.15.0}
+OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.89.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.10.0} KOGV=${KOG_VERSION:-0.32.0} ESOV=${ESO_VERSION:-2.15.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CHART=$ROOT/helm/krateo-keycloak-realm

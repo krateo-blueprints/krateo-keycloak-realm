@@ -2,7 +2,7 @@
 # Kind end-to-end of a FRESH install in full-path mode: an empty cluster, THIS chart (the working tree) installed once with
 # groupsFullPath: true and groupsFullPathTransition: false (no later helm upgrade), then REAL browser sign-ins whose tokens are read.
 #
-#   KOG_VERSION=0.30.0 KC_CHART_VERSION=0.14.0 OASGEN_VERSION=1.17.0 hack/e2e/fresh-full-path.sh
+#   KOG_VERSION=0.32.0 KC_CHART_VERSION=0.14.0 OASGEN_VERSION=1.17.0 hack/e2e/fresh-full-path.sh
 #
 # Setup: groups admins, devs, tenants -> [test, other]; oidcConfig.allowedGroups /admins, /devs, /tenants/test; local users made by the
 # chart's users[] (admin in admins, dev in devs), one more local user in /tenants and /tenants/test (see "memberships" below); one upstream realm
@@ -28,7 +28,7 @@
 #   administrator and no Admin API call (the only Admin API use for this user is a read of its credentials list, R0); then A2 is that user's sign-in.
 # Every credential is generated inside this script and never printed; JWT payloads are decoded here and only groups and subjects are printed.
 set -uo pipefail
-OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.74.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.14.0} KOGV=${KOG_VERSION:-0.30.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
+OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.74.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.14.0} KOGV=${KOG_VERSION:-0.32.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CHART=$ROOT/helm/krateo-keycloak-realm
