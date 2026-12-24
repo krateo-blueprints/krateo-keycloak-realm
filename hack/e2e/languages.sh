@@ -481,7 +481,7 @@ kc -n $NS get keycloakrealm.keycloak.ogen.krateo.io $REALM -o json | jq -S '.spe
 # named new ones, nothing removed) and nothing else different.
 NEW_EVENT_TYPES='["IDENTITY_PROVIDER_LOGIN_ERROR","IDENTITY_PROVIDER_FIRST_LOGIN_ERROR","IDENTITY_PROVIDER_POST_LOGIN_ERROR","IDENTITY_PROVIDER_RESPONSE_ERROR","FEDERATED_IDENTITY_LINK","FEDERATED_IDENTITY_LINK_ERROR","FEDERATED_IDENTITY_OVERRIDE_LINK","REMOVE_FEDERATED_IDENTITY","REGISTER","REGISTER_ERROR"]'
 EK=$(jq -r 'to_entries[] | select((.value | type) == "array" and (.value | index("LOGIN_ERROR"))) | .key' $WK/cr-before.json | head -1)
-if [ -n "$EK" ] && jq -e --arg k "$EK" --argjson n "$NEW_EVENT_TYPES" '.[$k] == ($b[$k] + $n)' --slurpfile b $WK/cr-before.json $WK/cr-after.json >/dev/null; then
+if [ -n "$EK" ] && jq -e --arg k "$EK" --argjson n "$NEW_EVENT_TYPES" '.[$k] == ($b[0][$k] + $n)' --slurpfile b $WK/cr-before.json $WK/cr-after.json >/dev/null; then
   pass "the KeycloakRealm object's $EK is the old list with exactly the ten event types added in this release, in this order, nothing removed"
 else
   fail "the KeycloakRealm object's ${EK:-event types} is not the old list plus the ten added types"
@@ -493,7 +493,7 @@ jq -e 'has("supportedLocales") or has("internationalizationEnabled") or has("def
 echo "waiting $SETTLE s for two more passes of the realm controller before Keycloak is read"
 sleep $SETTLE
 api GET "" | jq -S . > $WK/realm-after.json
-if jq -e --argjson n "$NEW_EVENT_TYPES" '(.enabledEventTypes | sort) == (($b.enabledEventTypes + $n) | unique | sort)' --slurpfile b $WK/realm-before.json $WK/realm-after.json >/dev/null; then
+if jq -e --argjson n "$NEW_EVENT_TYPES" '(.enabledEventTypes | sort) == (($b[0].enabledEventTypes + $n) | unique | sort)' --slurpfile b $WK/realm-before.json $WK/realm-after.json >/dev/null; then
   pass "Keycloak's enabledEventTypes is the old set plus exactly the ten event types added in this release"
 else
   fail "Keycloak's enabledEventTypes is not the old set plus the ten added types"
