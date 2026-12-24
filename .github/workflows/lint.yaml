@@ -79,6 +79,9 @@ jobs:
           # publicClients[] (opt-in): an empty list renders the same as none (a difference from origin/main is shown as a notice); an entry renders a public PKCE client with the portal's flags,
           # scopes and mappers (one helper), an optional ladder binding and an authn OIDCConfig valid against authn-crds 0.63.0; every refusal fires.
           python3 hack/check-public-clients.py
+          # clients[].stepUp (opt-in): unset renders what it did before; set renders the level attribute, the device and CIBA switches and one flow binding; every refusal fires.
+          python3 hack/check-client-step-up.py
+          python3 hack/check-provider-sign-out.py
           # users[].deactivated (opt-in): false renders the same as absent (a difference from origin/main is shown as a notice); a deactivated user renders an unchanged KeycloakUser, no GroupMembership and
           # one UserLifecycle derived from identityLifecycle, valid against identity-lifecycle's CRD; every refusal fires.
           python3 hack/check-user-deactivated.py
