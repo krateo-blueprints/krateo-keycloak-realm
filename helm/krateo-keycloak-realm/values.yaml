@@ -189,13 +189,13 @@ realm:
       - IDENTITY_PROVIDER_POST_LOGIN_ERROR
       - IDENTITY_PROVIDER_RESPONSE_ERROR
       # An outside provider linked to an account (a first sign-in to an existing account, or a person adding one) and its failures, a link
-      # replaced, and the person removing one. An administrator's removal is an admin event. Stored ahead of the reader that records them.
+      # replaced, and the person removing one. An administrator's removal is an admin event.
       - FEDERATED_IDENTITY_LINK
       - FEDERATED_IDENTITY_LINK_ERROR
       - FEDERATED_IDENTITY_OVERRIDE_LINK
       - REMOVE_FEDERATED_IDENTITY
       # An account that came into being through a sign-in through an outside provider or by self-registration, and the failed attempts at
-      # the latter. An account made by an administrator is an admin event. Stored ahead of the reader that records them.
+      # the latter. An account made by an administrator is an admin event.
       - REGISTER
       - REGISTER_ERROR
     listeners:
