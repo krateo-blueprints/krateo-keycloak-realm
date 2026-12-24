@@ -33,6 +33,20 @@ spec:
   {{- include "kr.requireRealmFields" (dict "crd" (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakrealms.%s" (include "kr.values" $ | fromYaml).resourceGroup)) "keys" (list "editUsernameAllowed") "group" (include "kr.values" $ | fromYaml).resourceGroup "what" "realm.editUsernameAllowed" "fix" "upgrade keycloak-config-kog to >= 0.30.0, whose KeycloakRealm declares editUsernameAllowed, or leave realm.editUsernameAllowed unset") }}
   editUsernameAllowed: {{ $r.editUsernameAllowed }}
   {{- end }}
+  {{- /* realm.internationalization: unset renders nothing, so Keycloak keeps what the realm holds. kr.check has already refused the combinations
+  that cannot work. supportedLocales is the one key an older KeycloakRealm CRD would prune silently, so the render fails where the installed CRD lacks it. */}}
+  {{- $i := $r.internationalization | default dict }}
+  {{- if not (kindIs "invalid" $i.enabled) }}
+  internationalizationEnabled: {{ $i.enabled }}
+  {{- end }}
+  {{- with $i.supportedLocales }}
+  {{- include "kr.requireRealmFields" (dict "crd" (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakrealms.%s" (include "kr.values" $ | fromYaml).resourceGroup)) "keys" (list "supportedLocales") "group" (include "kr.values" $ | fromYaml).resourceGroup "what" "realm.internationalization.supportedLocales" "fix" (printf "upgrade keycloak-config-kog to the first release that declares KeycloakRealm.spec.supportedLocales (>= %s), or leave realm.internationalization.supportedLocales empty" (include "kr.kogSupportedLocalesFloor" $))) }}
+  supportedLocales:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $i.defaultLocale }}
+  defaultLocale: {{ . | quote }}
+  {{- end }}
   {{- /* Password policy and brute force: rendered only when set (nothing by default), so an unset value leaves what the realm holds. */}}
   {{- with (include "kr.realmSecurity" . | fromYaml) }}
   {{- toYaml . | nindent 2 }}

@@ -233,15 +233,34 @@ comp_ref() { kc get crd -o name | sed 's#.*/##' | grep -i '^keycloakrealms\.comp
 cdc_deploy() { kc -n $NS get deploy -o name | sed 's#.*/##' | grep -i 'keycloakrealm' | head -1; }
 comp_ready() { kc -n $NS get "$CKIND.composition.krateo.io/$COMP" -o json | jq -e '[.status.conditions[]?|select(.type=="Ready" and .status=="True")]|length==1' >/dev/null; }
 comp_conditions() { kc -n $NS get "$CKIND.composition.krateo.io/$COMP" -o json | jq -r '(.status.conditions // [])[]|"  "+.type+"="+.status+" "+(.reason // "")+" "+((.message // "")|.[0:400])'; }
-# patch_users JSON: replace the composition's users[] with the given array and wait for a new Helm revision and a Ready composition.
+# settle_revisions: wait until the controller has finished with the spec: observedGeneration equals generation, the composition is
+# Ready, the newest Helm revision is "deployed" and the revision number has not changed for QUIET seconds. One spec change can
+# write more than one revision, with a gap between the operations; reading before the last one would see an object in between.
+# Bounded by LIMIT seconds. Prints how many revisions were written and how long settling took.
+settle_revisions() {
+  local first=$1 quiet=${QUIET:-20} limit=${LIMIT:-240} start=$SECONDS last cur since=$SECONDS
+  last=$(hrev)
+  while [ $((SECONDS - start)) -lt "$limit" ]; do
+    cur=$(hrev)
+    if [ "$cur" != "$last" ]; then last=$cur; since=$SECONDS; fi
+    if [ $((SECONDS - since)) -ge "$quiet" ] && settled && comp_ready && [ "$(hstatus)" = deployed ]; then
+      echo "settled: $((last - first)) Helm revision(s) written ($first -> $last), $((SECONDS - start)) s to settle (revision unchanged for $quiet s)"
+      return 0
+    fi
+    sleep 5
+  done
+  echo "not settled after $limit s: revision $last (was $first), status $(hstatus), $(rev)"
+  return 1
+}
+# patch_users JSON: replace the composition's users[] with the given array and wait for a new Helm revision, then until the controller has settled.
 patch_users() {
-  local before after
-  before=$(rev)
+  local before after first
+  before=$(rev); first=$(hrev)
   kc -n $NS patch "$CKIND.composition.krateo.io/$COMP" --type merge -p "$(jq -nc --argjson u "$1" '{spec:{users:$u}}')" >/dev/null || return 1
   for _ in $(seq 1 120); do after=$(rev); [ "$after" != "$before" ] && settled && break; sleep 5; done
   echo "composition state $before -> $after (helm release $RELEASE status $(hstatus))"
   [ "$after" != "$before" ] && settled || return 1
-  waitfor 60 comp_ready
+  settle_revisions "$first"
 }
 
 U_CTRL='{"username":"ctrl","groups":["tenants"]}'

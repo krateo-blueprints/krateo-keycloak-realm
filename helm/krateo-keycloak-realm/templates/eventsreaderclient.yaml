@@ -1,0 +1,6 @@
+{{- $v := include "kr.values" . | fromYaml }}
+{{- include "kr.check" . }}
+{{- $ec := $v.eventsReaderClient }}
+{{- if $ec.enabled }}
+{{ include "kr.serviceAccountClient" (dict "root" $ "v" $v "il" $ec "who" "the identity provider events reader" "consumer" "The reader" "viewEvents" false "policy" $ec.deletionPolicy) }}
+{{- end }}

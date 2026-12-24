@@ -49,7 +49,7 @@ def urlopen(req, data=None, timeout=30):
 FLOW = "first-sign-in-new-account"
 REQUIRED_PAIR = [("idp-create-user-if-unique", "REQUIRED")]
 PROVIDERS = [tuple(x.split(":")) for x in E["PROVIDERS"].split(",")] if E.get("PROVIDERS") else [("up-oidc", "oidc"), ("up-saml", "saml"), ("up-caps", "caps")]
-ARMS = {"K": dict(trust=True, sync="FORCE", refuse=False), "F": dict(trust=False, sync="FORCE", refuse=False), "R": dict(trust=False, sync="IMPORT", refuse=True),
+ARMS = {"K0": dict(trust=True, sync="FORCE", refuse=False), "K": dict(trust=True, sync="FORCE", refuse=False), "F": dict(trust=False, sync="FORCE", refuse=False), "R": dict(trust=False, sync="IMPORT", refuse=True),
         "P": dict(trust=False, sync="IMPORT", refuse=True, prefix=True)}
 ACCOUNT = PUBLIC + "/realms/%s/account" % REALM
 LADDER = E.get("LADDER", "1") == "1"
@@ -308,7 +308,7 @@ class Page(html.parser.HTMLParser):
         t = self.text
         if self.title and t.startswith(self.title):
             t = t[len(self.title):].strip()
-        return ("%s | %s" % (self.title, t))[:170]
+        return ("%s | %s" % (self.title, t))[:600]  # long enough for a whole page: a text cut in the middle depends on the length of the names in it
 
 
 def fields_of(form, extra=None, button=None):
@@ -484,28 +484,63 @@ def through_mail(br, res, addr, up_name, before=0):
 ERROR_TYPES = []
 
 
+def events_held(wait=180):
+    """the event types the suite needs (EVENT_TYPES, comma separated; the refusal type when unset) and those of them Keycloak does not hold, polled for up to WAIT seconds"""
+    want = [t for t in E.get("EVENT_TYPES", "IDENTITY_PROVIDER_FIRST_LOGIN_ERROR").split(",") if t]
+    missing = want
+    for _ in range(max(1, wait // 5)):
+        cfg = api("GET", "/events/config")
+        held = set(cfg.get("enabledEventTypes") or [])
+        missing = [t for t in want if t not in held] if cfg.get("eventsEnabled") else want
+        if not missing:
+            break
+        time.sleep(5)
+    return want, missing
+
+
 def events_on():
-    """the realm saves its events, all types (a test fixture setting made through the admin API; the chart does not render it)"""
+    """the types the suite reads are declared in the release's values (realm.events.types) and Keycloak holds them; nothing is written here, the realm controller owns the setting"""
+    global FAILS
     req = urllib.request.Request(ADMIN_URL + "/admin/serverinfo", headers={"Authorization": "Bearer " + token(ADMIN_URL)})
     info = json.load(urlopen(req, timeout=30))
     types = (info.get("enums") or {}).get("eventType") or []
     ERROR_TYPES[:] = [t for t in types if t.endswith("_ERROR")]
-    cfg = api("GET", "/events/config")
-    cfg["eventsEnabled"] = True
-    if types:
-        cfg["enabledEventTypes"] = types
-    api("PUT", "/events/config", cfg)
+    want, missing = events_held()
+    if missing:
+        say("FAIL  the event types the suite needs are not all held by Keycloak (needed %d, missing %s)" % (len(want), missing))
+        FAILS += 1
+
+
+def events_stay():
+    """after more passes of the realm controller the types are still held (the controller does not put another list back)"""
+    want, missing = events_held(wait=0)
+    passfail("R", "the event types declared in the release's values are held (%d declared, missing %s)" % (len(want), missing), not missing)
+
+
+def saved_events(query="", page=1000):
+    """every saved event, page by page: one answer holds at most a page, and a run with many sign-ins saves more than that. An event that moves
+    to the next page while the pages are read (a new one was saved) is counted once, by its id"""
+    out, first = {}, 0
+    while True:
+        got = api("GET", "/events?first=%d&max=%d%s" % (first, page, query))
+        for i, e in enumerate(got):
+            out[e.get("id") or (first + i)] = e
+        if len(got) < page:
+            return list(out.values())
+        first += page
+
+
+def error_events():
+    return saved_events("".join("&type=" + t for t in ERROR_TYPES))   # the types are known once the settings of the realm were read
 
 
 def refusal_events():
     """how many saved events say that a first sign-in met an existing account (the error federated_identity_account_exists), and how many events there are"""
-    q = "max=1000" + "".join("&type=" + t for t in ERROR_TYPES)
-    ev = api("GET", "/events?" + q)
-    return len([e for e in ev if e.get("error") == "federated_identity_account_exists"]), len(api("GET", "/events?max=1000"))
+    return len([e for e in error_events() if e.get("error") == "federated_identity_account_exists"]), len(saved_events())
 
 
 def event_kinds():
-    ev = api("GET", "/events?max=1000" + "".join("&type=" + t for t in ERROR_TYPES))
+    ev = error_events()
     out = {}
     for e in ev:
         k = (e.get("type"), e.get("error"))
@@ -613,7 +648,7 @@ def clash(c, tag, label, ex_user, ex_email, out_user, out_email, up_attrs=None, 
     if c.dec:
         say("STATE %s %s the page: %s" % (c.label, tag, res.brief()))
         show("%s %s after: existing account %s" % (c.label, tag, ex_user), after)
-        say("FACT  %s %s: the page's sentence (HTTP %s): %s" % (c.label, tag, res.code, res.page.text[:160] if res.page else ""))
+        say("FACT  %s %s: the page's sentence (HTTP %s): %s" % (c.label, tag, res.code, res.page.text[:600] if res.page else ""))
         passfail("R", "%s %s: %s (an error page, HTTP status 409)" % (c.label, tag, label), res.kind == "error" and res.code == 409)
         passfail("R", "%s %s: the event error federated_identity_account_exists is recorded (%d to %d)" % (c.label, tag, e0, e1), e1 > e0)
         passfail("R", "%s %s: control: the realm's event list holds events at all (%d)" % (c.label, tag, e_all), e_all > 0)
@@ -953,37 +988,37 @@ def row_j(c):
     if c.arm != "R" or c.kind != "oidc":
         return
     realm = api("GET", "")
-    api("PUT", "", dict(realm, bruteForceProtected=True, failureFactor=3, maxFailureWaitSeconds=120, waitIncrementSeconds=60))
-    try:
-        owner, em, out, ctl = c.n("j-owner"), c.mail(c.n("j-same")), c.n("j-out"), c.n("j-ctl")
-        oid = down_user_pw(owner, em)
-        down_user_pw(ctl, c.mail(ctl))
-        cid = uid(REALM, ctl)
-        up_user(out, em, "Outside", "Person")
-        kinds, codes = [], []
-        e0, _ = refusal_events()
-        for _ in range(5):
-            _, r = first_signin(c.alias, out)
-            kinds.append(r.kind)
-            codes.append(r.code)
-        for _ in range(10):
-            e1, _ = refusal_events()
-            if e1 >= e0 + 5:
-                break
-            time.sleep(1)
-        passfail("R", "%s j: five refusals in a row, each an error page with status 409 (%s)" % (c.label, codes), kinds == ["error"] * 5 and codes == [409] * 5)
-        passfail("R", "%s j: at least five refusal events (%d to %d)" % (c.label, e0, e1), e1 >= e0 + 5)
-        det = api("GET", "/attack-detection/brute-force/users/" + oid)
-        passfail("R", "%s j: the existing account has no failed attempt and is not locked (%s)" % (c.label, {k: det.get(k) for k in ("numFailures", "disabled")}), det.get("numFailures") == 0 and not det.get("disabled"))
-        r = login_local(Browser(), owner)
-        passfail("R", "%s j: the owner signs in with the password" % c.label, r.kind == "account-return")
-        # control: the failure counter sees failed passwords at all
-        for _ in range(2):
-            login_local(Browser(), ctl, wrong=True)
-        dc = api("GET", "/attack-detection/brute-force/users/" + cid)
-        passfail("R", "%s j: control: two wrong passwords of another account are counted (%s)" % (c.label, dc.get("numFailures")), dc.get("numFailures") == 2)
-    finally:
-        api("PUT", "", realm)
+    held = {k: realm.get(k) for k in ("bruteForceProtected", "failureFactor", "waitIncrementSeconds", "maxFailureWaitSeconds")}
+    passfail("R", "%s j: Keycloak holds the realm's declared brute-force values (%s)" % (c.label, held), held == {"bruteForceProtected": True, "failureFactor": 3, "waitIncrementSeconds": 60, "maxFailureWaitSeconds": 120})
+    owner, em, out, ctl = c.n("j-owner"), c.mail(c.n("j-same")), c.n("j-out"), c.n("j-ctl")
+    oid = down_user_pw(owner, em)
+    down_user_pw(ctl, c.mail(ctl))
+    cid = uid(REALM, ctl)
+    up_user(out, em, "Outside", "Person")
+    kinds, codes = [], []
+    e0, _ = refusal_events()
+    for _ in range(5):
+        _, r = first_signin(c.alias, out)
+        kinds.append(r.kind)
+        codes.append(r.code)
+    for _ in range(10):
+        e1, _ = refusal_events()
+        if e1 >= e0 + 5:
+            break
+        time.sleep(1)
+    passfail("R", "%s j: five refusals in a row, each an error page with status 409 (%s)" % (c.label, codes), kinds == ["error"] * 5 and codes == [409] * 5)
+    passfail("R", "%s j: at least five refusal events (%d to %d)" % (c.label, e0, e1), e1 >= e0 + 5)
+    det = api("GET", "/attack-detection/brute-force/users/" + oid)
+    passfail("R", "%s j: the existing account has no failed attempt and is not locked (%s)" % (c.label, {k: det.get(k) for k in ("numFailures", "disabled")}), det.get("numFailures") == 0 and not det.get("disabled"))
+    r = login_local(Browser(), owner)
+    passfail("R", "%s j: the owner signs in with the password" % c.label, r.kind == "account-return")
+    # control: the failure counter sees failed passwords at all
+    # (more than a second apart: Keycloak locks after two failures within quickLoginCheckMilliSeconds, whatever failureFactor says)
+    for _ in range(3):
+        time.sleep(1.5)
+        login_local(Browser(), ctl, wrong=True)
+    dc = api("GET", "/attack-detection/brute-force/users/" + cid)
+    passfail("R", "%s j: control: three wrong passwords of another account lock it (%s)" % (c.label, {k: dc.get(k) for k in ("numFailures", "disabled")}), dc.get("numFailures") == 3 and dc.get("disabled") is True)
 
 
 def row_p(c):
@@ -1142,6 +1177,56 @@ def g_window(secs):
              bool(done) and all(k == "error" and c_ == 409 for k, c_ in done))
 
 
+# ---- a confirmation mail sent before the switch ----------------------------------------------------------------------------------
+MAILFILE = os.path.join(STATE, "mail-before.json")
+LIFE = 60     # the realm's lifespan of the mails a person asks for, in seconds, while the mail is sent
+
+
+def set_lifespan(sec):
+    """the realm's lifespan of the mails a person asks for (actionTokenGeneratedByUserLifespan); the chart does not render it, so it is set through the admin API"""
+    api("PUT", "", dict(api("GET", ""), actionTokenGeneratedByUserLifespan=sec))
+    return api("GET", "").get("actionTokenGeneratedByUserLifespan")
+
+
+def mail_before():
+    """under Keycloak's own flow a clash sends a confirmation mail to the existing address, and nobody opens it"""
+    held = set_lifespan(LIFE)
+    key, alias = "saml", "up-saml"
+    em, ex, out = "mb-%s-same@example.com" % key, "mb-%s-ex" % key, "mb-%s-out" % key
+    got = clash(Ctx("F", alias, key), "mb-" + key, "a confirmation mail is sent and not opened", ex, em, out, em)
+    sent_at = time.time()
+    mails = mails_for(em)
+    m0 = got[2] if got else 0
+    held_now = api("GET", "").get("actionTokenGeneratedByUserLifespan")
+    passfail("R", "mail before the switch: a confirmation mail was sent to the existing address (message %s)" % (mails[m0].get("ID") if len(mails) > m0 else "none"), len(mails) > m0)
+    passfail("R", "mail before the switch: the realm's lifespan of the mails was %s s when the mail was sent (set to %s s)" % (held_now, held), held == LIFE and held_now == LIFE)
+    json.dump(dict(alias=alias, ex=ex, email=em, out=out, m0=m0, sent=sent_at, life=LIFE), open(MAILFILE, "w"))
+
+
+def mail_refused():
+    """the provider was disabled before the switch and is enabled again after the mail and its one-time proof have expired: the first sign-in is refused and nothing is linked"""
+    st = json.load(open(MAILFILE))
+    wait = st["sent"] + 2 * st["life"] + 10 - time.time()
+    fact("mail before the switch: seconds still to wait until the mail and its one-time proof have expired (twice the lifespan of %d s)" % st["life"], max(0, int(wait)))
+    if wait > 0:
+        time.sleep(wait)
+    lab = "mail before the switch, provider enabled after it expired"
+    n0 = user_count(REALM)
+    before = snapshot(REALM, st["ex"])
+    link, _n, _subj = mail_link(st["email"], st["m0"], wait=20)
+    if link:
+        fact("%s: the mail opened in a second browser leads to" % lab, follow_mail(Browser(), link, None).brief())
+    else:
+        fact("%s: the mail was not found" % lab)
+    _br, res = first_signin(st["alias"], st["out"])
+    after = snapshot(REALM, st["ex"])
+    fact("%s: the outside person signing in again ends at" % lab, "%s (HTTP %s) %s" % (res.kind, res.code, res.page.text[:120] if res.page else ""))
+    passfail("R", "%s: the first sign-in is refused (an error page, HTTP status 409)" % lab, res.kind == "error" and res.code == 409)
+    passfail("R", "%s: nothing is linked and the existing account is unchanged" % lab, after is not None and after["links"] == [] and after == before)
+    passfail("R", "%s: no new account (%d to %d) and none under the outside name" % (lab, n0, user_count(REALM)), user_count(REALM) == n0 and snapshot(REALM, st["out"]) is None)
+    set_lifespan(300)
+
+
 def left_out(arm):
     """What the first sign-in does when the provider leaves out a detail. The provider up-caps sends the user name, the address and the names from attributes of
     the outside user, so each case can leave one out. After the first sign-in the person signs in once more: which fields does the page ask for, can the user
@@ -1277,6 +1362,8 @@ def await_arm(arm):
                 if not p:
                     ok = False
                     continue
+                if bool(p.get("enabled")) == (alias in E.get("OFF", "").split()):
+                    ok = False
                 if str(p.get("trustEmail")).lower() != str(a["trust"]).lower() or p.get("config", {}).get("syncMode") != a["sync"]:
                     ok = False
                 if a["refuse"] and p.get("firstBrokerLoginFlowAlias") != FLOW:
@@ -1328,6 +1415,15 @@ def main():
                 if arm == "P" and kind == "caps":
                     continue
                 guarded(r, ROWS[r], Ctx(arm, alias, kind))
+    elif cmd == "idp-flow":
+        fact("realm's own first broker login flow", api("GET", "").get("firstBrokerLoginFlow"))
+        fact("the first sign-in flow each provider names (Keycloak's own when none)", {k: v.get("firstBrokerLoginFlowAlias") for k, v in sorted(idps().items())})
+    elif cmd == "mail-before":
+        guarded("mail", lambda c: mail_before(), Ctx("F", "up-saml", "saml"))
+    elif cmd == "mail-refused":
+        guarded("mail", lambda c: mail_refused(), Ctx("R", "up-saml", "saml"))
+    elif cmd == "events-held":
+        events_stay()
     elif cmd == "g-switched":
         guarded("g", lambda c: g_switched(), Ctx("R", "up-oidc", "oidc"))
     elif cmd == "g-back":

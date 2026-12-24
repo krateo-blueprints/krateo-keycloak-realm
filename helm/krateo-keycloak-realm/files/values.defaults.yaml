@@ -56,6 +56,16 @@ realm:
   # are declarations and are put back at the next poll if changed in the console. Needs keycloak-config-kog >= 0.30.0 (the render fails
   # where the installed KeycloakRealm CRD does not declare the field).
   editUsernameAllowed: null
+  # The languages of the sign-in pages, the account console and the mails. NOTHING is set by default: unset renders nothing, so the
+  # realm keeps what it holds (English only on a new one). `enabled` null renders nothing; true switches the language choice on, and
+  # then needs at least one entry in supportedLocales; false switches it off. supportedLocales are locale codes (en, it, pt-BR);
+  # defaultLocale, when set, must be one of them: it is what a person gets whose browser asks for none of the supported languages.
+  # A language the realm lists needs texts in the login and email themes; one without them shows English. supportedLocales needs a
+  # keycloak-config-kog whose KeycloakRealm declares it (the render fails, naming it, where the installed CRD lacks it).
+  internationalization:
+    enabled: null
+    supportedLocales: []
+    defaultLocale: ""
   enabled: true
   # Accounts are created only through an administrator-approved joiner flow, never by self-registration.
   registrationAllowed: false
@@ -172,6 +182,22 @@ realm:
       - UPDATE_PROFILE_ERROR
       - UPDATE_EMAIL
       - UPDATE_EMAIL_ERROR
+      # The failures of a sign-in through an outside identity provider (a refused first sign-in, for one): the only event of such an
+      # attempt. Failures only; their successes are written beside the LOGIN.
+      - IDENTITY_PROVIDER_LOGIN_ERROR
+      - IDENTITY_PROVIDER_FIRST_LOGIN_ERROR
+      - IDENTITY_PROVIDER_POST_LOGIN_ERROR
+      - IDENTITY_PROVIDER_RESPONSE_ERROR
+      # An outside provider linked to an account (a first sign-in to an existing account, or a person adding one) and its failures, a link
+      # replaced, and the person removing one. An administrator's removal is an admin event.
+      - FEDERATED_IDENTITY_LINK
+      - FEDERATED_IDENTITY_LINK_ERROR
+      - FEDERATED_IDENTITY_OVERRIDE_LINK
+      - REMOVE_FEDERATED_IDENTITY
+      # An account that came into being through a sign-in through an outside provider or by self-registration, and the failed attempts at
+      # the latter. An account made by an administrator is an admin event.
+      - REGISTER
+      - REGISTER_ERROR
     listeners:
       - jboss-logging
   # Admin events: what administrators and service accounts change through the Admin API (e.g. a
@@ -314,6 +340,8 @@ users: []
 # Refused at render: a duplicate alias, a duplicate mapper name within a provider, a providerId other than oidc or saml, a
 # mapper group that is neither a declared groups[] name nor a full path under one, `oidc` on a saml provider (and the reverse),
 # `claims` on a saml provider and `attributes` on an oidc one, existingAccounts together with firstBrokerLoginFlowAlias, and a first sign-in flow whose alias another flow of the chart already has.
+# Every provider says what its first sign-in does: `existingAccounts: refuse`, or `firstBrokerLoginFlowAlias` naming a flow of your own choosing (Keycloak's own
+# is "first broker login"). A provider with neither is refused at render, naming both.
 # Both kinds are rendered with krateo.io/deletion-policy: delete whatever deletionPolicy says: they grant access, so removing a provider
 # or a mapper from here (or uninstalling) deletes it in Keycloak too (a provider's delete removes users' federated links, not the users).
 # A mapper's full-path group (/tenants/sub) should exist in Keycloak (declare it under groups[].children, or create it in Keycloak). If it does not,
@@ -329,12 +357,13 @@ identityProviders: []
 #    storeToken: false             # optional
 #    linkOnly: false               # optional
 #    hideOnLogin: false            # optional
-#    firstBrokerLoginFlowAlias: first broker login   # optional: the flow Keycloak runs at the first sign-in. Not together with existingAccounts
-#    existingAccounts: refuse      # optional, the only value for now. A first sign-in through this provider always gets a NEW account, and a name or an
+#    firstBrokerLoginFlowAlias: first broker login   # the flow Keycloak runs at the first sign-in; set this or existingAccounts, not both
+#    existingAccounts: refuse      # instead of the flow above; the only value for now. A first sign-in through this provider always gets a NEW account, and a name or an
 #                                  # address that belongs to an existing account is refused (Keycloak's error page), never linked. The chart renders the
 #                                  # first sign-in flow itself (one for every provider that sets it: "first-sign-in-new-account", with Keycloak's
 #                                  # step idp-create-user-if-unique, REQUIRED, and no step that confirms, reviews or links).
 #                                  # Needs keycloak-config-kog >= 0.26.0. Unset: the provider keeps Keycloak's own first sign-in flow, the render is unchanged
+#                                  # On a provider already in use switch it on in the order in docs/configuration.md (off, wait, set, on).
 #    syncMode: IMPORT              # optional: IMPORT | LEGACY | FORCE; the provider's default for its mappers. IMPORT: name, first and last name and
 #                                  # address are taken once, at the first sign-in; FORCE would take them again at every sign-in. Mappers that set
 #                                  # their own syncMode (the group mappers below: FORCE) keep it, so groups stay current
@@ -577,6 +606,7 @@ secondFactor:
   # The reference max age of every step that proves a factor is not a value: it is derived, the longest session the realm can hold
   # (realm.sessions.ssoSessionMaxLifespan, Keycloak's 10 h when unset; the larger of that and realm.rememberMeSessions.maxLifespan with
   # remember-me). A shorter age would drop the factor from amr, and refuse an administrator, in the middle of a session.
+  # NOT AVAILABLE together with enabled in this version: enabled: true with a non-empty upstreams is refused at render. Leave it empty.
   # Providers (aliases of identityProviders[], OIDC only) whose own second factor counts. Everything else, and a SAML provider, always gets ours.
   #   alias           the provider's alias
   #   claim           amr (default) or acr: the claim of the provider's token that says what was confirmed
@@ -722,6 +752,33 @@ groupsClient:
   extraDefaultClientScopes:
     - kc-admin-api
 
+# The client of identity-lifecycle's IDENTITY PROVIDER EVENTS READER (its `eventsReader` values block; `identity-lifecycle events`):
+# confidential, service account only, built exactly like identityLifecycle's (the same template). The reader calls Keycloak's admin
+# API with client_credentials and the Secret below, which it mounts (eventsReader.realms[].clientSecretRef), and writes the realm's
+# stored user events as audit records. Its service account holds EXACTLY `roles` of `roleClientId`: view-events (read the stored
+# events) and view-users (a person's name is looked up by id: GET /users/{id} needs view-users or manage-users, query-users alone is
+# refused), the smallest set that does all of that. It never writes anything. The render is refused when the realm does not store
+# the event types the reader writes records for (realm.events.enabled and realm.events.types). Needs keycloak-config-kog >= 0.8.0
+# (and >= 0.26.0 for extraDefaultClientScopes). Set eventsReader.realms[].clientId and .clientSecretRef to these defaults.
+# Switching it off (enabled: false) removes the client's three objects from the cluster; the generated Secret and its generator stay.
+# With the default deletion policy the client stays in Keycloak with its rights and its token still works (see deletionPolicy below).
+eventsReaderClient:
+  enabled: false
+  clientId: identity-lifecycle-events
+  secret:
+    name: identity-lifecycle-events-idp
+    key: clientSecret
+  roleClientId: realm-management
+  roles:
+    - view-events
+    - view-users
+  # As identityLifecycle.extraDefaultClientScopes: Keycloak >= 26.8.2 answers 401 on the Admin REST API to a token without kc-admin-api.
+  extraDefaultClientScopes:
+    - kc-admin-api
+  # The deletion policy of this client's three objects (the client, its role mapping, its default scopes) alone: "" (default) = the chart's
+  # deletionPolicy, orphan or delete. To remove the client in Keycloak as well, set delete while it is still on, then switch it off.
+  deletionPolicy: ""
+
 # The client IDEs (Claude Code, Cursor) sign in with to reach the platform's MCP endpoint: public,
 # authorization code + PKCE S256 only, loopback redirects on any port (the IDE picks it). Its access
 # token carries preferred_username, the same `groups` claim as the portal client, and `audience` in
@@ -791,6 +848,9 @@ oidcConfig:
   additionalScopes: ""
   graphics:
     displayName: Sign in with Keycloak
+    # A key the portal resolves from its message catalog for the button text, so the label can follow the person's language;
+    # displayName stays the fallback. "" (default) renders nothing. Needs an authn-crds whose OIDCConfig declares graphics.displayNameKey.
+    displayNameKey: ""
     icon: key
     backgroundColor: ""
     textColor: ""

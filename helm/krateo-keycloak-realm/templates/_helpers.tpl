@@ -22,6 +22,15 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
 krateo.io/deletion-policy: {{ $v.deletionPolicy }}
 {{- end -}}
 
+{{- /* The deletion-policy annotation of an object that may carry a policy of its own. Args: root, policy (a client block's own deletionPolicy; "" or absent = the chart's deletionPolicy). */ -}}
+{{- define "kr.ownDeletionPolicy" -}}
+{{- if .policy -}}
+krateo.io/deletion-policy: {{ .policy }}
+{{- else -}}
+{{- include "kr.deletionPolicy" .root -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "kr.configurationRef" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
 configurationRef:
@@ -175,6 +184,7 @@ satisfied by the password. Args: v, path, acrValues. */ -}}
 {{- include "kr.checkAliasPrefix" . -}}
 {{- include "kr.checkRealmFlow" . -}}
 {{- include "kr.checkSecondFactor" . -}}
+{{- include "kr.checkInternationalization" . -}}
 {{- include "kr.checkGroupChildren" . -}}
 {{- /* users[].groups renders one identity-lifecycle GroupMembership per (user, group). Every precondition fails the render,
 naming the key: a skipped membership would leave a persona without the group and nothing would say so. Only when at least
@@ -347,7 +357,7 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- fail (printf "clients[%s].redirectUris is required: the relying party's exact redirect URI (e.g. Keystone's OIDCRedirectURI)" .clientId) -}}
 {{- end -}}
 {{- end -}}
-{{- range $name, $c := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient "ideClient" $v.ideClient "hermesClient" $v.hermesClient "emailActionsClient" $v.emailActionsClient -}}
+{{- range $name, $c := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient "eventsReaderClient" $v.eventsReaderClient "ideClient" $v.ideClient "hermesClient" $v.hermesClient "emailActionsClient" $v.emailActionsClient -}}
 {{- if and $c.enabled (or (ne $name "emailActionsClient") (include "kr.emailActionsRedirects" $v | fromJsonArray)) -}}
 {{- if not $c.clientId -}}
 {{- fail (printf "%s.clientId is required when %s.enabled" $name $name) -}}
@@ -375,7 +385,7 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- end -}}
 {{- $_ := set $objs $o true -}}
 {{- end -}}
-{{- range $name, $c := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient -}}
+{{- range $name, $c := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient "eventsReaderClient" $v.eventsReaderClient -}}
 {{- if $c.enabled -}}
 {{- if or (not $c.secret.name) (not $c.secret.key) -}}
 {{- fail (printf "%s.secret.name and .key are required when %s.enabled (the Secret its owner mounts)" $name $name) -}}
@@ -399,6 +409,31 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- fail (printf "%s.extraDefaultClientScopes: %q is listed twice" $name (toString .)) -}}
 {{- end -}}
 {{- $_ := set $seenScopes (toString .) true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /* The events reader (identity-lifecycle's eventsReader): without view-events it reads nothing, without view-users it cannot name a person
+(GET /users/{id}), and a realm that does not store the types it writes records for is read incompletely. The list is the reader's own
+(identity-lifecycle's `events` docs: the types that get a record). */ -}}
+{{- with $v.eventsReaderClient -}}
+{{- if .enabled -}}
+{{- range $need := list "view-events" "view-users" -}}
+{{- if not (has $need $v.eventsReaderClient.roles) -}}
+{{- fail (printf "eventsReaderClient.roles must hold %s: the reader reads the stored events with view-events and looks a person up by id with view-users (query-users is not enough)" $need) -}}
+{{- end -}}
+{{- end -}}
+{{- if not $v.realm.events.enabled -}}
+{{- fail "eventsReaderClient.enabled needs realm.events.enabled: with the realm's events off there is nothing to read" -}}
+{{- end -}}
+{{- $stored := $v.realm.events.types | default list -}}
+{{- $missing := list -}}
+{{- range $t := include "kr.eventsReaderTypes" . | fromJsonArray -}}
+{{- if not (has $t $stored) -}}
+{{- $missing = append $missing $t -}}
+{{- end -}}
+{{- end -}}
+{{- if $missing -}}
+{{- fail (printf "eventsReaderClient.enabled needs the realm to store the event types the reader writes records for; add to realm.events.types: %s" (join ", " $missing)) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -1194,6 +1229,12 @@ protocolMappers:
   {{- end }}
 {{- end -}}
 
+{{- /* The event types the identity provider events reader writes a record for (the user events), as a JSON list: what the reader records in the version this chart is released with, which is what the render requires. A type missing from
+realm.events.types is not stored by Keycloak, so the reader never sees it. The list is written in two repositories (here, and WantedTypes() in identity-lifecycle's internal/idpevents/mapping.go, which a test pins to the same names): whoever changes the reader's table of event types changes both. hack/check-events-reader-client.py pins this copy only. */ -}}
+{{- define "kr.eventsReaderTypes" -}}
+{{- list "CODE_TO_TOKEN_ERROR" "IDENTITY_PROVIDER_FIRST_LOGIN_ERROR" "IDENTITY_PROVIDER_LOGIN_ERROR" "IDENTITY_PROVIDER_POST_LOGIN_ERROR" "IDENTITY_PROVIDER_RESPONSE_ERROR" "EXECUTE_ACTIONS_ERROR" "EXECUTE_ACTION_TOKEN_ERROR" "LOGIN" "LOGIN_ERROR" "LOGOUT" "LOGOUT_ERROR" "REMOVE_CREDENTIAL" "REMOVE_CREDENTIAL_ERROR" "RESET_PASSWORD_ERROR" "SEND_RESET_PASSWORD" "SEND_RESET_PASSWORD_ERROR" "UPDATE_CREDENTIAL" "UPDATE_CREDENTIAL_ERROR" "UPDATE_EMAIL" "UPDATE_EMAIL_ERROR" "UPDATE_PROFILE" "UPDATE_PROFILE_ERROR" "VERIFY_EMAIL" "VERIFY_EMAIL_ERROR" "FEDERATED_IDENTITY_LINK" "FEDERATED_IDENTITY_LINK_ERROR" "FEDERATED_IDENTITY_OVERRIDE_LINK" "REMOVE_FEDERATED_IDENTITY" "REGISTER" "REGISTER_ERROR" | toJson -}}
+{{- end -}}
+
 {{- /* The KeycloakClient object name of a client of this chart. */ -}}
 {{- define "kr.clientObjName" -}}
 {{- printf "%s-%s" (include "kr.objName" .realm) (include "kr.objName" .clientId) | trunc 63 | trimSuffix "-" -}}
@@ -1401,6 +1442,7 @@ viewEvents (add view-events to the roles: identity-lifecycle's report of never-e
 {{- $root := .root }}
 {{- $v := .v }}
 {{- $il := .il }}
+{{- $policy := .policy | default "" }}
 {{- $obj := printf "%s-%s" (include "kr.objName" $v.realm.name) (include "kr.objName" $il.clientId) | trunc 63 | trimSuffix "-" }}
 {{- $secret := $il.secret | default dict }}
 {{ include "kr.generatedClientSecret" (dict "obj" $obj "name" $secret.name "key" $secret.key "length" $secret.length "root" $root) }}
@@ -1415,7 +1457,7 @@ metadata:
   labels:
     {{- include "kr.labels" $root | nindent 4 }}
   annotations:
-    {{- include "kr.deletionPolicy" $root | nindent 4 }}
+    {{- include "kr.ownDeletionPolicy" (dict "root" $root "policy" $policy) | nindent 4 }}
 spec:
   {{- include "kr.configurationRef" $root | nindent 2 }}
   realm: {{ $v.realm.name | quote }}
@@ -1442,7 +1484,7 @@ metadata:
   labels:
     {{- include "kr.labels" $root | nindent 4 }}
   annotations:
-    {{- include "kr.deletionPolicy" $root | nindent 4 }}
+    {{- include "kr.ownDeletionPolicy" (dict "root" $root "policy" $policy) | nindent 4 }}
 spec:
   {{- include "kr.configurationRef" $root | nindent 2 }}
   realm: {{ $v.realm.name | quote }}
@@ -1470,7 +1512,7 @@ metadata:
   labels:
     {{- include "kr.labels" $root | nindent 4 }}
   annotations:
-    {{- include "kr.deletionPolicy" $root | nindent 4 }}
+    {{- include "kr.ownDeletionPolicy" (dict "root" $root "policy" $policy) | nindent 4 }}
 spec:
   {{- include "kr.configurationRef" $root | nindent 2 }}
   realm: {{ $v.realm.name | quote }}
@@ -1778,10 +1820,20 @@ secondFactor:
     {{- end }}
 {{- end -}}
 
+{{- /* secondFactor.upstreams is not available together with secondFactor.enabled in this version. This is the one place that refuses it:
+delete this define and its include in kr.checkSecondFactor to lift the refusal. With enabled false, upstreams renders as it always did. */ -}}
+{{- define "kr.checkSecondFactorUpstreams" -}}
+{{- $v := include "kr.values" . | fromYaml -}}
+{{- if and $v.secondFactor.enabled $v.secondFactor.upstreams -}}
+{{- fail "secondFactor.upstreams is not available together with secondFactor.enabled in this version: leave upstreams empty" -}}
+{{- end -}}
+{{- end -}}
+
 {{- /* The three switches of secondFactor, rolled one after the other on a running installation: amr, oidcConfig, enabled. Each is refused without the one before it. */ -}}
 {{- define "kr.checkSecondFactor" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
 {{- $sf := $v.secondFactor -}}
+{{- include "kr.checkSecondFactorUpstreams" . -}}
 {{- if or $sf.amr.enabled $sf.oidcConfig.enabled $sf.enabled -}}
 {{- if not (and $v.stepUpLadder.enabled $v.stepUpLadder.realmFlow) -}}{{- fail "secondFactor needs stepUpLadder.enabled and stepUpLadder.realmFlow: the references and the block are part of the realm's flow with levels, which is also the one realm binding" -}}{{- end -}}
 {{- end -}}
@@ -1889,6 +1941,10 @@ error message if the authenticator was required"). No step of this flow confirms
 {{- end -}}
 {{- end -}}
 {{- range $i, $p := $v.identityProviders -}}
+{{- /* A provider says what its first sign-in does: existingAccounts: refuse, or a flow of the installation's choosing (firstBrokerLoginFlowAlias; Keycloak's own is "first broker login"). */ -}}
+{{- if not (or $p.existingAccounts $p.firstBrokerLoginFlowAlias) -}}
+{{- fail (printf "identityProviders[%s] does not say what its first sign-in does. Choose one: existingAccounts: refuse (a name or address of an existing account is refused), or firstBrokerLoginFlowAlias: <flow> (a flow of your own choosing; Keycloak's own is \"first broker login\")" $p.alias) -}}
+{{- end -}}
 {{- if $p.existingAccounts -}}
 {{- if ne (toString $p.existingAccounts) "refuse" -}}
 {{- fail (printf "identityProviders[%s].existingAccounts %q is not supported: the only value is refuse" $p.alias (toString $p.existingAccounts)) -}}
@@ -1925,6 +1981,47 @@ name. Refused only where a provider USES such a template, so releases without on
 {{- range $a := $prefixed -}}
 {{- if hasPrefix (printf "%s-" ($a | lower)) ($u.username | lower) -}}
 {{- fail (printf "users[%s]: the name starts with the alias %q and a hyphen, which is how a user name mapper of that provider names its people (${ALIAS} in its template). Rename the user" $u.username $a) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* The keycloak-config-kog release that declares KeycloakRealm.spec.supportedLocales. The number is set at release and is written ONLY here;
+the refusal below, which names it, is the one place the chart says it. */ -}}
+{{- define "kr.kogSupportedLocalesFloor" -}}0.32.0{{- end -}}
+
+{{- /* realm.internationalization: the three keys must agree before anything is applied, in plain sentences. enabled true needs at least one
+supported locale; a defaultLocale, when there are supported locales, must be one of them; no locale twice. Unset renders nothing and is not checked. */ -}}
+{{- define "kr.checkInternationalization" -}}
+{{- $v := include "kr.values" . | fromYaml -}}
+{{- $i := $v.realm.internationalization | default dict -}}
+{{- $locales := $i.supportedLocales | default list -}}
+{{- $seen := dict -}}
+{{- range $l := $locales -}}
+{{- if hasKey $seen $l -}}
+{{- fail (printf "realm.internationalization.supportedLocales lists %q twice: each language is listed once" $l) -}}
+{{- end -}}
+{{- $_ := set $seen $l true -}}
+{{- end -}}
+{{- if and (eq (toString $i.enabled) "true") (not $locales) -}}
+{{- fail "realm.internationalization.enabled is true but realm.internationalization.supportedLocales is empty: list at least one language (for example en and it), or leave enabled unset" -}}
+{{- end -}}
+{{- if and $i.defaultLocale $locales (not (has $i.defaultLocale $locales)) -}}
+{{- fail (printf "realm.internationalization.defaultLocale %q is not one of realm.internationalization.supportedLocales (%s): add it to the list or choose one of them" $i.defaultLocale (join ", " $locales)) -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* An OIDCConfig whose CRD does not declare graphics.displayNameKey would have the API server drop it silently, so the button text would
+stay untranslated while everything looks applied. Where the cluster's CRD is readable and lacks it, the render fails (same lookup pattern as `listed`;
+`helm template` has no cluster and skips). ctx.crd is the result of that lookup, ctx.what names the value. */ -}}
+{{- define "kr.requireOidcGraphicsKey" -}}
+{{- if .crd -}}
+{{- range $ver := .crd.spec.versions -}}
+{{- if and $ver.served (eq $ver.name "v1alpha1") -}}
+{{- $g := dig "schema" "openAPIV3Schema" "properties" "spec" "properties" "graphics" "properties" (dict) $ver -}}
+{{- if not (hasKey $g "displayNameKey") -}}
+{{- fail (printf "%s is set, but the cluster's OIDCConfig CRD (oidcconfigs.oidc.authn.krateo.io) has no graphics.displayNameKey, so the API server would drop it and the sign-in button text would never be translated. Install an authn-crds release that declares it first, or leave %s unset" $.what $.what) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

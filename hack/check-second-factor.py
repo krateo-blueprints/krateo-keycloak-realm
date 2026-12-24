@@ -13,7 +13,7 @@ WHAT.
     allow-access-authenticator REQUIRED, an upstream adds the silent upstream_mfa step and one anchored escaped regex, the group attribute on exactly the
     named groups, the user-profile attribute of an upstream admin-only;
   - refused, naming the key: a switch without the one before it, no realmFlow, no resetCredentials values, a group not declared, a group that already
-    declares the attribute, no userProfile, an upstream that is not an OIDC provider, an upstream without values, a cluster that lacks the binding kind.
+    declares the attribute, no userProfile, an upstream that is not an OIDC provider, an upstream without values (both only when UPSTREAMS is True), upstreams together with enabled (the render refuses it in this version), a cluster that lacks the binding kind.
 
 SELF-TEST. Mutants (a REQUIRED block, a second browser binding, a wrong waitFor on the direct grant binding) must each be detected.
 """
@@ -26,14 +26,19 @@ G = "keycloak.ogen.krateo.io/v1alpha1/"
 APIS = [G + k + "Configuration" for k in ("KeycloakClientFlowBinding", "KeycloakRealmFlowBinding", "KeycloakIdentityProvider", "KeycloakIdentityProviderMapper")] \
     + ["oidc.authn.krateo.io/v1alpha1/OIDCConfig"]
 BASE = ["--set", "parentClient.redirectUris[0]=https://cmp.example.com/auth?kind=oidc", "--set", "oidcConfig.keycloakUrl=https://keycloak.example.com"]
+# secondFactor.upstreams is not available together with secondFactor.enabled in this version (kr.checkSecondFactorUpstreams refuses it). While that
+# holds, ON leaves upstreams empty and the expectations about an upstream (its silent step, its regular expression, its user-profile attribute, the
+# upstream_mfa method) are skipped; set UPSTREAMS = True when the refusal is lifted and they all apply again.
+UPSTREAMS = False
+UP_LIST = [{"alias": "up", "acceptedValues": ["otp", "m.fa"]}]
 ON = {
     "realm": {"attributes": {"acr.loa.map": '{"silver":1,"gold":2}'}},
     "stepUpLadder": {"enabled": True, "realmFlow": True, "realmFlowSecurityKeys": True},
     "userProfile": {"enabled": True},
     "resetCredentials": {"disableOtpReset": True, "forceLogin": True},
     "groups": [{"name": "alpha"}, {"name": "beta"}],
-    "identityProviders": [{"alias": "up", "providerId": "oidc"}, {"alias": "plain", "providerId": "oidc"}, {"alias": "saml", "providerId": "saml"}],
-    "secondFactor": {"amr": {"enabled": True}, "oidcConfig": {"enabled": True}, "enabled": True, "groups": ["alpha"], "upstreams": [{"alias": "up", "acceptedValues": ["otp", "m.fa"]}]},
+    "identityProviders": [{"alias": "up", "providerId": "oidc", "firstBrokerLoginFlowAlias": "first broker login"}, {"alias": "plain", "providerId": "oidc", "firstBrokerLoginFlowAlias": "first broker login"}, {"alias": "saml", "providerId": "saml", "firstBrokerLoginFlowAlias": "first broker login"}],
+    "secondFactor": {"amr": {"enabled": True}, "oidcConfig": {"enabled": True}, "enabled": True, "groups": ["alpha"], "upstreams": UP_LIST if UPSTREAMS else []},
 }
 
 
@@ -165,7 +170,7 @@ def check(ds):
             errors.append(f"{pf}: does not start with allow-access-authenticator REQUIRED")
         # level 1 is the sign-in at the provider, with the block inside; level 2 stays what every provider has with realmFlow, so a critical action still works
         inner = [s2.get("provider") or "sub:" + s2["alias"] for s2 in k[("krateo", pf + "-loa1")]]
-        want = ["conditional-level-of-authentication", "allow-access-authenticator", f"sub:{pf}-loa1-block"] + ([f"sub:{pf}-confirmed"] if a == "up" else [])
+        want = ["conditional-level-of-authentication", "allow-access-authenticator", f"sub:{pf}-loa1-block"] + ([f"sub:{pf}-confirmed"] if UPSTREAMS and a == "up" else [])
         if inner != want:
             errors.append(f"{pf}-loa1: {inner}, expected {want}")
         shape = lambda f: [(s2.get("provider") or "sub", s2["requirement"], s2["priority"], s2.get("config") and {c: v for c, v in s2["config"].items() if c != "flow_to_check"})
@@ -173,19 +178,19 @@ def check(ds):
         if shape(pf) != shape(F + "-after-provider"):
             errors.append(f"{pf}: level 2 differs from {F}-after-provider's")
         silent = [s2 for ss in k.values() for s2 in ss if s2["flowAlias"] == pf + "-confirmed-ref" or (s2.get("config") or {}).get("default.reference.value") == "upstream_mfa"]
-        if (a == "up") != bool([s2 for s2 in silent if (s2.get("config") or {}).get("default.reference.value") == "upstream_mfa" and s2["flowAlias"].startswith(pf)]):
-            errors.append(f"{a}: upstream_mfa step {'missing' if a == 'up' else 'present'}")
+        if (UPSTREAMS and a == "up") != bool([s2 for s2 in silent if (s2.get("config") or {}).get("default.reference.value") == "upstream_mfa" and s2["flowAlias"].startswith(pf)]):
+            errors.append(f"{a}: upstream_mfa step {'missing' if UPSTREAMS and a == 'up' else 'present'}")
     rx = [s["config"]["attribute_expected_value"] for ss in k.values() for s in ss if (s.get("config") or {}).get("regex") == "true"]
-    if not rx or set(rx) != {r"^(otp|m\.fa)$"}:
+    if (UPSTREAMS and (not rx or set(rx) != {r"^(otp|m\.fa)$"})) or (not UPSTREAMS and rx):
         errors.append(f"the accepted values are not one anchored, escaped expression: {rx}")
     # (6) profile attribute
     up = [a for a in byk["KeycloakUserProfile"][0]["spec"]["attributes"] if a["name"] == "idp-up-confirmed"]
-    if len(up) != 1 or up[0]["permissions"] != {"view": ["admin"], "edit": ["admin"]}:
+    if UPSTREAMS and (len(up) != 1 or up[0]["permissions"] != {"view": ["admin"], "edit": ["admin"]}):
         errors.append("idp-up-confirmed is not an admin-only user-profile attribute")
     # (7) OIDCConfig
     for o in byk["OIDCConfig"]:
         sf = o["spec"].get("secondFactor")
-        if not sf or sf["claim"] != "amr" or [(m["value"], m["method"]) for m in sf["methods"]] != [("pwd", "password"), ("otp", "otp"), ("pop", "security_key"), ("upstream_mfa", "external_second_factor")]:
+        if not sf or sf["claim"] != "amr" or [(m["value"], m["method"]) for m in sf["methods"]] != [("pwd", "password"), ("otp", "otp"), ("pop", "security_key")] + ([("upstream_mfa", "external_second_factor")] if UPSTREAMS else []):
             errors.append(f"OIDCConfig/{o['metadata']['name']}: spec.secondFactor is {sf}")
     return byk
 
@@ -279,7 +284,7 @@ def main():
         if [m["value"] for m in o["spec"]["secondFactor"]["methods"]] != ["pwd", "otp"]:
             errors.append(f"keys off: methods {o['spec']['secondFactor']['methods']} (pop only with realmFlowSecurityKeys)")
     # people from an identity provider: their level 2 proves the factor too
-    ap = docs(merge(LAD, {"identityProviders": [{"alias": "plain", "providerId": "oidc"}], "secondFactor": {"amr": {"enabled": True}}}))
+    ap = docs(merge(LAD, {"identityProviders": [{"alias": "plain", "providerId": "oidc", "firstBrokerLoginFlowAlias": "first broker login"}], "secondFactor": {"amr": {"enabled": True}}}))
     got = sorted((s.get("config") or {}).get("default.reference.value") for (_, f), ss in kids(ap).items() if "-after-provider" in f for s in ss
                  if "default.reference.value" in (s.get("config") or {}))
     if got != ["otp", "otp", "pop"]:
@@ -327,9 +332,23 @@ def main():
     refused("reset check: disableOtpReset", merge(ON, {"resetCredentials": {"disableOtpReset": False}}), "resetCredentials.disableOtpReset")
     refused("reset check: forceLogin", merge(ON, {"resetCredentials": {"forceLogin": None}}), "resetCredentials.forceLogin")
     refused("no user profile", merge(ON, {"userProfile": {"enabled": False}}), "userProfile.enabled")
-    refused("saml upstream", SF(upstreams=[{"alias": "saml", "acceptedValues": ["x"]}]), "saml", "OIDC")
-    refused("unknown upstream", SF(upstreams=[{"alias": "zzz", "acceptedValues": ["x"]}]), "zzz")
-    refused("no mapper kind", ON, "KeycloakIdentityProviderMapperConfiguration", apis=[a for a in APIS if "IdentityProviderMapper" not in a])
+    if UPSTREAMS:
+        refused("saml upstream", SF(upstreams=[{"alias": "saml", "acceptedValues": ["x"]}]), "saml", "OIDC")
+        refused("unknown upstream", SF(upstreams=[{"alias": "zzz", "acceptedValues": ["x"]}]), "zzz")
+    else:
+        msg = "secondFactor.upstreams is not available together with secondFactor.enabled in this version: leave upstreams empty"
+        refused("upstreams together with enabled", SF(upstreams=UP_LIST), msg)
+        refused("upstreams together with enabled, whatever they hold", SF(upstreams=[{"alias": "zzz", "acceptedValues": ["x"]}]), msg)
+        # the combination is refused first, before any other check of the switches
+        refused("upstreams together with enabled, with nothing else in place", merge(ON, {"secondFactor": {"upstreams": UP_LIST, "amr": {"enabled": False}}}), msg)
+        # upstreams with enabled off renders, and renders what it does without them
+        off = {"secondFactor": {"enabled": False, "upstreams": UP_LIST}}
+        a = yaml.safe_dump(docs(merge(ON, off)), sort_keys=True)
+        b = yaml.safe_dump(docs(merge(ON, {"secondFactor": {"enabled": False}})), sort_keys=True)
+        if a != b:
+            errors.append("upstreams with secondFactor.enabled false changes the render")
+    if UPSTREAMS:  # the mapper kind is needed only by an upstream's mapper
+        refused("no mapper kind", ON, "KeycloakIdentityProviderMapperConfiguration", apis=[a for a in APIS if "IdentityProviderMapper" not in a])
     refused("no kind", ON, "KeycloakRealmFlowBinding", apis=[a for a in APIS if "RealmFlowBinding" not in a])
     # self-test: each mutant must be caught
     def mutant(label, rel, old, new, values=ON, on=True):

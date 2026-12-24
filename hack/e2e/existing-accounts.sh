@@ -16,7 +16,7 @@
 # LADDER=1 (default) runs the realm with stepUpLadder.realmFlow (the flow after every sign-in through a provider is then in use); LADDER=0 without it.
 # Every credential is generated inside this script and never printed.
 set -uo pipefail
-OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.89.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.10.0} KOGV=${KOG_VERSION:-0.31.0} ESOV=${ESO_VERSION:-2.15.0}
+OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.89.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.10.0} KOGV=${KOG_VERSION:-0.32.0} ESOV=${ESO_VERSION:-2.15.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CHART=$ROOT/helm/krateo-keycloak-realm
@@ -84,6 +84,9 @@ pull oci://ghcr.io/krateo-blueprints/charts/keycloak-operator $KCCHARTV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak $KCCHARTV
 pull oci://ghcr.io/external-secrets/charts/external-secrets $ESOV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOGV
+# The published realm chart an installation updates from (arm K0).
+PUBV=${PUBLISHED_VERSION:-0.31.0}
+pull oci://ghcr.io/krateo-blueprints/charts/krateo-keycloak-realm $PUBV
 # This chart (the working tree), packaged from a COPY so the CHART_VERSION placeholder is stamped without touching the tree.
 cp -R "$CHART" $WK/realm-src
 sed -i.bak "s/CHART_VERSION/0.0.0-ci/g" $WK/realm-src/Chart.yaml && rm -f $WK/realm-src/Chart.yaml.bak
@@ -244,11 +247,17 @@ KCVER=$(curl -fsS -H "Authorization: Bearer $(admin_token)" "$LOCAL/admin/server
 echo "Keycloak server version: $KCVER" | tee -a $OUT/versions.txt
 CHARTTGZ=$WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz
 mkdir -p $WK/state && chmod 700 $WK/state
+# The event types the realm saves are declared in the release's values (realm.events.types): the chart's own list and what the suite reads.
+# A list in values replaces the chart's list, so the defaults are taken from the chart itself.
+EVENT_TYPES_EXTRA="IDENTITY_PROVIDER_FIRST_LOGIN_ERROR IDENTITY_PROVIDER_LOGIN_ERROR IDENTITY_PROVIDER_LINK_ACCOUNT_ERROR IDENTITY_PROVIDER_POST_LOGIN_ERROR IDENTITY_PROVIDER_RESPONSE_ERROR"
+EVENT_TYPES=$( { hm show values $CHARTTGZ | awk '/^  events:/{e=1;next} e&&/^    types:/{t=1;next} t&&/^      - /{print $2;next} t&&/^ *#/{next} t{exit}'; printf '%s\n' $EVENT_TYPES_EXTRA; } | sort -u )
+EVENT_TYPES_CSV=$(printf '%s' "$EVENT_TYPES" | paste -sd, -)
+[ "$(printf '%s\n' "$EVENT_TYPES" | wc -l)" -gt 6 ] && pass "event types declared: $(printf '%s\n' "$EVENT_TYPES" | wc -l)" || { fail "event types: the chart's defaults were not read ($EVENT_TYPES_CSV)"; exit 1; }
 kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.client-id}' | base64 -d > $WK/boot-id
 kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.client-secret}' | base64 -d > $WK/boot-secret
 chmod 600 $WK/boot-id $WK/boot-secret
 pyenv() { # the scenario script's environment, then its arguments
-  env LOCAL=$LOCAL PUBLIC=$KC_PUBLIC_URL UPSTREAM_URL=$UPSTREAM_URL MAIL=http://127.0.0.1:$KC_PORT_MAIL STATE=$WK/state CALLBACK=$CALLBACK REALM=$REALM LADDER=$LADDER KCVER=$KCVER \
+  env LOCAL=$LOCAL PUBLIC=$KC_PUBLIC_URL UPSTREAM_URL=$UPSTREAM_URL MAIL=http://127.0.0.1:$KC_PORT_MAIL EVENT_TYPES=$EVENT_TYPES_CSV OFF="${OFF:-}" STATE=$WK/state CALLBACK=$CALLBACK REALM=$REALM LADDER=$LADDER KCVER=$KCVER \
     BOOT_ID_FILE=$WK/boot-id BOOT_SECRET_FILE=$WK/boot-secret PAGES=$OUT/pages python3 -I -u "$HERE/existing-accounts.py" "$@"
 }
 count_out() { # count_out LABEL: print what a scenario command printed, count its FAIL lines, a missing SUMMARY line is a failure
@@ -272,16 +281,17 @@ kc -n $NS create secret generic upstream-oidc-client --from-file=clientSecret=$W
 kc -n $NS create secret generic upstream-caps-client --from-file=clientSecret=$WK/state/up-secret-caps >/dev/null && pass "Secret upstream-caps-client" || fail "Secret upstream-caps-client"
 
 # ---- the release under test --------------------------------------------------------------------------------------------------
-# mkvalues ARM [back]: K, F or R; "back" is the way back from R: the OIDC provider names no flow at all, the others name Keycloak's own explicitly.
+# mkvalues ARM [back]: K, F or R; "back" is the way back from R: every provider names Keycloak's own flow again.
 prefix_mapper() { # arm P: the user name mapper that gives each person the name "<alias>-<name at the provider>" (IMPORT: made once)
   [ "$arm" = P ] || return 0
   printf '      - name: local-name\n        type: %s\n        syncMode: IMPORT\n        config:\n          template: "%s"\n          target: LOCAL\n' "$1" "$2"
 }
+off_line() { case " ${OFF:-} " in *" $1 "*) echo '    enabled: false';; esac; }  # the providers listed in OFF are disabled
 mkvalues() {
   local arm=$1 back=${2:-} trust sync fo ft
-  case $arm in K) trust=true sync=FORCE;; F) trust=false sync=FORCE;; R|P) trust=false sync=IMPORT;; esac
-  if [ "$arm" = R ] || [ "$arm" = P ]; then fo='    existingAccounts: refuse'; ft=$fo
-  elif [ "$back" = back ]; then fo=''; ft='    firstBrokerLoginFlowAlias: first broker login'
+  case $arm in K|K0) trust=true sync=FORCE;; F) trust=false sync=FORCE;; R|P) trust=false sync=IMPORT;; esac
+  if [ "$arm" = K0 ]; then fo=''; ft=''   # the published chart, an installation without a line about the first sign-in
+  elif [ "$arm" = R ] || [ "$arm" = P ]; then fo='    existingAccounts: refuse'; ft=$fo
   else fo='    firstBrokerLoginFlowAlias: first broker login'; ft=$fo; fi
   cat <<YAML
 realm:
@@ -296,6 +306,14 @@ realm:
     ssl: "false"
   attributes:
     acr.loa.map: '{"silver":1,"gold":2}'
+  bruteForce:
+    enabled: true
+    failureFactor: 3
+    waitIncrementSeconds: 60
+    maxFailureWaitSeconds: 120
+  events:
+    types:
+$(printf '      - %s\n' $EVENT_TYPES)
 configuration:
   name: keycloak-admin
 oidcConfig:
@@ -324,6 +342,7 @@ YAML
 identityProviders:
   - alias: up-oidc
     providerId: oidc
+$(off_line up-oidc)
     trustEmail: $trust
     syncMode: $sync
 $fo
@@ -358,6 +377,7 @@ $fo
 $(prefix_mapper oidc-username-idp-mapper '${ALIAS}-${CLAIM.preferred_username}')
   - alias: up-saml
     providerId: saml
+$(off_line up-saml)
     trustEmail: $trust
     syncMode: $sync
 $ft
@@ -445,28 +465,64 @@ all_ready() { # all_ready LABEL
   until_cmd 240 5 live_ready && pass "$1: every object of the release is Ready ($(hm get manifest ea -n $NS | kc -n $NS get -f - -o json 2>/dev/null | jq '[.items[] | select(.kind | endswith("Configuration") | not)] | length') objects)" \
     || { fail "$1: not Ready: $(not_ready_names | tr '\n' ' ')"; }
 }
+same_as_published() { # rows b before and after the update: the same answers (names and numbers left out), and enough of them
+  # Per run of rows b under Keycloak's own flow: two providers with b1 (8 facts) and b2 (9 facts) each and one with b-capitals (3 facts) = 37; fewer than MIN means a run that ended early.
+  local f='\] b(1|2|-capitals)[ :]' min=30 n0 n1 c0 c1
+  n0=$(grep '^FACT' $WK/py-rows-K0.out | grep -E "$f" | sed -E 's/\bk0-/k-/g; s/\[K0\//[K\//g; s/[0-9]+/N/g')
+  n1=$(grep '^FACT' $WK/py-rows-K.out | grep -E "$f" | sed -E 's/[0-9]+/N/g')
+  c0=$(printf '%s\n' "$n0" | grep -c . || true); c1=$(printf '%s\n' "$n1" | grep -c . || true)
+  echo "facts of rows b compared: published chart $PUBV $c0, this chart $c1 (at least $min expected, 37 calculated)"
+  [ "$c0" -ge $min ] && [ "$c1" -ge $min ] && [ "$n0" = "$n1" ] && pass "update from the published chart $PUBV with only the line added: rows b answer the same ($c0 facts on each side)" \
+    || { fail "update from the published chart $PUBV: rows b answer differently or too few facts ($c0 and $c1)"; diff <(printf '%s\n' "$n0") <(printf '%s\n' "$n1") | head -20; }
+}
+events_stable() { # a new pass of the realm controller finds the realm as declared: no update of the realm, the event types still held
+  local d u0 p0 u1 p1 t=0 up='External resource is up to date' upd='Successfully requested update of external resource'
+  d=$(kc -n $NS get deploy -o name 2>/dev/null | grep -E -- '-realm-controller$' | head -1)
+  [ -n "$d" ] || { fail "events: the realm controller deployment was not found"; return; }
+  cnt() { kc -n $NS logs $d --tail=-1 2>/dev/null | grep -F '"kind":"KeycloakRealm"' | grep -cF -- "$1" || true; }
+  p0=$(cnt "$up"); u0=$(cnt "$upd")
+  until [ "$(cnt "$up")" -gt "$p0" ] || [ $t -ge 330 ]; do sleep 10; t=$((t+10)); done
+  p1=$(cnt "$up"); u1=$(cnt "$upd")
+  [ "$p1" -gt "$p0" ] && pass "events: the realm controller passed again ('$up' $p0 -> $p1, $t s)" || fail "events: no new pass of the realm controller within $t s"
+  [ "$u1" = "$u0" ] && pass "events: no update of the realm in that pass ($u0 -> $u1)" || fail "events: the realm controller updated the realm ($u0 -> $u1 update lines)"
+  run_py events-held events-held
+}
 arm() { # arm LABEL ARM [back]: helm install or upgrade to the arm's values, everything Ready, Keycloak holds it
-  local label=$1 a=$2 back=${3:-}
+  local label=$1 a=$2 back=${3:-} chart=${ARM_CHART:-$CHARTTGZ}
   mkvalues $a $back > $WK/vals-$label.yaml
-  if hm status ea -n $NS >/dev/null 2>&1; then hm upgrade ea $CHARTTGZ -n $NS -f $WK/vals-$label.yaml > $WK/h-$label.log 2>&1; else hm install ea $CHARTTGZ -n $NS -f $WK/vals-$label.yaml > $WK/h-$label.log 2>&1; fi \
+  if hm status ea -n $NS >/dev/null 2>&1; then hm upgrade ea $chart -n $NS -f $WK/vals-$label.yaml > $WK/h-$label.log 2>&1; else hm install ea $chart -n $NS -f $WK/vals-$label.yaml > $WK/h-$label.log 2>&1; fi \
     && pass "release ea: arm $label" || { fail "release ea arm $label"; tail -20 $WK/h-$label.log; exit 1; }
   all_ready "arm $label"
   run_py await-$label await $a
 }
 
-step "arm K: Keycloak's own first broker login, trustEmail true"
+step "arm K0: the published chart $PUBV, providers without a line about the first sign-in (what Keycloak does when no flow is named)"
+ARM_CHART=$WK/pull/krateo-keycloak-realm-$PUBV.tgz arm K0 K0
+run_py idp-flow-K0 idp-flow
+run_py rows-K0 rows K0 b
+step "arm K: the update from the published chart to this one, adding only the line firstBrokerLoginFlowAlias: first broker login"
 arm K K
+run_py idp-flow-K idp-flow
 run_py rows-K rows K
+same_as_published
+step "the event types stay: one more pass of the realm controller does not change them"
+events_stable
 step "arm F: the same with trustEmail false"
 arm F F
 run_py rows-F rows F
-step "the switch from F to R while sign-ins run (rows g)"
+step "a confirmation mail is sent under Keycloak's own flow and not opened (rows mail)"
+run_py mail-before mail-before
+step "one provider is disabled, then the switch from F to R while sign-ins run (rows g)"
+OFF=up-saml arm Fd F
 pyenv g-window 240 > $WK/py-window.out 2>&1 &
 WIN=$!
 sleep 20
-arm R R
+OFF=up-saml arm Rd R
 wait $WIN
 count_out window
+step "the disabled provider is enabled after the mails have expired"
+arm R R
+run_py mail-refused mail-refused
 step "arm R: existingAccounts refuse, trustEmail false, provider syncMode IMPORT, group mappers FORCE"
 run_py g-switched g-switched
 run_py rows-R rows R
@@ -476,7 +532,7 @@ step "arm P: R plus a user name mapper that gives each person the name <alias>-<
 arm P P
 run_py left-out-P left-out P
 run_py rows-P rows P a b c f k p
-step "the way back: the OIDC provider names no flow, the others name Keycloak's own"
+step "the way back: every provider names Keycloak's own flow again"
 arm back K back
 run_py g-back g-back
 step "uninstall: the providers and the flow go, the realm stays"

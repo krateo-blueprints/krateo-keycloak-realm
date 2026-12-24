@@ -25,6 +25,32 @@ $ helm install realm oci://ghcr.io/krateo-blueprints/charts/krateo-keycloak-real
 See [docs/configuration.md](docs/configuration.md). The portal client's `redirectUris` is required;
 outgoing mail is off until `realm.smtp.enabled`.
 
+## Sign-in languages
+
+Off by default: with nothing set, the realm keeps what it holds (English on a new one) and the render is unchanged.
+
+```yaml
+realm:
+  internationalization:
+    enabled: true
+    supportedLocales:
+      - en
+      - it
+    defaultLocale: en
+```
+
+`enabled: true` needs at least one `supportedLocales` entry, and `defaultLocale` must be one of them. The texts of a language come from the Keycloak theme; a language the theme has no texts for shows English. `supportedLocales` needs a keycloak-config-kog whose KeycloakRealm declares it, otherwise the render fails and names it. `oidcConfig.graphics.displayNameKey` (and the same key of a listed public client) lets the portal translate the sign-in button; it needs authn-crds >= 0.66.0, the first release whose OIDCConfig declares `graphics.displayNameKey` (the render fails, naming it, where the installed CRD lacks it).
+
+How Keycloak chooses, read from the source of Keycloak 26.8.3 (not run here):
+
+- With the choice **off**, every page is English. With it **on**, the order is: the language the person picked in the page's language menu, the `locale` attribute of the account, the client's `ui_locales`, the locale cookie, the browser's `Accept-Language`, then `defaultLocale`, then English. Each step counts only if its language is in `supportedLocales`, so with an **empty** list nothing matches and the realm gets `defaultLocale`, or English when none is set.
+- A mail sent from the admin side to someone who has never signed in (an invitation, a set-password link) ignores the caller's `Accept-Language`; it uses the account's `locale` attribute if there is one, otherwise `defaultLocale`, otherwise English. A "Forgot password" mail asked for on the sign-in page follows the person's own browser as above.
+- The `locale` attribute is written when a person picks a language in the page's language menu and signs in, not by opening a page in that language: the browser's language is never stored.
+
+So to send invitations in Italian, set `defaultLocale: it` or have whatever creates the account set its `locale` attribute to `it`; with `defaultLocale: en` they are English until the person picks Italian once.
+
+Changing it later: a language taken out of `supportedLocales` is gone from the realm at the next pass (the list is written as given). Taking `realm.internationalization` out of your values altogether writes nothing, so the realm keeps the languages it was last given. To switch the choice off, set `enabled: false` (the list may stay): every page is then English, also for a browser that asks for another language and with `defaultLocale` set. `supportedLocales: []` is the same as unset: it clears nothing. Going back to a chart release that does not know these keys leaves the realm as it is, languages on or off: **whoever goes back and does not want the languages any more sets `enabled: false` before going back.** Pages are run for each of these by `hack/e2e/languages.sh` (workflow `e2e-languages`); no mail is read there.
+
 ## Step-up ladder
 
 `stepUpLadder.enabled` (off by default, 0.8.0) renders a browser flow bound to the portal client only, so authn's step-up
@@ -97,6 +123,7 @@ groups:
 identityProviders:
   - alias: upstream-oidc
     providerId: oidc
+    firstBrokerLoginFlowAlias: first broker login
     displayName: Upstream (OIDC)
     syncMode: FORCE
     clientSecretRef:
@@ -120,6 +147,7 @@ identityProviders:
             value: team-a
   - alias: upstream-saml
     providerId: saml
+    firstBrokerLoginFlowAlias: first broker login
     saml:
       entityId: https://keycloak.example.invalid/realms/krateo
       idpEntityId: https://idp.example.invalid/saml

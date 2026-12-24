@@ -1,0 +1,70 @@
+name: e2e-languages
+
+# Kind end-to-end of realm.internationalization and oidcConfig.graphics.displayNameKey through THIS chart from the working tree and the published
+# keycloak-config-kog (default 0.32.0), on the Keycloak of keycloak chart 0.17.0 (it ships the Krateo sign-in pages 0.3.0, which hold the Italian texts):
+# the published realm chart 0.31.0 with no languages, the update to this chart with no languages (the realm is identical before and after), languages on
+# (Keycloak holds exactly what was set; the sign-in page is English by default and Italian with ui_locales and with Accept-Language, read by a real headless
+# browser), defaultLocale it, displayNameKey, a language taken out and then every key taken out of the values, the refusal where the installed KeycloakRealm
+# lacks supportedLocales, and the way back to the published chart (from a realm with the languages on and from one with them off). See hack/e2e/languages.sh.
+# No secrets: Keycloak runs in the cluster and every credential is generated inside it.
+on:
+  pull_request:
+    paths:
+      - "helm/krateo-keycloak-realm/**"
+      - "hack/e2e/languages.sh"
+      - "hack/e2e/languages-page.py"
+      - ".github/workflows/e2e-languages.yaml"
+  workflow_dispatch:
+    inputs:
+      kog_version:
+        description: "keycloak-config-kog chart (a release whose KeycloakRealm declares supportedLocales; the default is 0.32.0)"
+        default: "0.32.0"
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: keycloak chart 0.17.0
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      # Installs the kind binary only; the script creates its own cluster with an explicit kubeconfig.
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: End-to-end
+        timeout-minutes: 110
+        env:
+          OUT: ${{ runner.temp }}/out
+          KC_CHART_VERSION: "0.17.0"
+          KOG_VERSION: ${{ inputs.kog_version || '0.32.0' }}
+          OASGEN_VERSION: "1.18.0"
+        run: hack/e2e/languages.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
+
+      - name: Summary (verdicts only)
+        if: always()
+        run: |
+          {
+            echo "### languages, keycloak chart 0.17.0"
+            echo '```'
+            echo "PASS: $(grep -c '^PASS' "$RUNNER_TEMP/e2e.log" 2>/dev/null) FAIL: $(grep -c '^FAIL' "$RUNNER_TEMP/e2e.log" 2>/dev/null) FACT: $(grep -c '^FACT' "$RUNNER_TEMP/e2e.log" 2>/dev/null)"
+            grep -hE '^(FAIL|FACT) |^SUMMARY|^Keycloak server' "$RUNNER_TEMP/e2e.log" 2>/dev/null || echo "no log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the whole log with the artifacts
+        if: always()
+        run: mkdir -p "$RUNNER_TEMP/out" && cp "$RUNNER_TEMP/e2e.log" "$RUNNER_TEMP/out/" 2>/dev/null || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-languages
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn

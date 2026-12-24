@@ -186,7 +186,7 @@ def main():
     refused("same alias", merge(ON, {"stepUpLadder": {"realmFlowAlias": "krateo-portal-stepup"}}), "realmFlowAlias")
     refused("no kind", ON, "KeycloakRealmFlowBinding", apis=APIS[:1])
     # people from an identity provider: the provider names a flow that exists, and that flow records level 1 without a password and accepts at level 2 exactly what the realm's flow accepts
-    IDP = {"identityProviders": [{"alias": "corp", "providerId": "oidc", "clientSecretRef": {"name": "corp", "key": "clientSecret"},
+    IDP = {"identityProviders": [{"alias": "corp", "providerId": "oidc", "firstBrokerLoginFlowAlias": "first broker login", "clientSecretRef": {"name": "corp", "key": "clientSecret"},
                                   "oidc": {"clientId": "krateo", "issuer": "https://idp.example.com", "authorizationUrl": "https://idp.example.com/auth", "tokenUrl": "https://idp.example.com/token", "jwksUrl": "https://idp.example.com/certs"}}]}
     def post(ds): return [d["spec"].get("postBrokerLoginFlowAlias") for d in ds if d["kind"] == "KeycloakIdentityProvider"]
     if post(docs(merge(LADDER, IDP))) != [None]: errors.append("realmFlow off: a provider names a post broker login flow")

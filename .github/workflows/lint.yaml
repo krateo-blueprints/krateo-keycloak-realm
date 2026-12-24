@@ -102,6 +102,8 @@ jobs:
           python3 hack/check-userprofile.py
           # realm.loginTheme / emailTheme / accountTheme: rendered only when set; the first two declared by the released KOG 0.20.0 KeycloakRealm schema, accountTheme refused where the CRD lacks it
           python3 hack/check-realm-themes.py
+          # realm.internationalization (sign-in languages) and graphics.displayNameKey: nothing rendered by default (byte for byte against the merge base), plain refusals, the CRD gates, schema rules
+          python3 hack/check-internationalization.py
           # realm.passwordPolicy / realm.bruteForce: nothing rendered by default, the expression and brute-force keys when set, refusals, the CRD gate
           python3 hack/check-realm-security.py
           # users[].groups: one GroupMembership per (user, group), every precondition fails the render, names unique, update path
@@ -128,6 +130,8 @@ jobs:
           python3 hack/check-smtp-external-secret.py
           # groupsClient: the groups service's client, one template with identityLifecycle's; roles, secret, scope, one Configuration of each kind, refusals, closed schema
           python3 hack/check-groups-client.py
+          # eventsReaderClient: the identity provider events reader's client, one template with identityLifecycle's; roles view-events + view-users, secret, scope, one Configuration of each kind, the realm must store the types the reader writes records for, refusals, closed schema
+          python3 hack/check-events-reader-client.py
           # resetCredentials: Keycloak's built-in Forgot password? flow, two three-state settings that adopt built-in steps (orphan always, never a priority), nothing rendered and byte-identical to 0.23.0 while unset, closed schema
           python3 hack/check-reset-credentials.py
           # users[] usernames: a GroupMembership label is the raw username when it is a label value, else usernames.Bounded + the username annotation; KeycloakUser default names valid; byte-identical to 0.18.0 for label-safe usernames

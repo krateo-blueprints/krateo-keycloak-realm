@@ -295,6 +295,7 @@ users:
 identityProviders:
   - alias: upstream-oidc
     providerId: oidc
+    firstBrokerLoginFlowAlias: first broker login
     displayName: Upstream (OIDC)
     syncMode: FORCE
     clientSecretRef:
@@ -317,6 +318,7 @@ identityProviders:
             value: team-a
   - alias: upstream-saml
     providerId: saml
+    firstBrokerLoginFlowAlias: first broker login
     saml:
       entityId: https://keycloak.example.invalid/realms/usergroups
       idpEntityId: https://idp.example.invalid/saml
