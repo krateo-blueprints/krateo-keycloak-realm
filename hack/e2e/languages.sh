@@ -9,7 +9,8 @@
 #
 # Cases (PASS or FAIL; FACT lines print what was measured and is not a verdict):
 #   0  the published chart (PUBLISHED_VERSION, default 0.31.0) on this keycloak-config-kog, no languages: the page is English even for a browser asking for Italian
-#   1  the update to this chart with no languages: the KeycloakRealm object and Keycloak's own representation of the realm are identical before and after
+#   1  the update to this chart with no languages: the KeycloakRealm object and Keycloak's own representation of the realm are identical before and after,
+#      apart from the ten event types this release adds to the default list (expected exactly, nothing removed)
 #   2  enabled, supportedLocales [en, it], defaultLocale en: Keycloak holds exactly that; English by default, Italian with ui_locales=it and with
 #      Accept-Language it; one known sentence each, and the other language's sentence is not on the page (the counter-check)
 #   3  defaultLocale it: the page for a browser with no usable choice is Italian; a browser asking for English still gets English
@@ -373,9 +374,15 @@ speaks() { # speaks LABEL ACCEPT UI en|it: the page is in that language: its sen
     fail "$1: want the page in $4, got html lang=$PG_LANG, text: $(printf '%s' "$PG_TEXT" | cut -c1-240)"
   fi
 }
-signs_in() { # signs_in LABEL ACCEPT
-  local r; r=$(bsi signin "$2" lang-person $WK/person.pw 2>$WK/page.err | sed -n 's/^RESULT=//p')
-  [ "$r" = callback ] && pass "$1: a person signs in with the password and the browser is sent back with a code" || fail "$1: the sign-in ended as '$r' ($(tail -2 $WK/page.err | tr '\n' ' ' | cut -c1-200))"
+signs_in() { # signs_in LABEL ACCEPT: the browser fills the form; the verdict is the request to the client's redirect URI with a code, and Keycloak's own LOGIN event
+  local o r since; since=$(( $(date +%s) * 1000 - 5000 ))
+  o=$(bsi signin "$2" lang-person $WK/person.pw 2>$WK/page.err); r=$(printf '%s\n' "$o" | sed -n 's/^RESULT=//p')
+  if [ "$r" = callback ]; then pass "$1: a person signs in with the password and the browser is sent back to the client with a code"
+  else fail "$1: the sign-in ended as '$r': $(printf '%s\n' "$o" | grep -E '^(URL|TITLE|ERROR)=' | tr '\n' ' ' | cut -c1-500) $(tail -2 $WK/page.err | tr '\n' ' ' | cut -c1-200)"; fi
+  # Independent of the browser: Keycloak stored a LOGIN for this person after the start, and no LOGIN_ERROR.
+  local ev; ev=$(api GET "/events?user=$(api GET '/users?username=lang-person&exact=true' | jq -r '.[0].id')&max=100" | jq -c --argjson t "$since" '[.[] | select(.time >= $t) | .type] | {login: (map(select(. == "LOGIN")) | length), error: (map(select(. == "LOGIN_ERROR")) | length)}')
+  echo "FACT  $1: Keycloak's stored events for the person since the sign-in began: $ev"
+  printf '%s' "$ev" | jq -e '.login >= 1 and .error == 0' >/dev/null && pass "$1: Keycloak stored a LOGIN for the person and no LOGIN_ERROR" || fail "$1: Keycloak did not store exactly a LOGIN for the person ($ev)"
 }
 realm_is() { [ "$(api GET "" | jq -c "$1")" = "$2" ]; }  # realm_is JQ-EXPRESSION EXPECTED-JSON, on Keycloak's own representation
 realm_langs() { api GET "" | jq -c '{enabled: .internationalizationEnabled, supported: ((.supportedLocales // []) | sort), default: (.defaultLocale // "")}'; }
@@ -437,7 +444,11 @@ step "keycloak-config-kog $KOGV: the KeycloakRealm kind declares the three keys;
 for k in internationalizationEnabled supportedLocales defaultLocale; do
   crd_has $k && pass "the installed KeycloakRealm CRD declares spec.$k (keycloak-config-kog $KOGV)" || fail "the installed KeycloakRealm CRD lacks spec.$k"
 done
-asset_count() { local a; a=$(tar -tzf "$1" | grep -E '/assets/realm\.ya?ml$' | head -1); [ -n "$a" ] && tar -xzOf "$1" "$a" | grep -c 'supportedLocales' || echo missing; }
+asset_count() { # the number of lines of the chart's realm description that mention supportedLocales; "missing" when the chart has no such file
+  local a n; a=$(tar -tzf "$1" | grep -E '/assets/realm\.ya?ml$' | head -1)
+  [ -n "$a" ] || { echo missing; return; }
+  n=$(tar -xzOf "$1" "$a" | grep -c 'supportedLocales'); echo "${n:-0}"
+}
 N_OLD=$(asset_count $WK/pull/keycloak-config-kog-$OLDKOGV.tgz); N_NEW=$(asset_count $WK/pull/keycloak-config-kog-$KOGV.tgz)
 echo "FACT  the realm API description in the chart mentions supportedLocales: $OLDKOGV $N_OLD times, $KOGV $N_NEW times"
 { [ "$N_OLD" = 0 ] && [ "$N_NEW" != missing ] && [ "$N_NEW" -gt 0 ]; } && pass "the chart $OLDKOGV does not describe supportedLocales, the chart $KOGV does" || fail "supportedLocales in the chart's realm description: $OLDKOGV $N_OLD, $KOGV $N_NEW"
@@ -466,15 +477,29 @@ kc -n $NS get keycloakrealm.keycloak.ogen.krateo.io $REALM -o json | jq -S '.spe
 up $THIS && pass "helm upgrade to this chart (no languages)" || { fail "upgrade to this chart"; tail -20 $WK/up.log; exit 1; }
 until_cmd 120 5 ready keycloakrealm.keycloak.ogen.krateo.io $REALM && pass "realm $REALM Ready" || fail "realm not Ready"
 kc -n $NS get keycloakrealm.keycloak.ogen.krateo.io $REALM -o json | jq -S '.spec' > $WK/cr-after.json
-# What this chart renders into the KeycloakRealm is compared apart from the keys named in ALLOWED_NEW_CR_KEYS (documented as new in this release; none now).
-ALLOWED_NEW_CR_KEYS=${ALLOWED_NEW_CR_KEYS:-}
-jq -S --arg a "$ALLOWED_NEW_CR_KEYS" 'delpaths([($a | split(" ") | map(select(. != "")) | .[] | [.])])' $WK/cr-after.json > $WK/cr-after-cmp.json
-if diff -u $WK/cr-before.json $WK/cr-after-cmp.json > $WK/cr.diff; then pass "the KeycloakRealm object holds the same spec before and after the upgrade (no key about languages)"; else fail "the KeycloakRealm spec differs after the upgrade"; head -30 $WK/cr.diff; fi
+# This release adds event types to the default list on purpose. The comparison expects EXACTLY these additions to the stored event types (the old list, then the
+# named new ones, nothing removed) and nothing else different.
+NEW_EVENT_TYPES='["IDENTITY_PROVIDER_LOGIN_ERROR","IDENTITY_PROVIDER_FIRST_LOGIN_ERROR","IDENTITY_PROVIDER_POST_LOGIN_ERROR","IDENTITY_PROVIDER_RESPONSE_ERROR","FEDERATED_IDENTITY_LINK","FEDERATED_IDENTITY_LINK_ERROR","FEDERATED_IDENTITY_OVERRIDE_LINK","REMOVE_FEDERATED_IDENTITY","REGISTER","REGISTER_ERROR"]'
+EK=$(jq -r 'to_entries[] | select((.value | type) == "array" and (.value | index("LOGIN_ERROR"))) | .key' $WK/cr-before.json | head -1)
+if [ -n "$EK" ] && jq -e --arg k "$EK" --argjson n "$NEW_EVENT_TYPES" '.[$k] == ($b[$k] + $n)' --slurpfile b $WK/cr-before.json $WK/cr-after.json >/dev/null; then
+  pass "the KeycloakRealm object's $EK is the old list with exactly the ten event types added in this release, in this order, nothing removed"
+else
+  fail "the KeycloakRealm object's ${EK:-event types} is not the old list plus the ten added types"
+fi
+jq -S --arg k "${EK:-enabledEventTypes}" 'del(.[$k])' $WK/cr-before.json > $WK/cr-before-cmp.json
+jq -S --arg k "${EK:-enabledEventTypes}" 'del(.[$k])' $WK/cr-after.json > $WK/cr-after-cmp.json
+if diff -u $WK/cr-before-cmp.json $WK/cr-after-cmp.json > $WK/cr.diff; then pass "apart from those event types the KeycloakRealm object holds the same spec before and after the upgrade (no key about languages)"; else fail "the KeycloakRealm spec differs after the upgrade, apart from the event types"; head -30 $WK/cr.diff; fi
 jq -e 'has("supportedLocales") or has("internationalizationEnabled") or has("defaultLocale")' $WK/cr-after.json >/dev/null && fail "the KeycloakRealm object carries a key about languages" || pass "the KeycloakRealm object carries no key about languages"
 echo "waiting $SETTLE s for two more passes of the realm controller before Keycloak is read"
 sleep $SETTLE
 api GET "" | jq -S . > $WK/realm-after.json
-if diff -u $WK/realm-before.json $WK/realm-after.json > $WK/realm.diff; then pass "Keycloak's representation of the realm is identical before and after ($(wc -l < $WK/realm-after.json | tr -d ' ') lines)"; else fail "the realm in Keycloak changed with no languages set"; head -40 $WK/realm.diff; fi
+if jq -e --argjson n "$NEW_EVENT_TYPES" '(.enabledEventTypes | sort) == (($b.enabledEventTypes + $n) | unique | sort)' --slurpfile b $WK/realm-before.json $WK/realm-after.json >/dev/null; then
+  pass "Keycloak's enabledEventTypes is the old set plus exactly the ten event types added in this release"
+else
+  fail "Keycloak's enabledEventTypes is not the old set plus the ten added types"
+fi
+jq -S 'del(.enabledEventTypes)' $WK/realm-before.json > $WK/realm-before-cmp.json; jq -S 'del(.enabledEventTypes)' $WK/realm-after.json > $WK/realm-after-cmp.json
+if diff -u $WK/realm-before-cmp.json $WK/realm-after-cmp.json > $WK/realm.diff; then pass "apart from those event types Keycloak's representation of the realm is identical before and after ($(wc -l < $WK/realm-after-cmp.json | tr -d ' ') lines)"; else fail "the realm in Keycloak changed with no languages set, apart from the event types"; head -40 $WK/realm.diff; fi
 speaks "case 1" it "" en    # still English for a browser asking for Italian: nothing was turned on
 signs_in "case 1" en
 

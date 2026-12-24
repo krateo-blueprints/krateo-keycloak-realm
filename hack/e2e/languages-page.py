@@ -79,13 +79,24 @@ def main():
             text_of(pg)
             pg.fill(FIELDS.split(",")[0].strip(), user)
             pg.fill("input[type=password]", password)
+            # The verdict is the request the browser makes to the redirect URI with a code (a redirect's target is not routed, so the browser really goes there).
+            hits = []
+            ctx.on("request", lambda r: hits.append(r.url) if r.url.startswith(REDIRECT) else None)
             pg.keyboard.press("Enter")
             result = "stuck"
-            try:
-                pg.wait_for_url(re.compile("^" + re.escape(REDIRECT)), timeout=60000)
-                result = "callback" if "code=" in pg.url else "stuck"
-            except Exception:
-                pass
+            for _ in range(120):
+                if any("code=" in u for u in hits):
+                    result = "callback"
+                    break
+                pg.wait_for_timeout(500)
+            if result != "callback":
+                u = urllib.parse.urlsplit(pg.url)
+                out("URL", "%s://%s%s" % (u.scheme, u.netloc, u.path))
+                out("TITLE", pg.title())
+                try:
+                    out("ERROR", re.sub(r"\s+", " ", pg.inner_text("body")).strip()[:300])
+                except Exception as e:
+                    out("ERROR", "no page text: %s" % type(e).__name__)
             out("RESULT", result)
             browser.close()
         else:
