@@ -49,6 +49,8 @@ How Keycloak chooses, read from the source of Keycloak 26.8.3 (not run here):
 
 So to send invitations in Italian, set `defaultLocale: it` or have whatever creates the account set its `locale` attribute to `it`; with `defaultLocale: en` they are English until the person picks Italian once.
 
+Changing it later: a language taken out of `supportedLocales` is gone from the realm at the next pass (the list is written as given). Taking `realm.internationalization` out of your values altogether writes nothing, so the realm keeps the languages it was last given; to switch the choice off, set `enabled: false` (the list may stay), after which every page and mail is English. `supportedLocales: []` is the same as unset: it clears nothing. Going back to a chart release that does not know these keys leaves the realm as it is. Each of these is run by `hack/e2e/languages.sh` (workflow `e2e-languages`).
+
 ## Step-up ladder
 
 `stepUpLadder.enabled` (off by default, 0.8.0) renders a browser flow bound to the portal client only, so authn's step-up
