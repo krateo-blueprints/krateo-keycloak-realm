@@ -17,7 +17,8 @@
 #               view-users, kc-admin-api is a default scope, and its own token reads GET /events with 200); off with deletionPolicy orphan (its three CRs
 #               are gone, the Password generator, the ExternalSecret and the Secret stay, the client stays in Keycloak with its rights and its token
 #               still works); on again (the same client is adopted, same internal id, the Secret unchanged by sha256, everything Ready); and
-#               deletionPolicy delete then off (the client is gone from Keycloak, the Secret stays)
+#               eventsReaderClient.deletionPolicy delete then off, the chart-wide policy staying orphan (the client is gone from Keycloak, the Secret stays; the realm and the portal client
+#               keep the orphan policy and stay)
 #   < 26.8.2    both releases reconcile; main's KeycloakClientDefaultClientScope is not Ready (the scope does not exist), ctrl renders none;
 #               the same call is 200 for both (no scope check on that Keycloak)
 # Every credential is generated inside this script and never printed. Exit status: the number of FAIL lines.
@@ -394,9 +395,9 @@ C=$(gcall GET /clients); [ "$C" = 403 ] && pass "control: list clients (needs vi
 C=$(gcall POST /clients -d '{"clientId":"x"}'); [ "$C" = 403 ] && pass "control: create a client (needs manage-clients) -> 403" || fail "control: create a client -> $C, want 403"
 C=$(curl -sS -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $GT" -H 'Content-Type: application/json' "$LOCAL/admin/realms/$GREALM" -d '{"displayName":"x"}'); [ "$C" = 403 ] && pass "control: change the realm (needs manage-realm) -> 403" || fail "control: change the realm -> $C, want 403"
 
-step "eventsReaderClient: switched off and on again (release evr), then with deletionPolicy delete"
+step "eventsReaderClient: switched off and on again (release evr), then with its own deletionPolicy delete"
 # The events reader's client is built by the same template as identityLifecycle's. What switching it off does is measured here, in four
-# states of ONE release: on; off (deletionPolicy orphan, the chart's default); on again; off with deletionPolicy delete. No secret is
+# states of ONE release: on; off (deletionPolicy orphan, the chart's default); on again; off with eventsReaderClient.deletionPolicy delete. No secret is
 # printed: the Secret is compared by its sha256.
 ER=evr; ERC=identity-lifecycle-events; EOBJ=evr-identity-lifecycle-events; ESEC=identity-lifecycle-events-idp
 RMK=keycloakserviceaccountrolemapping.keycloak.ogen.krateo.io
@@ -413,9 +414,9 @@ parentClient:
   redirectUris:
     - https://portal.example.com/auth
 YAML
-evr_up() { # evr_up ENABLED DELETIONPOLICY
+evr_up() { # evr_up ENABLED OWNPOLICY: the chart-wide deletionPolicy stays orphan; OWNPOLICY is eventsReaderClient.deletionPolicy ("" = the chart's)
   hm upgrade --install evr $PKG -n $NS -f $WK/evr-values.yaml --set-json "eventsReaderClient.extraDefaultClientScopes=$ESCOPES" \
-    --set eventsReaderClient.enabled=$1 --set deletionPolicy=$2 > $WK/r-evr.log 2>&1
+    --set eventsReaderClient.enabled=$1 --set eventsReaderClient.deletionPolicy="$2" > $WK/r-evr.log 2>&1
 }
 eapi() { local m=$1 p=$2; shift 2; curl -sS -X "$m" -H "Authorization: Bearer $(admin_token)" -H 'Content-Type: application/json' "$LOCAL/admin/realms/$ER$p" "$@"; }
 ev_cid() { eapi GET "/clients?clientId=$ERC" | jq -r '.[0].id // empty'; }
@@ -459,7 +460,7 @@ ev_generators() { # ev_generators LABEL: the Password generator and the External
 }
 
 # 1. on
-evr_up true orphan && pass "release evr installed (eventsReaderClient.enabled, deletionPolicy orphan)" || { fail "release evr"; tail -20 $WK/r-evr.log; exit 1; }
+evr_up true "" && pass "release evr installed (eventsReaderClient.enabled, deletionPolicy orphan)" || { fail "release evr"; tail -20 $WK/r-evr.log; exit 1; }
 until_cmd 120 5 ready keycloakrealm.keycloak.ogen.krateo.io $ER && pass "realm evr Ready" || fail "realm evr not Ready"
 until_cmd 120 5 ev_all_ready && pass "on: the client and its role mapping$([ "$ADMINAPI" = 1 ] && echo ', and its default scope,') are Ready" || { fail "on: not all Ready"; kc -n $NS get $KCL,$RMK,$KD 2>&1 | grep evr; }
 [ "$(ev_cr_count)" = $WANTCR ] && pass "on: $WANTCR CRs of the client exist" || fail "on: $(ev_cr_count) CRs of the client, want $WANTCR"
@@ -470,7 +471,7 @@ ev_generators "on"
 
 # 2. off, deletionPolicy orphan (the chart's default)
 step "evr: enabled=false, deletionPolicy orphan"
-evr_up false orphan && pass "helm upgrade with eventsReaderClient.enabled=false" || { fail "upgrade off"; tail -20 $WK/r-evr.log; exit 1; }
+evr_up false "" && pass "helm upgrade with eventsReaderClient.enabled=false" || { fail "upgrade off"; tail -20 $WK/r-evr.log; exit 1; }
 until_cmd 60 5 ev_cr_gone && pass "off: the client's CRs ($WANTCR) are gone from the cluster" || fail "off: $(ev_cr_count) of the client's CRs are still there"
 ev_generators "off"
 sleep 20  # time for a wrongly deleting controller to act before Keycloak is read
@@ -480,26 +481,33 @@ ev_assert_client "off"
 
 # 3. on again
 step "evr: enabled=true again"
-evr_up true orphan && pass "helm upgrade with eventsReaderClient.enabled=true" || { fail "upgrade on again"; tail -20 $WK/r-evr.log; exit 1; }
+evr_up true "" && pass "helm upgrade with eventsReaderClient.enabled=true" || { fail "upgrade on again"; tail -20 $WK/r-evr.log; exit 1; }
 until_cmd 120 5 ev_all_ready && pass "again: the client and its role mapping$([ "$ADMINAPI" = 1 ] && echo ', and its default scope,') are Ready" || { fail "again: not all Ready"; kc -n $NS get $KCL,$RMK,$KD 2>&1 | grep evr; }
 [ "$(ev_cr_count)" = $WANTCR ] && pass "again: $WANTCR CRs of the client exist" || fail "again: $(ev_cr_count) CRs, want $WANTCR"
 [ "$(ev_cid)" = "$CID1" ] && pass "again: the same client is adopted (same internal id)" || fail "again: the client's id is '$(ev_cid)', was $CID1"
 [ "$(ev_secret_hash)" = "$H1" ] && pass "again: the Secret is unchanged (sha256)" || fail "again: the Secret changed"
 ev_assert_client "again"
 
-# 4. off with deletionPolicy delete: the policy is read from the CR, so it is set while the client is on, and only then is the client switched off
-step "evr: deletionPolicy delete, then enabled=false"
-evr_up true delete && pass "helm upgrade, deletionPolicy delete, still on" || { fail "upgrade policy"; tail -20 $WK/r-evr.log; exit 1; }
+# 4. off with the client's own deletionPolicy delete (the chart-wide one stays orphan): the policy is read from the CR, so it is set while the client is on, and only then is the client switched off
+step "evr: eventsReaderClient.deletionPolicy delete, then enabled=false"
+evr_up true delete && pass "helm upgrade, eventsReaderClient.deletionPolicy delete (chart-wide deletionPolicy orphan), still on" || { fail "upgrade policy"; tail -20 $WK/r-evr.log; exit 1; }
 ann() { [ "$(kc -n $NS get $KCL $EOBJ -o jsonpath='{.metadata.annotations.krateo\.io/deletion-policy}' 2>/dev/null)" = delete ]; }
 until_cmd 24 5 ann && pass "the client's CR carries krateo.io/deletion-policy: delete" || fail "the client's CR does not carry the delete policy"
+pol() { kc -n $NS get "$1" "$2" -o jsonpath='{.metadata.annotations.krateo\.io/deletion-policy}' 2>/dev/null; }
+[ "$(pol $RMK $EOBJ-roles)" = delete ] && pass "its role mapping carries delete" || fail "its role mapping carries '$(pol $RMK $EOBJ-roles)'"
+[ "$ADMINAPI" != 1 ] || { [ "$(pol $KD $EOBJ-kc-admin-api)" = delete ] && pass "its default scope carries delete" || fail "its default scope carries '$(pol $KD $EOBJ-kc-admin-api)'"; }
+[ "$(pol keycloakrealm.keycloak.ogen.krateo.io $ER)" = orphan ] && pass "the realm's CR still carries orphan" || fail "the realm's CR carries '$(pol keycloakrealm.keycloak.ogen.krateo.io $ER)'"
+[ "$(pol $KCL $ER-krateo-portal)" = orphan ] && pass "the portal client's CR still carries orphan" || fail "the portal client's CR carries '$(pol $KCL $ER-krateo-portal)'"
 until_cmd 120 5 ev_all_ready || fail "delete: not all Ready"
 [ "$(ev_cid)" = "$CID1" ] && pass "delete: still the same client (a policy change touches nothing in Keycloak)" || fail "delete: the client changed"
-evr_up false delete && pass "helm upgrade with eventsReaderClient.enabled=false, deletionPolicy delete" || { fail "upgrade off delete"; tail -20 $WK/r-evr.log; exit 1; }
+evr_up false delete && pass "helm upgrade with eventsReaderClient.enabled=false, eventsReaderClient.deletionPolicy delete" || { fail "upgrade off delete"; tail -20 $WK/r-evr.log; exit 1; }
 until_cmd 60 5 ev_cr_gone && pass "delete: the client's CRs are gone from the cluster" || fail "delete: $(ev_cr_count) of the client's CRs remain"
 gone_in_kc() { [ -z "$(ev_cid)" ]; }
 until_cmd 36 5 gone_in_kc && pass "delete: the client is gone from Keycloak" || fail "delete: the client is still in Keycloak"
 [ "$(ev_events_code)" = no-token ] && pass "delete: its credentials no longer get a token" || fail "delete: a token is still issued"
 ev_generators "delete"
+[ "$(eapi GET "" | jq -r .realm)" = $ER ] && pass "delete: the realm is still in Keycloak" || fail "delete: the realm is gone"
+[ -n "$(eapi GET '/clients?clientId=krateo-portal' | jq -r '.[0].id // empty')" ] && pass "delete: the portal client is still in Keycloak" || fail "delete: the portal client is gone"
 
 step "hack/admin-roles.sql: nobody but the programs holds an administration role; each kind given by hand is counted"
 ar() { # ar WHAT: one number of the query, for the realm main and the group ops

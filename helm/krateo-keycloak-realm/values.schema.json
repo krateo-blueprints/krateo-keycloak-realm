@@ -1092,6 +1092,17 @@
           "default": [
             "kc-admin-api"
           ]
+        },
+        "deletionPolicy": {
+          "type": "string",
+          "title": "Deletion policy of this client",
+          "description": "What happens in Keycloak when this client's three objects (the client, its role mapping and its default scopes) are removed, for instance by switching the client off. Empty (default) = the chart's deletionPolicy. orphan: the client stays in Keycloak. delete: it is deleted there. Applies to these objects only.",
+          "enum": [
+            "",
+            "orphan",
+            "delete"
+          ],
+          "default": ""
         }
       },
       "additionalProperties": false

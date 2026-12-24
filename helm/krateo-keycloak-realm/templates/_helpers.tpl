@@ -22,6 +22,15 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
 krateo.io/deletion-policy: {{ $v.deletionPolicy }}
 {{- end -}}
 
+{{- /* The deletion-policy annotation of an object that may carry a policy of its own. Args: root, policy (a client block's own deletionPolicy; "" or absent = the chart's deletionPolicy). */ -}}
+{{- define "kr.ownDeletionPolicy" -}}
+{{- if .policy -}}
+krateo.io/deletion-policy: {{ .policy }}
+{{- else -}}
+{{- include "kr.deletionPolicy" .root -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "kr.configurationRef" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
 configurationRef:
@@ -1433,6 +1442,7 @@ viewEvents (add view-events to the roles: identity-lifecycle's report of never-e
 {{- $root := .root }}
 {{- $v := .v }}
 {{- $il := .il }}
+{{- $policy := .policy | default "" }}
 {{- $obj := printf "%s-%s" (include "kr.objName" $v.realm.name) (include "kr.objName" $il.clientId) | trunc 63 | trimSuffix "-" }}
 {{- $secret := $il.secret | default dict }}
 {{ include "kr.generatedClientSecret" (dict "obj" $obj "name" $secret.name "key" $secret.key "length" $secret.length "root" $root) }}
@@ -1447,7 +1457,7 @@ metadata:
   labels:
     {{- include "kr.labels" $root | nindent 4 }}
   annotations:
-    {{- include "kr.deletionPolicy" $root | nindent 4 }}
+    {{- include "kr.ownDeletionPolicy" (dict "root" $root "policy" $policy) | nindent 4 }}
 spec:
   {{- include "kr.configurationRef" $root | nindent 2 }}
   realm: {{ $v.realm.name | quote }}
@@ -1474,7 +1484,7 @@ metadata:
   labels:
     {{- include "kr.labels" $root | nindent 4 }}
   annotations:
-    {{- include "kr.deletionPolicy" $root | nindent 4 }}
+    {{- include "kr.ownDeletionPolicy" (dict "root" $root "policy" $policy) | nindent 4 }}
 spec:
   {{- include "kr.configurationRef" $root | nindent 2 }}
   realm: {{ $v.realm.name | quote }}
@@ -1502,7 +1512,7 @@ metadata:
   labels:
     {{- include "kr.labels" $root | nindent 4 }}
   annotations:
-    {{- include "kr.deletionPolicy" $root | nindent 4 }}
+    {{- include "kr.ownDeletionPolicy" (dict "root" $root "policy" $policy) | nindent 4 }}
 spec:
   {{- include "kr.configurationRef" $root | nindent 2 }}
   realm: {{ $v.realm.name | quote }}

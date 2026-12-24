@@ -11,6 +11,7 @@ Cases, each rendered with `helm template`:
       is refused naming the types; the list in the chart is the reader's own (EXPECTED_TYPES below, which is what `identity-lifecycle events`
       writes records for: the user events with an action in its table); a role missing, a duplicate role, an empty Secret name, the scope
       kind unserved, and the clientId of another client are refused naming their keys.
+  (g) eventsReaderClient.deletionPolicy: delete reaches exactly the client's three objects, orphan equals unset, an unknown value is refused.
   (f) schema: an unknown key under eventsReaderClient, a clientId over 255 characters and a Secret name over 253 are refused.
 Usage: hack/check-events-reader-client.py   (from the repo root; needs helm and pyyaml)
 """
@@ -145,6 +146,43 @@ try:
     refused("(e5) an empty Secret name", on + ["--set", "eventsReaderClient.secret.name="], "eventsReaderClient.secret.name")
     refused("(e6) the scope kind unserved", on, "eventsReaderClient.extraDefaultClientScopes", ())
     refused("(e7) the same clientId as another client", on + ["--set", "groupsClient.enabled=true", "--set", "eventsReaderClient.clientId=identity-lifecycle-groups"], "is already used by another client of this chart")
+    # (g) the client's own deletion policy: it reaches exactly the client's three objects and nothing else
+    def policy_of(docs):
+        return {(d["kind"], d["metadata"]["name"]): d["metadata"].get("annotations", {}).get("krateo.io/deletion-policy") for d in docs}
+    def mine_of(docs):
+        return {(d["kind"], d["metadata"]["name"]) for k in ("KeycloakClient", "KeycloakServiceAccountRoleMapping", "KeycloakClientDefaultClientScope") for d in of(docs, k, "identity-lifecycle-events")}
+    rc0, base, e0 = render(on)
+    rc1, dele, e1 = render(on + ["--set", "eventsReaderClient.deletionPolicy=delete"])
+    rc2, orph, e2 = render(on + ["--set", "eventsReaderClient.deletionPolicy=orphan"])
+    rc3, wide, e3 = render(on + ["--set", "deletionPolicy=delete", "--set", "eventsReaderClient.deletionPolicy=orphan"])
+    if rc0 or rc1 or rc2 or rc3:
+        errors.append(f"(g) a render failed: {(e0 or e1 or e2 or e3).strip()[:300]}")
+    else:
+        pb, pd = policy_of(base), policy_of(dele)
+        mine = mine_of(base)
+        got = {k for k, v in pd.items() if v == "delete"}
+        if len(mine) != 3:
+            errors.append(f"(g) the client has {len(mine)} objects, want 3: {sorted(mine)}")
+        elif got != mine:
+            errors.append(f"(g) with eventsReaderClient.deletionPolicy=delete the objects carrying delete are {sorted(got)}, want exactly {sorted(mine)}")
+        elif any(pd[k] != pb[k] for k in pd if k not in mine) or set(pd) != set(pb):
+            errors.append("(g) with the key set, an object outside the client's three changed")
+        elif any(pb[k] != "orphan" for k in mine):
+            errors.append("(g) unset, the three objects do not follow the chart's orphan")
+        elif orph != base:
+            errors.append("(g) eventsReaderClient.deletionPolicy=orphan renders differently from unset while the chart's is orphan")
+        elif {k for k, v in policy_of(wide).items() if v == "orphan"} < mine or any(policy_of(wide)[k] != "orphan" for k in mine):
+            errors.append("(g) the client's own orphan did not hold under a chart-wide delete")
+        else:
+            print("(g) eventsReaderClient.deletionPolicy=delete: exactly the client, its role mapping and its scope carry delete, everything else is unchanged; orphan equals unset; the client's own value wins over a chart-wide delete")
+    # the other two clients do not take the key (their render is unchanged: the key is not theirs)
+    rc, docs, err = render(on + ["--set", "eventsReaderClient.deletionPolicy=delete", "--set", "groupsClient.enabled=true", "--set", "identityLifecycle.enabled=true"], (KDC, UGM))
+    mine = mine_of(docs)
+    if rc or any(v == "delete" for k, v in policy_of(docs).items() if k not in mine):
+        errors.append(f"(g2) the key reached another object, or the render failed: rc={rc} {err.strip()[:200]}")
+    else:
+        print("(g2) with groupsClient and identityLifecycle on too, no object of theirs carries delete")
+    refused("(g3) an unknown value", on + ["--set", "eventsReaderClient.deletionPolicy=keep"], "deletionPolicy")
     refused("(f1) an unknown key", on + ["--set", "eventsReaderClient.bogus=1"], "bogus")
     refused("(f2) a clientId over 255 characters", on + ["--set", "eventsReaderClient.clientId=" + "a" * 256], "clientId")
     refused("(f3) a Secret name over 253 characters", on + ["--set", "eventsReaderClient.secret.name=" + "a" * 254], "name")

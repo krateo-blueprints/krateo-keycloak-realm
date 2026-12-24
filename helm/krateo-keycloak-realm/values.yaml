@@ -774,9 +774,8 @@ groupsClient:
 # refused), the smallest set that does all of that. It never writes anything. The render is refused when the realm does not store
 # the event types the reader writes records for (realm.events.enabled and realm.events.types). Needs keycloak-config-kog >= 0.8.0
 # (and >= 0.26.0 for extraDefaultClientScopes). Set eventsReader.realms[].clientId and .clientSecretRef to these defaults.
-# Switching it off (enabled: false) removes the client's three objects from the cluster; the generated Secret and its generator
-# stay. With deletionPolicy orphan (the default) the client stays in Keycloak with its rights and its token still works: set deletionPolicy: delete
-# BEFORE switching off (it is read from the object when it is removed) to delete the client in Keycloak. Switching on again adopts the same client.
+# Switching it off (enabled: false) removes the client's three objects from the cluster; the generated Secret and its generator stay.
+# With the default deletion policy the client stays in Keycloak with its rights and its token still works (see deletionPolicy below).
 eventsReaderClient:
   enabled: false
   clientId: identity-lifecycle-events
@@ -790,6 +789,9 @@ eventsReaderClient:
   # As identityLifecycle.extraDefaultClientScopes: Keycloak >= 26.8.2 answers 401 on the Admin REST API to a token without kc-admin-api.
   extraDefaultClientScopes:
     - kc-admin-api
+  # The deletion policy of this client's three objects (the client, its role mapping, its default scopes) alone: "" (default) = the chart's
+  # deletionPolicy, orphan or delete. To remove the client in Keycloak as well, set delete while it is still on, then switch it off.
+  deletionPolicy: ""
 
 # The client IDEs (Claude Code, Cursor) sign in with to reach the platform's MCP endpoint: public,
 # authorization code + PKCE S256 only, loopback redirects on any port (the IDE picks it). Its access
