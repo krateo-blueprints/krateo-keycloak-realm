@@ -81,8 +81,14 @@ PW_PINNED=1.49.1
 BROWSER_IMAGE=${BROWSER_IMAGE:-mcr.microsoft.com/playwright:v$PW_PINNED-noble}
 python3 -m venv "$WK/venv" && "$WK/venv/bin/pip" install -q playwright > "$WK/pip.log" 2>&1 || { tail "$WK/pip.log"; fail "pip install playwright"; exit 1; }
 SUDO=""; [ "$(id -u)" != 0 ] && SUDO=sudo
+# CHROME_PATH: an installed Chrome or Chromium to use instead of Playwright's own browser (for a network that refuses Playwright's download).
+if [ -n "${CHROME_PATH:-}" ]; then
+  [ -x "$CHROME_PATH" ] || { fail "CHROME_PATH $CHROME_PATH is not executable"; exit 1; }
+  export CHROME_PATH
+  echo "FACT  browser: the installed $CHROME_PATH"
+else
 $SUDO "$WK/venv/bin/playwright" install-deps chromium > "$WK/pw-deps.log" 2>&1 || { tail -5 "$WK/pw-deps.log"; fail "playwright install-deps"; exit 1; }
-if ! "$WK/venv/bin/playwright" install chromium chromium-headless-shell > "$WK/pw-install.log" 2>&1; then
+if ! timeout 600 "$WK/venv/bin/playwright" install chromium chromium-headless-shell > "$WK/pw-install.log" 2>&1; then
   # The browser download is blocked from some networks: take the browsers out of Microsoft's Playwright image instead (the Python package pinned to its version).
   echo "(the browser download failed: $(tail -2 "$WK/pw-install.log" | tr '\n' ' ' | cut -c1-200); taking the browsers from $BROWSER_IMAGE)"
   "$WK/venv/bin/pip" install -q "playwright==$PW_PINNED" > "$WK/pip2.log" 2>&1 || { tail "$WK/pip2.log"; fail "pip install playwright==$PW_PINNED"; exit 1; }
@@ -91,10 +97,12 @@ if ! "$WK/venv/bin/playwright" install chromium chromium-headless-shell > "$WK/p
   docker rm pw-browsers > /dev/null 2>&1; export PLAYWRIGHT_BROWSERS_PATH=$WK/ms-playwright
   echo "FACT  browser: from the image $BROWSER_IMAGE"
 fi
+fi
 "$WK/venv/bin/python" -I - > "$WK/pw-probe.log" 2>&1 <<'PY' && pass "headless Chromium installed and it starts" || { fail "the headless browser cannot start: $(tail -3 "$WK/pw-probe.log" | tr '\n' ' ')"; exit 1; }
 from playwright.sync_api import sync_playwright
 with sync_playwright() as p:
-    b = p.chromium.launch(); pg = b.new_page(); pg.goto("data:text/html,<title>ok</title>"); assert pg.title() == "ok"; b.close()
+    import os
+    b = p.chromium.launch(executable_path=os.environ.get("CHROME_PATH") or None); pg = b.new_page(); pg.goto("data:text/html,<title>ok</title>"); assert pg.title() == "ok"; b.close()
 PY
 
 step "kind cluster (oasgen $OASGENV, authn $AUTHNV, snowplow $SNOWV)"

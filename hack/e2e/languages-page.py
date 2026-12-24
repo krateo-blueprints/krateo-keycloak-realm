@@ -10,7 +10,7 @@
 The public host name of Keycloak is served by a TLS proxy in the cluster that is port-forwarded to TLS_PORT on this machine; Chromium maps the name to it
 (--host-resolver-rules) and accepts the test certificate, so the pages, their scripts and the redirects are the browser's own. The client's redirect URI
 is answered by the browser itself (nothing listens there).
-Environment: PUBLIC, TLS_PORT, REALM, CLIENT, REDIRECT, VERIFIER. Prints KEY=value lines only: never a code, a token or a password.
+Environment: PUBLIC, TLS_PORT, REALM, CLIENT, REDIRECT, VERIFIER; CHROME_PATH (optional) an installed Chrome to use instead of Playwright's browser. Prints KEY=value lines only: never a code, a token or a password.
 """
 import base64
 import hashlib
@@ -40,7 +40,7 @@ def auth_url(ui):
 
 
 def open_page(p, accept):
-    browser = p.chromium.launch(args=["--host-resolver-rules=" + RULES])
+    browser = p.chromium.launch(args=["--host-resolver-rules=" + RULES], executable_path=E.get("CHROME_PATH") or None)
     kw = {"ignore_https_errors": True}
     if accept:
         kw["locale"] = accept
