@@ -2,5 +2,5 @@
 {{- include "kr.check" . }}
 {{- $gc := $v.groupsClient }}
 {{- if $gc.enabled }}
-{{ include "kr.serviceAccountClient" (dict "root" $ "v" $v "il" $gc "who" "the groups service" "consumer" "The service" "viewEvents" false) }}
+{{ include "kr.serviceAccountClient" (dict "root" $ "v" $v "il" $gc "who" "the groups service" "consumer" "The service" "viewEvents" false "policy" $gc.deletionPolicy) }}
 {{- end }}

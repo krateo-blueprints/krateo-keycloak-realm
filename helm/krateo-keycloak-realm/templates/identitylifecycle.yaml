@@ -2,5 +2,5 @@
 {{- include "kr.check" . }}
 {{- $il := $v.identityLifecycle }}
 {{- if $il.enabled }}
-{{ include "kr.serviceAccountClient" (dict "root" $ "v" $v "il" $il "who" "identity-lifecycle" "consumer" "The controller" "viewEvents" $v.agentRegistration.enabled) }}
+{{ include "kr.serviceAccountClient" (dict "root" $ "v" $v "il" $il "who" "identity-lifecycle" "consumer" "The controller" "viewEvents" $v.agentRegistration.enabled "policy" $il.deletionPolicy) }}
 {{- end }}

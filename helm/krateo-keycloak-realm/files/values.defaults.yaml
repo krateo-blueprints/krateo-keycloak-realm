@@ -737,6 +737,9 @@ identityLifecycle:
   # The list is exactly what is added: the client's other default scopes (Keycloak's realm defaults) are not touched.
   extraDefaultClientScopes:
     - kc-admin-api
+  # The deletion policy of this client's objects (the client, its role mapping, its default scopes) alone: "" (default) = the chart's
+  # deletionPolicy, orphan or delete. See groupsClient.deletionPolicy; identity-lifecycle's controllers cannot call Keycloak without this client.
+  deletionPolicy: ""
   # identity-lifecycle's agentClientRequests feature (identity-lifecycle >= 0.7.2) enables a client that an
   # agent registered itself DISABLED, through a KeycloakClientEnablement CR it creates. That CR needs a
   # KeycloakClientEnablementConfiguration, named by identity-lifecycle's agentClientRequests.kog.configurationRef
@@ -766,6 +769,10 @@ groupsClient:
   # As identityLifecycle.extraDefaultClientScopes: Keycloak >= 26.8.2 answers 401 on the Admin REST API to a token without kc-admin-api.
   extraDefaultClientScopes:
     - kc-admin-api
+  # The deletion policy of this client's objects (the client, its role mapping, its default scopes) alone: "" (default) = the chart's
+  # deletionPolicy, orphan or delete. Switching the client off with orphan leaves it in Keycloak with its rights, and its
+  # Secret still works. To remove it in Keycloak as well, set delete while it is still on, then switch it off (docs/configuration.md).
+  deletionPolicy: ""
 
 # The client of identity-lifecycle's IDENTITY PROVIDER EVENTS READER (its `eventsReader` values block; `identity-lifecycle events`):
 # confidential, service account only, built exactly like identityLifecycle's (the same template). The reader calls Keycloak's admin

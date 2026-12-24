@@ -137,6 +137,8 @@ jobs:
           python3 hack/check-groups-client.py
           # eventsReaderClient: the identity provider events reader's client, one template with identityLifecycle's; roles view-events + view-users, secret, scope, one Configuration of each kind, the realm must store the types the reader writes records for, refusals, closed schema
           python3 hack/check-events-reader-client.py
+          # <client>.deletionPolicy of the three service clients: delete reaches exactly the client's three objects, orphan equals unset, the client's own value wins, an unknown value is refused
+          python3 hack/check-client-deletion-policy.py
           # resetCredentials: Keycloak's built-in Forgot password? flow, two three-state settings that adopt built-in steps (orphan always, never a priority), nothing rendered and byte-identical to 0.23.0 while unset, closed schema
           python3 hack/check-reset-credentials.py
           # users[] usernames: a GroupMembership label is the raw username when it is a label value, else usernames.Bounded + the username annotation; KeycloakUser default names valid; byte-identical to 0.18.0 for label-safe usernames
