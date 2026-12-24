@@ -574,7 +574,8 @@ def check_g_address():
             rp, ap = attempt(console(CON_PLAIN), acr)
             print("    %s: marked: %s; control, no stepUp: %s" % (n, sees(r, a), sees(rp, ap)))
             case(n, got_in_with_the_code(r, a) and r["prompts"][0] == "password", "%s: asks the password and the code (acr gold)" % label)
-            case(n + "-control", got_in_without_it(rp), "%s: control, the same request at the client without stepUp ends with a code" % label)
+            # this person has a code app, so Keycloak's own browser flow asks for it here too: what tells the two clients apart is the level
+            case(n + "-control", bool(rp.get("code")) and ap != "gold", "%s: control, the same request at the client without stepUp ends with a code below gold" % label)
         except Exception as e:
             verdict(n, False, "%s: %s" % (label, e))
 
