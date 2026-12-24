@@ -308,7 +308,7 @@ class Page(html.parser.HTMLParser):
         t = self.text
         if self.title and t.startswith(self.title):
             t = t[len(self.title):].strip()
-        return ("%s | %s" % (self.title, t))[:170]
+        return ("%s | %s" % (self.title, t))[:600]  # long enough for a whole page: a text cut in the middle depends on the length of the names in it
 
 
 def fields_of(form, extra=None, button=None):
@@ -633,7 +633,7 @@ def clash(c, tag, label, ex_user, ex_email, out_user, out_email, up_attrs=None, 
     if c.dec:
         say("STATE %s %s the page: %s" % (c.label, tag, res.brief()))
         show("%s %s after: existing account %s" % (c.label, tag, ex_user), after)
-        say("FACT  %s %s: the page's sentence (HTTP %s): %s" % (c.label, tag, res.code, res.page.text[:160] if res.page else ""))
+        say("FACT  %s %s: the page's sentence (HTTP %s): %s" % (c.label, tag, res.code, res.page.text[:600] if res.page else ""))
         passfail("R", "%s %s: %s (an error page, HTTP status 409)" % (c.label, tag, label), res.kind == "error" and res.code == 409)
         passfail("R", "%s %s: the event error federated_identity_account_exists is recorded (%d to %d)" % (c.label, tag, e0, e1), e1 > e0)
         passfail("R", "%s %s: control: the realm's event list holds events at all (%d)" % (c.label, tag, e_all), e_all > 0)
@@ -998,7 +998,9 @@ def row_j(c):
     r = login_local(Browser(), owner)
     passfail("R", "%s j: the owner signs in with the password" % c.label, r.kind == "account-return")
     # control: the failure counter sees failed passwords at all
+    # (more than a second apart: Keycloak locks after two failures within quickLoginCheckMilliSeconds, whatever failureFactor says)
     for _ in range(3):
+        time.sleep(1.5)
         login_local(Browser(), ctl, wrong=True)
     dc = api("GET", "/attack-detection/brute-force/users/" + cid)
     passfail("R", "%s j: control: three wrong passwords of another account lock it (%s)" % (c.label, {k: dc.get(k) for k in ("numFailures", "disabled")}), dc.get("numFailures") == 3 and dc.get("disabled") is True)
