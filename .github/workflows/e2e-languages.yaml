@@ -27,7 +27,7 @@ jobs:
   e2e:
     name: keycloak chart 0.17.0
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -39,7 +39,7 @@ jobs:
           install_only: true
 
       - name: End-to-end
-        timeout-minutes: 80
+        timeout-minutes: 110
         env:
           OUT: ${{ runner.temp }}/out
           KC_CHART_VERSION: "0.17.0"

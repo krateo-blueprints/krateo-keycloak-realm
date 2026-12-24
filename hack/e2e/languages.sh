@@ -76,6 +76,27 @@ cleanup() {
 trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 waitfor() { local t=$1; shift; for _ in $(seq 1 "$t"); do "$@" >/dev/null 2>&1 && return 0; sleep 5; done; return 1; }
 
+step "a real browser (headless Chromium through Playwright): installed, started (first, so a missing browser shows in minutes)"
+PW_PINNED=1.49.1
+BROWSER_IMAGE=${BROWSER_IMAGE:-mcr.microsoft.com/playwright:v$PW_PINNED-noble}
+python3 -m venv "$WK/venv" && "$WK/venv/bin/pip" install -q playwright > "$WK/pip.log" 2>&1 || { tail "$WK/pip.log"; fail "pip install playwright"; exit 1; }
+SUDO=""; [ "$(id -u)" != 0 ] && SUDO=sudo
+$SUDO "$WK/venv/bin/playwright" install-deps chromium > "$WK/pw-deps.log" 2>&1 || { tail -5 "$WK/pw-deps.log"; fail "playwright install-deps"; exit 1; }
+if ! "$WK/venv/bin/playwright" install chromium chromium-headless-shell > "$WK/pw-install.log" 2>&1; then
+  # The browser download is blocked from some networks: take the browsers out of Microsoft's Playwright image instead (the Python package pinned to its version).
+  echo "(the browser download failed: $(tail -2 "$WK/pw-install.log" | tr '\n' ' ' | cut -c1-200); taking the browsers from $BROWSER_IMAGE)"
+  "$WK/venv/bin/pip" install -q "playwright==$PW_PINNED" > "$WK/pip2.log" 2>&1 || { tail "$WK/pip2.log"; fail "pip install playwright==$PW_PINNED"; exit 1; }
+  docker pull -q "$BROWSER_IMAGE" > "$WK/pw-pull.log" 2>&1 && docker create --name pw-browsers "$BROWSER_IMAGE" > /dev/null && docker cp pw-browsers:/ms-playwright "$WK/ms-playwright" > /dev/null 2>&1 \
+    || { tail -3 "$WK/pw-pull.log"; fail "the browsers could not be taken from $BROWSER_IMAGE"; exit 1; }
+  docker rm pw-browsers > /dev/null 2>&1; export PLAYWRIGHT_BROWSERS_PATH=$WK/ms-playwright
+  echo "FACT  browser: from the image $BROWSER_IMAGE"
+fi
+"$WK/venv/bin/python" -I - > "$WK/pw-probe.log" 2>&1 <<'PY' && pass "headless Chromium installed and it starts" || { fail "the headless browser cannot start: $(tail -3 "$WK/pw-probe.log" | tr '\n' ' ')"; exit 1; }
+from playwright.sync_api import sync_playwright
+with sync_playwright() as p:
+    b = p.chromium.launch(); pg = b.new_page(); pg.goto("data:text/html,<title>ok</title>"); assert pg.title() == "ok"; b.close()
+PY
+
 step "kind cluster (oasgen $OASGENV, authn $AUTHNV, snowplow $SNOWV)"
 echo "start $(now) load: $(uptime); kind $(kind version); helm $(helm version --short)"
 kind get clusters 2>&1 | grep -qx "$NAME" && { echo "cluster $NAME exists, refusing"; exit 3; }
@@ -318,16 +339,6 @@ gen() { openssl rand -hex 16 | tr -d '\n'; }
 KCVER=$(curl -fsS -H "Authorization: Bearer $(admin_token)" "$LOCAL/admin/serverinfo" | jq -r .systemInfo.version)
 echo "Keycloak server version: $KCVER" | tee -a $OUT/versions.txt
 
-step "a real browser (headless Chromium through Playwright): installed, started"
-python3 -m venv "$WK/venv" && "$WK/venv/bin/pip" install -q playwright > "$WK/pip.log" 2>&1 || { tail "$WK/pip.log"; fail "pip install playwright"; exit 1; }
-SUDO=""; [ "$(id -u)" != 0 ] && SUDO=sudo
-$SUDO "$WK/venv/bin/playwright" install-deps chromium > "$WK/pw-deps.log" 2>&1 || { tail -5 "$WK/pw-deps.log"; fail "playwright install-deps"; exit 1; }
-"$WK/venv/bin/playwright" install chromium chromium-headless-shell > "$WK/pw-install.log" 2>&1 || { tail -5 "$WK/pw-install.log"; fail "playwright install chromium"; exit 1; }
-"$WK/venv/bin/python" -I - > "$WK/pw-probe.log" 2>&1 <<'PY' && pass "headless Chromium installed and it starts" || { fail "the headless browser cannot start: $(tail -3 "$WK/pw-probe.log" | tr '\n' ' ')"; exit 1; }
-from playwright.sync_api import sync_playwright
-with sync_playwright() as p:
-    b = p.chromium.launch(); pg = b.new_page(); pg.goto("data:text/html,<title>ok</title>"); assert pg.title() == "ok"; b.close()
-PY
 VERIFIER=$(openssl rand -hex 32)
 bsi() { # bsi MODE ARGS...: the browser script; prints its KEY=value lines
   VERIFIER=$VERIFIER TLS_PORT=$TLS_PORT PUBLIC=$KC_PUBLIC_URL REALM=$REALM CLIENT=$CLIENT REDIRECT=$CALLBACK \
