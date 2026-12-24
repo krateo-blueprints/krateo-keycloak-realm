@@ -517,15 +517,30 @@ def events_stay():
     passfail("R", "the event types declared in the release's values are held (%d declared, missing %s)" % (len(want), missing), not missing)
 
 
+def saved_events(query="", page=1000):
+    """every saved event, page by page: one answer holds at most a page, and a run with many sign-ins saves more than that. An event that moves
+    to the next page while the pages are read (a new one was saved) is counted once, by its id"""
+    out, first = {}, 0
+    while True:
+        got = api("GET", "/events?first=%d&max=%d%s" % (first, page, query))
+        for i, e in enumerate(got):
+            out[e.get("id") or (first + i)] = e
+        if len(got) < page:
+            return list(out.values())
+        first += page
+
+
+def error_events():
+    return saved_events("".join("&type=" + t for t in ERROR_TYPES))   # the types are known once the settings of the realm were read
+
+
 def refusal_events():
     """how many saved events say that a first sign-in met an existing account (the error federated_identity_account_exists), and how many events there are"""
-    q = "max=1000" + "".join("&type=" + t for t in ERROR_TYPES)
-    ev = api("GET", "/events?" + q)
-    return len([e for e in ev if e.get("error") == "federated_identity_account_exists"]), len(api("GET", "/events?max=1000"))
+    return len([e for e in error_events() if e.get("error") == "federated_identity_account_exists"]), len(saved_events())
 
 
 def event_kinds():
-    ev = api("GET", "/events?max=1000" + "".join("&type=" + t for t in ERROR_TYPES))
+    ev = error_events()
     out = {}
     for e in ev:
         k = (e.get("type"), e.get("error"))
