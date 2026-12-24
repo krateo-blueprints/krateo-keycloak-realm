@@ -481,6 +481,12 @@ waitfor 60 kc_ready
 swap_realm_host mail-cm.$NS.svc.cluster.local
 attempt cm no "g: authority C is no longer trusted after it left the ConfigMap"
 
+step "e: the credentials stay out of Keycloak's log and the controllers' logs"
+kc -n keycloak-system logs keycloak-0 > $WK/kc-all.log 2>&1
+for d in $(kc -n $NS get deploy -o name 2>/dev/null | grep -E -- '-(realm|controller)$'); do kc -n $NS logs "$d" --tail=-1 >> $WK/kc-all.log 2>&1; done
+[ -s $WK/kc-all.log ] && [ "$(grep -c -F -f $WK/smtp-pass -f $WK/smtp-pass-wrong $WK/kc-all.log)" = 0 ] && pass "e: neither SMTP password appears in the logs ($(wc -l < $WK/kc-all.log) lines read)" || fail "e: a password is in the logs, or the logs are empty"
+
+# last, so that it cannot endanger the checks above
 step "h: a ConfigMap that does not exist and is not optional: an instance that is RUNNING, then a fresh one"
 POD2=$(pod_uid); T0=$(date +%s)
 TS_MISSING='[{"name":"mail-ca","secret":{"name":"mail-ca"}},{"name":"mail-ca-cm","configMap":{"name":"mail-ca-cm"}},{"name":"late","configMap":{"name":"late-ca"}}]'
@@ -502,11 +508,6 @@ if kc_helm kcfresh '[{"name":"nope","configMap":{"name":"no-such-ca"}}]' --set k
 else
   echo "MEASURED: the fresh instance could not be installed: $(tail -3 $WK/kc-up.log | tr '\n' ' ' | cut -c1-300)"
 fi
-
-step "e: the credentials stay out of Keycloak's log and the controllers' logs"
-kc -n keycloak-system logs keycloak-0 > $WK/kc-all.log 2>&1
-for d in $(kc -n $NS get deploy -o name 2>/dev/null | grep -E -- '-(realm|controller)$'); do kc -n $NS logs "$d" --tail=-1 >> $WK/kc-all.log 2>&1; done
-[ -s $WK/kc-all.log ] && [ "$(grep -c -F -f $WK/smtp-pass -f $WK/smtp-pass-wrong $WK/kc-all.log)" = 0 ] && pass "e: neither SMTP password appears in the logs ($(wc -l < $WK/kc-all.log) lines read)" || fail "e: a password is in the logs, or the logs are empty"
 
 echo; echo "SUMMARY fails=$FAILS keycloak=$KCVER kog=$KOGV oasgen=$OASGENV authn=$AUTHNV snowplow=$SNOWV"
 exit $FAILS
