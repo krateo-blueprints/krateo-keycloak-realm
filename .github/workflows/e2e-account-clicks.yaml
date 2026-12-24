@@ -1,0 +1,57 @@
+name: e2e-account-clicks
+
+# Kind end-to-end of the person's own account pages by CLICKING in a real browser (hack/e2e/account-clicks.sh): "Set up" and "Delete" of the code
+# app on the account console's Signing in page, with the realm flow on, off and on again. Every page is printed word for word and a screenshot of each
+# is kept as the artifact. Versions of a current platform (keycloak chart 0.14.0, keycloak-config-kog 0.28.0, oasgen-provider 1.18.0, snowplow
+# 1.12.96, authn 0.81.0); the realm chart is this checkout. No secrets: Keycloak runs in the cluster and every credential is generated inside it.
+on:
+  pull_request:
+    paths:
+      - "hack/e2e/account-clicks.sh"
+      - "hack/e2e/account-clicks.py"
+      - ".github/workflows/e2e-account-clicks.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: clicks, realm flow on / off / on
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      # Installs the kind binary only; the script creates its own cluster with an explicit kubeconfig.
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: End-to-end
+        timeout-minutes: 60
+        env:
+          OUT: ${{ runner.temp }}/out
+        run: hack/e2e/account-clicks.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
+
+      - name: Summary (verdicts and pages)
+        if: always()
+        run: |
+          {
+            echo '### account clicks'
+            echo '```'
+            grep -hE '^(PASS|FAIL|INFO)' "$RUNNER_TEMP/e2e.log" || echo "no verdicts"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Artifacts (pages, screenshots)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: account-clicks
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore
