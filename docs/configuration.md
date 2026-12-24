@@ -107,6 +107,10 @@ For Microsoft 365, set `realm.smtp.token.scope` explicitly (`examples/microsoft-
 the Keycloak server admin guide's example shows `https://outlook.office.com/.default`. The token URL
 embeds the Entra tenant id: identifying, not secret, and visible wherever values are readable.
 
+## `existingAccounts` on a provider that is already in use
+
+**`existingAccounts: refuse` on a provider that is already in use: in this order.** (1) `enabled: false` on the provider. (2) Wait: the lifespan of the realm's confirmation mail plus the lifespan of actions a person asks for, plus 10 minutes, and never less than 21 minutes (Keycloak's defaults are 5 minutes each; a realm that sets `actionTokenGeneratedByUserLifespan`, or its value for `idp-verify-account-via-email`, waits longer). (3) Set `existingAccounts: refuse`. (4) `enabled: true`. A first sign-in that began before the change is finished the way it began, and the wait lets those run out. People who are already linked can't use the provider while it is off, and sign in as before afterwards. A new provider sets the key from the start and needs no wait. The new flow is in place when the execution whose name ends in `krateo-fs-create` is Ready.
+
 ## Keycloak's pause after wrong attempts (`realm.bruteForce`)
 
 `realm.bruteForce.preset: standard` is a shorthand for the values above (10 failures, 300 s increment, 900 s maximum, no permanent lockout); without a

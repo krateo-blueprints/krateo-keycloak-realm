@@ -363,6 +363,7 @@ identityProviders: []
 #                                  # first sign-in flow itself (one for every provider that sets it: "first-sign-in-new-account", with Keycloak's
 #                                  # step idp-create-user-if-unique, REQUIRED, and no step that confirms, reviews or links).
 #                                  # Needs keycloak-config-kog >= 0.26.0. Unset: the provider keeps Keycloak's own first sign-in flow, the render is unchanged
+#                                  # On a provider already in use switch it on in the order in docs/configuration.md (off, wait, set, on).
 #    syncMode: IMPORT              # optional: IMPORT | LEGACY | FORCE; the provider's default for its mappers. IMPORT: name, first and last name and
 #                                  # address are taken once, at the first sign-in; FORCE would take them again at every sign-in. Mappers that set
 #                                  # their own syncMode (the group mappers below: FORCE) keep it, so groups stay current
