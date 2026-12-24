@@ -62,6 +62,15 @@ CHALLENGE = base64.urlsafe_b64encode(hashlib.sha256(VERIFIER.encode()).digest())
 MAIL_SEEN_BY_CONTROL = {"ok": False}
 
 
+CHECKS = {}          # (row, provider alias) -> how many PASS, FAIL and FACT lines the row printed for that provider
+CURRENT = [None]     # the (row, alias) being run
+
+
+def count_check():
+    if CURRENT[0] is not None:
+        CHECKS[CURRENT[0]] = CHECKS.get(CURRENT[0], 0) + 1
+
+
 def say(line):
     print(line, flush=True)
 
@@ -69,6 +78,7 @@ def say(line):
 def passfail(arm, label, ok):
     """R rows decide; K and F rows only print what they saw"""
     global FAILS
+    count_check()
     if arm in ("R", "P"):
         say(("PASS  " if ok else "FAIL  ") + label)
         if not ok:
@@ -78,6 +88,7 @@ def passfail(arm, label, ok):
 
 
 def fact(label, value=""):
+    count_check()
     say("FACT  %s%s" % (label, (": " + str(value)) if value != "" else ""))
 
 
@@ -1115,11 +1126,15 @@ ROWS = {"a": row_a, "b": row_b, "c": row_c, "d": row_d, "e": row_e, "f": row_f, 
 
 def guarded(name, fn, c):
     global FAILS
+    CURRENT[0] = (name, c.alias)
+    CHECKS.setdefault(CURRENT[0], 0)
     try:
         fn(c)
     except Exception as e:  # a row that cannot run is a failure of the run, not a silent skip
         say("FAIL  %s row %s crashed: %s: %s" % (c.label, name, type(e).__name__, str(e)[:200]))
         FAILS += 1
+        CHECKS[CURRENT[0]] += 1
+    CURRENT[0] = None
 
 
 # ---- the switch (g) ------------------------------------------------------------------------------------------------------------
@@ -1451,6 +1466,48 @@ def gone():
     passfail("R", "uninstall: the realm itself is still there (the realm's deletion policy keeps it)", api("GET", "")["realm"] == REALM)
 
 
+# Where a row applies, in words (the reason printed for a provider on which it checked nothing).
+ROW_SCOPE = {
+    "a": "every provider", "b": "every provider", "c": "every provider",
+    "d": "not the provider that writes capitals, and not arm P",
+    "e": "arm K or F, with LADDER on, not the provider that writes capitals",
+    "f": "every provider but the one that writes capitals", "k": "every provider but the one that writes capitals",
+    "h": "arm R or P, every provider but the one that writes capitals",
+    "i": "arm K or R, the OIDC provider only, Keycloak 26.8 or later",
+    "j": "arm R, the OIDC provider only",
+    "p": "arm P, every provider but the one that writes capitals",
+    "x": "arm R or P, the OIDC provider only (it uses the SAML one too, which must be listed)",
+}
+EXIT_NOTHING_RAN = 90   # rows were named on the command line and one of them checked nothing for any provider (and no row failed)
+EXIT_FAILS_CAP = 89
+
+
+def row_report(checks, asked, providers, arm):
+    """the lines that say, per asked row and provider, what happened; and the rows that checked nothing anywhere. checks: {(row, alias): n}"""
+    lines, silent = [], []
+    for r in asked:
+        ran_any = False
+        for alias, kind in providers:
+            n = checks.get((r, alias), 0)
+            if n:
+                ran_any = True
+                lines.append("RAN %d checks: row %s for %s (arm %s, %s)" % (n, r, alias, arm, kind))
+            else:
+                lines.append("SKIPPED row %s for %s (arm %s, %s): it checked nothing here; the row applies to: %s" % (r, alias, arm, kind, ROW_SCOPE.get(r, "see the row")))
+        if not ran_any:
+            silent.append(r)
+    return lines, silent
+
+
+def exit_status(fails, silent, strict):
+    """the exit status: the number of FAIL lines (at most 89 when strict); 90 when named rows checked nothing at all and no row failed"""
+    if not strict:
+        return fails
+    if fails:
+        return min(fails, EXIT_FAILS_CAP)
+    return EXIT_NOTHING_RAN if silent else 0
+
+
 def main():
     load_state()
     cmd = sys.argv[1]
@@ -1461,6 +1518,8 @@ def main():
     elif cmd == "rows":
         arm = sys.argv[2]
         want = sys.argv[3:] or list(ROWS)
+        strict = E.get("STRICT_ROWS") == "1"                    # set by existing-accounts-cases.sh only: say what every asked row did, per provider
+        named = strict and E.get("ROWS_NAMED") == "1" and bool(sys.argv[3:])   # the rows were named by the person who ran it, not the default list
         events_on()
         say("== arm %s: trustEmail %s, provider syncMode %s, %s ==" % (arm, ARMS[arm]["trust"], ARMS[arm]["sync"], "existingAccounts: refuse" if ARMS[arm]["refuse"] else "Keycloak's own first broker login"))
         for alias, kind in PROVIDERS:
@@ -1468,6 +1527,14 @@ def main():
                 if arm == "P" and kind == "caps":
                     continue
                 guarded(r, ROWS[r], Ctx(arm, alias, kind))
+        if strict:
+            lines, silent = row_report(CHECKS, want, [(a, k) for a, k in PROVIDERS if not (arm == "P" and k == "caps")], arm)
+            for ln in lines:
+                say(ln)
+            for r in silent:
+                say("NOTHING RAN: row %s checked nothing for any provider in arm %s (applies to: %s)" % (r, arm, ROW_SCOPE.get(r, "see the row")))
+            say("SUMMARY fails=%d" % FAILS)
+            return exit_status(FAILS, silent if named else [], True)
     elif cmd == "idp-flow":
         fact("realm's own first broker login flow", api("GET", "").get("firstBrokerLoginFlow"))
         fact("the first sign-in flow each provider names (Keycloak's own when none)", {k: v.get("firstBrokerLoginFlowAlias") for k, v in sorted(idps().items())})
