@@ -816,6 +816,20 @@
           "groupsClaim": {
             "type": "string"
           },
+          "stepUp": {
+            "type": "object",
+            "description": "The client asks for a minimum sign-in level: acr is a level of realm.attributes[\"acr.loa.map\"] that maps to level 2 (needs stepUpLadder.enabled). An empty acr takes the minimum off again: set it, apply, then leave stepUp out.",
+            "additionalProperties": false,
+            "required": [
+              "acr"
+            ],
+            "properties": {
+              "acr": {
+                "type": "string",
+                "maxLength": 255
+              }
+            }
+          },
           "backchannelLogout": {
             "type": "object",
             "additionalProperties": false,
@@ -1255,6 +1269,19 @@
               "additionalScopes": {
                 "type": "string"
               },
+              "providerSignOut": {
+                "type": "object",
+                "description": "authn OIDCConfig spec.providerSignOut (authn-crds 0.94.0 or later): signing out of the portal also ends the session at the provider. Unset: nothing is rendered.",
+                "additionalProperties": false,
+                "properties": {
+                  "sessions": {
+                    "type": "string",
+                    "enum": [
+                      "Current"
+                    ]
+                  }
+                }
+              },
               "stepUp": {
                 "type": "object",
                 "description": "authn OIDCConfig spec.stepUp (authn-crds 0.31.0 or later). Unset: no stepUp key is rendered.",
@@ -1363,6 +1390,19 @@
         },
         "additionalScopes": {
           "type": "string"
+        },
+        "providerSignOut": {
+          "type": "object",
+          "description": "authn OIDCConfig spec.providerSignOut (authn-crds 0.94.0 or later): signing out of the portal also ends the session at the provider. Unset: nothing is rendered.",
+          "additionalProperties": false,
+          "properties": {
+            "sessions": {
+              "type": "string",
+              "enum": [
+                "Current"
+              ]
+            }
+          }
         },
         "stepUp": {
           "type": "object",

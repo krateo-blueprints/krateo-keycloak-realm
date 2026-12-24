@@ -646,6 +646,21 @@ emailActionsClient:
 #         - http://keystone-api.openstack.svc.cluster.local:5000/v3/auth/OS-FEDERATION/identity_providers/keycloak/protocols/openid/websso/redirect
 #       backchannelLogout:
 #         url: http://horizon-int.openstack.svc.cluster.local/auth/backchannel-logout/
+#
+# A client can ask for a minimum sign-in level (stepUp, default none):
+#     - clientId: console
+#       redirectUris:
+#         - https://console.example.com/cb
+#       stepUp:
+#         acr: gold      # a name of realm.attributes["acr.loa.map"] that maps to level 2
+# The client gets the attribute minimum.acr.value, so Keycloak raises every request for it to that level (a lower level in the address, or none, asks the
+# same), also for a person who is signed in already; and it is bound to the ladder's flow (one more KeycloakClientFlowBinding, as for publicClients[].stepUp),
+# which is what asks for the second factor. The same render switches the device and CIBA sign-ins of that client off (the attributes
+# oauth2.device.authorization.grant.enabled and oidc.ciba.grant.enabled; password grant, implicit flow and service account are off for every clients[] entry).
+# Taking it off again is two steps, because the client keeps an attribute that a later update leaves out: first set `stepUp: {acr: ""}` and apply
+# (the minimum is removed, the binding goes), then leave stepUp out.
+# Refused at render: stepUp without stepUpLadder.enabled, an acr that is not in the map, an acr that is not level 2, an empty stepUp. Needs
+# keycloak-config-kog >= 0.19.0 (KeycloakClientFlowBinding). Without stepUp the render is what it was.
 clients: []
 
 # Additional PUBLIC OIDC clients for native and command-line apps that sign users in exactly like the portal client: no secret, authorization
@@ -874,4 +889,10 @@ oidcConfig:
   #     - gold
   #   maxAge: 5m
   #   ttl: 15m
+  # providerSignOut (authn's OIDCConfig spec.providerSignOut, authn-crds >= 0.94.0): signing out of the portal also ends the person's session at the
+  # provider, server to server and without a question. Unset (the default): nothing is rendered and the portal goes to the provider's own sign-out page.
+  # The provider's end-session endpoint must take a refresh token and answer 204, as Keycloak's does, and the client must get refresh tokens.
+  # Where the installed OIDCConfig CRD lacks the field the render fails, naming the key and authn-crds >= 0.94.0. publicClients[].oidcConfig takes the same key.
+  # providerSignOut:
+  #   sessions: Current    # the only value: the session of the browser that signs out
 

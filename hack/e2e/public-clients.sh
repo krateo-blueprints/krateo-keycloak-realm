@@ -7,6 +7,9 @@
 #   KC_CHART_VERSION=0.10.0 EXPECT_KC=26.8.3 OASGEN_VERSION=1.15.0 KOG_VERSION=0.26.0 hack/e2e/public-clients.sh   # Keycloak 26.8.3
 #   KC_CHART_VERSION=0.4.2  EXPECT_KC=26.6.3 OASGEN_VERSION=1.15.0 KOG_VERSION=0.26.0 hack/e2e/public-clients.sh   # Keycloak 26.6.3
 #
+# It also carries three confidential clients (console-a and console-b with clients[].stepUp gold, console-plain with no stepUp, the control): the
+# cases g0 to g6 and g9 of public-clients.py.
+#
 # hack/e2e/public-clients.py drives and reads everything (see its header for the checks a1..e2); this script builds the cluster and
 # prints PASS/FAIL lines for the setup. Every credential is generated inside this script and never printed. Exit status: the number of FAIL lines.
 set -uo pipefail
@@ -198,7 +201,12 @@ waitfor 60 kc get crd keycloakclientdefaultclientscopes.keycloak.ogen.krateo.io 
 waitfor 60 kc -n $NS wait --for=condition=Ready pods --all --timeout=5s || kc -n $NS get pods
 
 
-step "this chart (working tree): stepUpLadder.enabled, two publicClients entries"
+step "port-forward to Keycloak"
+pf() { while true; do kc port-forward "$@" >/dev/null 2>&1; sleep 1; done; }
+pf -n keycloak-system svc/keycloak-service 18080:8080 &
+waitfor 30 curl -sf http://127.0.0.1:18080/realms/master/.well-known/openid-configuration && pass "Keycloak reachable through the port-forward" || { fail "Keycloak not reachable"; exit 1; }
+
+step "this chart (working tree): stepUpLadder.enabled, two publicClients entries and three confidential clients"
 cat > $WK/realm-values.yaml <<YAML
 parentClient:
   redirectUris:
@@ -243,6 +251,20 @@ publicClients:
       listed: true
       graphics:
         displayName: Example (listed)
+clients:
+  - clientId: console-a
+    redirectUris:
+      - https://console-a.example.com/cb
+    stepUp:
+      acr: gold
+  - clientId: console-b
+    redirectUris:
+      - https://console-b.example.com/cb
+    stepUp:
+      acr: gold
+  - clientId: console-plain
+    redirectUris:
+      - https://console-plain.example.com/cb
 YAML
 step "listed needs authn-crds >= 0.63.0: the realm release is refused on $AUTHN_OLD, then applies on $AUTHNV"
 kc get crd oidcconfigs.oidc.authn.krateo.io -o json | jq -e '.spec.versions[]|select(.name=="v1alpha1")|.schema.openAPIV3Schema.properties.spec.properties|has("listed")|not' >/dev/null \
@@ -272,8 +294,8 @@ for t in keycloakrealm keycloakgroup keycloakclient keycloakrequiredaction keycl
 done
 kc -n $NS get keycloakclient.keycloak.ogen.krateo.io krateo-example-cli krateo-example-listed -o name | sed 's/^/rendered CR: /'
 kc -n $NS get keycloakclientflowbinding -o json | jq -r '.items[].spec.clientId' | sort | tr '\n' ' ' | sed 's/^/flow bindings of: /'; echo
-[ "$(kc -n $NS get keycloakclientflowbinding -o json | jq -r '[.items[].spec.clientId]|sort|join(",")')" = "example-cli,krateo-portal" ] \
-  && pass "exactly two flow bindings: the portal client and example-cli" || fail "unexpected flow bindings"
+[ "$(kc -n $NS get keycloakclientflowbinding -o json | jq -r '[.items[].spec.clientId]|sort|join(",")')" = "console-a,console-b,example-cli,krateo-portal" ] \
+  && pass "exactly four flow bindings: the portal client, example-cli and the two clients with stepUp (not console-plain)" || fail "unexpected flow bindings"
 kc -n $NS get oidcconfig -o name | sort | tr '\n' ' ' | sed 's/^/OIDCConfigs: /'; echo
 [ "$(kc -n $NS get oidcconfig -o name | sort | tr '\n' ' ')" = "oidcconfig.oidc.authn.krateo.io/example-cli oidcconfig.oidc.authn.krateo.io/example-listed oidcconfig.oidc.authn.krateo.io/keycloak " ] \
   && pass "three OIDCConfigs: keycloak, example-cli, example-listed" || fail "unexpected OIDCConfigs"
@@ -287,17 +309,31 @@ SEED=$(openssl rand -hex 20)
 } | kc -n $NS create secret generic pc-test --from-env-file=/dev/stdin >/dev/null && pass "test Secret created" || { fail "test Secret"; exit 1; }
 unset SEED
 kc -n $NS apply -f $HERE/fixtures/public-clients.yaml >/dev/null && pass "user fixture applied" || fail "user fixture not applied"
-waitfor 60 kc -n $NS wait --for=condition=Ready keycloakuser.keycloak.ogen.krateo.io/pc-user --timeout=5s && pass "user Ready" || { fail "user not Ready"; kc -n $NS get keycloakuser -o yaml | sed -n '/status:/,$p' | head -30; }
+waitfor 60 kc -n $NS wait --for=condition=Ready keycloakuser.keycloak.ogen.krateo.io/pc-user --timeout=5s && pass "users Ready" || { fail "user not Ready"; kc -n $NS get keycloakuser -o yaml | sed -n '/status:/,$p' | head -30; }
 
 step "port-forwards, acceptance"
-pf() { while true; do kc port-forward "$@" >/dev/null 2>&1; sleep 1; done; }
-pf -n keycloak-system svc/keycloak-service 18080:8080 &
 pf -n $NS svc/authn 18082:8082 &
 waitfor 30 curl -sf http://127.0.0.1:18080/realms/$REALM/.well-known/openid-configuration && pass "Keycloak reachable through the port-forward" || fail "Keycloak not reachable"
 waitfor 30 curl -sf http://127.0.0.1:18082/strategies && pass "authn reachable through the port-forward" || fail "authn not reachable"
 export KUBECONFIG=$KCFG NS REALM KC_URL=http://127.0.0.1:18080 AUTHN_URL=http://127.0.0.1:18082 FLOW_ALIAS=krateo-portal-stepup TEST_USER=pc-user \
-       PORTAL_CLIENT=krateo-portal PORTAL_REDIRECT PORTAL_OIDC=keycloak CLI_CLIENT=example-cli CLI_REDIRECT CLI_OIDC=example-cli LISTED_OIDC=example-listed EXPECT_KC="${EXPECT_KC:-}"
+       PORTAL_CLIENT=krateo-portal PORTAL_REDIRECT PORTAL_OIDC=keycloak CLI_CLIENT=example-cli CLI_REDIRECT CLI_OIDC=example-cli LISTED_OIDC=example-listed EXPECT_KC="${EXPECT_KC:-}" \
+       CON_A=console-a CON_B=console-b CON_PLAIN=console-plain
 timeout 1800 python3 -I -u $HERE/public-clients.py 2>&1 | tee $OUT/accept.log
 [ "${PIPESTATUS[0]}" = 0 ] && pass "acceptance" || fail "acceptance"
+step "the way back: stepUp {acr: \"\"} on console-b, then stepUp left out"
+for stage in empty out; do
+  if [ $stage = empty ]; then
+    awk '/^  - clientId: console-b$/ {inb=1} inb && /^      acr: gold$/ {print "      acr: \"\""; inb=0; next} {print}' $WK/realm-values.yaml > $WK/realm-values-$stage.yaml
+  else
+    awk '/^  - clientId: console-b$/ {inb=1} inb && /^    stepUp:$/ {next} inb && /^      acr: ""$/ {inb=0; next} {print}' $WK/realm-values-empty.yaml > $WK/realm-values-$stage.yaml
+  fi
+  hm upgrade krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/realm-values-$stage.yaml > $WK/up-$stage.log 2>&1 \
+    && pass "realm upgraded with console-b: stepUp $stage" || { fail "realm upgrade ($stage)"; tail -20 $WK/up-$stage.log; }
+  bound() { [ "$(kc -n $NS get keycloakclientflowbinding -o json | jq -r '[.items[].spec.clientId]|sort|join(",")')" = "console-a,example-cli,krateo-portal" ]; }
+  waitfor 36 bound \
+    && pass "flow bindings after the upgrade ($stage): console-b has none" || fail "flow bindings after the upgrade ($stage)"
+  timeout 900 python3 -I -u $HERE/public-clients.py off $stage 2>&1 | tee -a $OUT/accept.log
+  [ "${PIPESTATUS[0]}" = 0 ] && pass "way back ($stage)" || fail "way back ($stage)"
+done
 echo; echo "SUMMARY FAILS=$FAILS keycloak=${EXPECT_KC:-?} kog=$KOGV authn=$AUTHNV"
 exit $FAILS

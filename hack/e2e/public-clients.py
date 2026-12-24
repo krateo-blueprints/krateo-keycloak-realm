@@ -31,6 +31,20 @@ entry with stepUp and an OIDCConfig, listed = the entry whose OIDCConfig is list
       allowedGroups, the redirectURI, the stepUp, listed false, no graphics)
   e2  authn's /strategies lists the portal's entry and the listed entry and does NOT list cli's (the listed entry is the control that
       proves the listing is read)
+
+clients[].stepUp (a confidential client can ask for a minimum sign-in level). Names: A and B = clients with stepUp gold, PLAIN = a client
+without it (the control of every case: the same request, answered as that client is configured).
+  g0  A stores minimum.acr.value gold, device and CIBA sign-ins off, is confidential, has no direct grant, implicit flow or service account, and is
+      bound to the ladder's flow; PLAIN has none of these
+  g1  the address opened directly with acr_values=gold asks the password and the code
+  g2  the level lowered in the address (acr_values=silver) still asks the code
+  g3  the level removed from the address still asks the code
+  g4  prompt=none in a browser that is signed in at the portal gives no code
+  g5  signed in at the portal already: opening A asks only the code, no password
+  g6  a second marked client right after the first asks the code again
+  g9  a password grant and a device sign-in on A are refused
+Run again after the chart is upgraded (argv "off"), for the way back: B with stepUp {acr: ""} (stage empty) and then B with stepUp left out (stage out):
+  g10 B's minimum.acr.value is empty, and a sign-in at B on the password alone ends with a code
 """
 import base64, hashlib, hmac, html, http.cookiejar, json, os, re, struct, subprocess, sys, time
 import urllib.error, urllib.parse, urllib.request
@@ -42,6 +56,8 @@ NS, REALM, FLOW_ALIAS, USER = E["NS"], E["REALM"], E["FLOW_ALIAS"], E["TEST_USER
 PORTAL, PORTAL_REDIRECT, PORTAL_OIDC = E["PORTAL_CLIENT"], E["PORTAL_REDIRECT"], E["PORTAL_OIDC"]
 CLI, CLI_REDIRECT, CLI_OIDC = E["CLI_CLIENT"], E["CLI_REDIRECT"], E["CLI_OIDC"]
 LISTED_OIDC = E["LISTED_OIDC"]
+CON_A, CON_B, CON_PLAIN = E.get("CON_A", ""), E.get("CON_B", ""), E.get("CON_PLAIN", "")
+CON_REDIRECT = {c: "https://%s.example.com/cb" % c for c in (CON_A, CON_B, CON_PLAIN) if c}
 EXPECT_KC = E.get("EXPECT_KC", "")
 PUBLIC = ""
 failures = []
@@ -53,8 +69,8 @@ def verdict(n, ok, text):
         failures.append(str(n))
 
 
-def secret(name, key):
-    out = subprocess.run(["kubectl", "-n", NS, "get", "secret", name, "-o", "go-template={{index .data \"%s\"}}" % key], capture_output=True, text=True)
+def secret(name, key, ns=None):
+    out = subprocess.run(["kubectl", "-n", ns or NS, "get", "secret", name, "-o", "go-template={{index .data \"%s\"}}" % key], capture_output=True, text=True)
     if out.returncode != 0:
         raise RuntimeError("secret %s/%s not readable" % (name, key))
     return base64.b64decode(out.stdout).decode()
@@ -131,8 +147,9 @@ class Session:
         jar = http.cookiejar.CookieJar(http.cookiejar.DefaultCookiePolicy(secure_protocols=("http", "https")))
         self.op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), NoRedirect)
         self.client, self.redirect, self.verifier = client, redirect, None
+        self.secret = None
 
-    def authorize(self, acr=None, max_age=None, redirect=None, challenge=True, method="S256"):
+    def authorize(self, acr=None, max_age=None, redirect=None, challenge=True, method="S256", prompt=None, hint=None):
         self.verifier, ch = pkce()
         q = {"client_id": self.client, "response_type": "code", "scope": "openid", "redirect_uri": redirect or self.redirect, "state": "st", "nonce": "no"}
         if challenge:
@@ -141,6 +158,10 @@ class Session:
             q["acr_values"] = acr
         if max_age is not None:
             q["max_age"] = str(max_age)
+        if prompt:
+            q["prompt"] = prompt
+        if hint:
+            q["kc_idp_hint"] = hint
         return call(self.op, "GET", "%s/realms/%s/protocol/openid-connect/auth?%s" % (KC, REALM, urllib.parse.urlencode(q)))
 
     def post(self, body, fields):
@@ -162,9 +183,10 @@ def classify(body):
     return "unknown"
 
 
-def drive(sess, resp):
-    """Answer the forms Keycloak shows until it redirects. Returns dict(prompts, code, location)."""
+def drive(sess, resp, user=None, stop=()):
+    """Answer the forms Keycloak shows until it redirects. Returns dict(prompts, code, location); a page named in `stop` ends it (key `stopped`)."""
     prompts = []
+    user = user or USER
     for _ in range(8):
         s, h, b = resp
         if s in (302, 303):
@@ -181,8 +203,10 @@ def drive(sess, resp):
             title = re.search(r"<title>(.*?)</title>", b, re.S)
             raise RuntimeError("unexpected page after prompts %s: title=%r" % (prompts, title.group(1).strip() if title else None))
         prompts.append(kind)
+        if kind in stop:
+            return {"prompts": prompts, "code": None, "error": None, "location": "", "stopped": kind}
         if kind == "password":
-            resp = sess.post(b, {"username": USER, "password": secret("pc-test", "password"), "credentialId": ""})
+            resp = sess.post(b, {"username": user, "password": secret("pc-test", "password"), "credentialId": ""})
         elif kind == "otp":
             resp = sess.post(b, {"otp": totp(), "login": "Sign In"})
         else:
@@ -192,8 +216,9 @@ def drive(sess, resp):
 
 def exchange(sess, code):
     s, _, b = call(urllib.request.build_opener(), "POST", "%s/realms/%s/protocol/openid-connect/token" % (KC, REALM),
-                   urllib.parse.urlencode({"grant_type": "authorization_code", "code": code, "redirect_uri": sess.redirect,
-                                           "client_id": sess.client, "code_verifier": sess.verifier}).encode(),
+                   urllib.parse.urlencode(dict({"grant_type": "authorization_code", "code": code, "redirect_uri": sess.redirect,
+                                                "client_id": sess.client, "code_verifier": sess.verifier},
+                                               **({"client_secret": sess.secret} if sess.secret else {}))).encode(),
                    {"Content-Type": "application/x-www-form-urlencoded"})
     j = json.loads(b) if b.startswith("{") else {}
     if "id_token" not in j:
@@ -490,9 +515,159 @@ def check_f3():
         verdict("f3", False, "max_age=240: %s" % e)
 
 
+# ---- clients[].stepUp: the cases g0 .. g9 -----------------------------------------------------------------------------------------------
+def case(n, ok, text):
+    verdict(n, ok, text)
+
+
+def console(cid, share=None):
+    sess = Session(cid, CON_REDIRECT[cid])
+    sess.secret = secret("%s-client-secret" % cid, "client-secret")
+    if share is not None:
+        sess.op = share.op
+    return sess
+
+
+def attempt(sess, acr=None, prompt=None, hint=None, user=None, stop=("configure-totp",)):
+    """one request at the sign-in address of a client: (what was asked, the acr of the token or None)"""
+    r = drive(sess, sess.authorize(acr, None, prompt=prompt, hint=hint), user=user, stop=stop)
+    c = exchange(sess, r["code"]) if r.get("code") else None
+    return r, (c or {}).get("acr")
+
+
+def sees(r, acr):
+    return "prompts=%s code=%s acr=%s%s" % (r["prompts"], "yes" if r.get("code") else "no", acr, " error=%s" % r["error"] if r.get("error") else "")
+
+
+def got_in_with_the_code(r, acr):
+    return bool(r.get("code")) and "otp" in r["prompts"] and acr == "gold"
+
+
+def got_in_without_it(r):
+    return bool(r.get("code")) and "otp" not in r["prompts"]
+
+
+def check_g0():
+    try:
+        a, p = client_rep(CON_A), client_rep(CON_PLAIN)
+        aa, pa = a.get("attributes") or {}, p.get("attributes") or {}
+        flows = admin_get("/authentication/flows")[1] or []
+        want = [f["id"] for f in flows if f["alias"] == FLOW_ALIAS]
+        ov = lambda c: (c.get("authenticationFlowBindingOverrides") or {}).get("browser")
+        print("    A: publicClient=%s direct=%s implicit=%s serviceAccount=%s minimum=%s device=%s ciba=%s browser override %s; PLAIN: minimum=%s override %s" % (
+            a.get("publicClient"), a.get("directAccessGrantsEnabled"), a.get("implicitFlowEnabled"), a.get("serviceAccountsEnabled"),
+            aa.get("minimum.acr.value"), aa.get("oauth2.device.authorization.grant.enabled"), aa.get("oidc.ciba.grant.enabled"),
+            "set" if ov(a) else "unset", pa.get("minimum.acr.value"), "set" if ov(p) else "unset"))
+        verdict("g0", a.get("publicClient") is False and not a.get("directAccessGrantsEnabled") and not a.get("implicitFlowEnabled") and not a.get("serviceAccountsEnabled")
+                and aa.get("minimum.acr.value") == "gold" and aa.get("oauth2.device.authorization.grant.enabled") == "false" and aa.get("oidc.ciba.grant.enabled") == "false"
+                and len(want) == 1 and ov(a) == want[0] and not pa.get("minimum.acr.value") and not ov(p),
+                "A has minimum.acr.value gold, device and CIBA sign-ins off, no direct grant, implicit flow or service account, and the ladder's flow; PLAIN has no minimum and no binding")
+    except Exception as e:
+        verdict("g0", False, "client read: %s" % e)
+
+
+def check_g_address():
+    for n, label, acr in (("g1", "the address opened directly (acr_values=gold)", "gold"), ("g2", "the level lowered in the address (acr_values=silver)", "silver"),
+                          ("g3", "the level removed from the address", None)):
+        try:
+            r, a = attempt(console(CON_A), acr)
+            rp, ap = attempt(console(CON_PLAIN), acr)
+            print("    %s: marked: %s; control, no stepUp: %s" % (n, sees(r, a), sees(rp, ap)))
+            case(n, got_in_with_the_code(r, a) and r["prompts"][0] == "password", "%s: asks the password and the code (acr gold)" % label)
+            # this person has a code app, so Keycloak's own browser flow asks for it here too: what tells the two clients apart is the level
+            case(n + "-control", bool(rp.get("code")) and ap != "gold", "%s: control, the same request at the client without stepUp ends with a code below gold" % label)
+        except Exception as e:
+            verdict(n, False, "%s: %s" % (label, e))
+
+
+def check_g_signed_in():
+    try:
+        portal = Session(PORTAL, PORTAL_REDIRECT)
+        signin(portal)
+        r, a = attempt(console(CON_A, share=portal), None, prompt="none")
+        rp, ap = attempt(console(CON_PLAIN, share=portal), None, prompt="none")
+        print("    g4: prompt=none in a browser signed in at the portal: marked: %s; no stepUp: %s" % (sees(r, a), sees(rp, ap)))
+        case("g4", not r.get("code") and bool(r.get("error")), "prompt=none gives no code for a person who has not confirmed a code")
+        case("g4-control", bool(rp.get("code")), "prompt=none, control: the same request at the client without stepUp gives a code")
+    except Exception as e:
+        verdict("g4", False, "prompt=none: %s" % e)
+    try:
+        portal = Session(PORTAL, PORTAL_REDIRECT)
+        signin(portal)
+        r, a = attempt(console(CON_A, share=portal))
+        rp, ap = attempt(console(CON_PLAIN, share=portal))
+        print("    g5: signed in at the portal: marked: %s; no stepUp: %s" % (sees(r, a), sees(rp, ap)))
+        case("g5", r["prompts"] == ["otp"] and a == "gold", "signed in at the portal already: opening A asks only the code (no password) and gives acr gold")
+        case("g5-control", got_in_without_it(rp) and rp["prompts"] == [], "signed in at the portal already, control: the client without stepUp asks nothing")
+    except Exception as e:
+        verdict("g5", False, "signed in at the portal: %s" % e)
+
+
+def check_g_second():
+    try:
+        first = console(CON_A)
+        r1, a1 = attempt(first)
+        r2, a2 = attempt(console(CON_B, share=first))
+        p1 = console(CON_PLAIN)
+        attempt(p1)
+        r3, a3 = attempt(console(CON_PLAIN, share=p1))
+        print("    g6: first marked client: %s; second marked client right after: %s; no setting, second visit: %s" % (sees(r1, a1), sees(r2, a2), sees(r3, a3)))
+        case("g6", got_in_with_the_code(r1, a1) and r2["prompts"] == ["otp"] and a2 == "gold", "a second marked client right after the first asks the code again (and only it)")
+        case("g6-control", r3["prompts"] == [] and bool(r3.get("code")), "control: a second visit of the client without stepUp asks nothing")
+    except Exception as e:
+        verdict("g6", False, "second console: %s" % e)
+
+
+def check_g_around():
+    try:
+        sec = secret("%s-client-secret" % CON_A, "client-secret")
+        tok = KC + "/realms/%s/protocol/openid-connect/token" % REALM
+        form = {"Content-Type": "application/x-www-form-urlencoded"}
+        s1, _, b1 = call(urllib.request.build_opener(), "POST", tok, urllib.parse.urlencode(
+            {"grant_type": "password", "client_id": CON_A, "client_secret": sec, "username": USER, "password": secret("pc-test", "password")}).encode(), form)
+        s2, _, b2 = call(urllib.request.build_opener(), "POST", KC + "/realms/%s/protocol/openid-connect/auth/device" % REALM,
+                         urllib.parse.urlencode({"client_id": CON_A, "client_secret": sec}).encode(), form)
+        print("    g9: password grant on A: HTTP %s; device authorization on A: HTTP %s" % (s1, s2))
+        case("g9", s1 in (400, 401) and "access_token" not in b1 and s2 in (400, 401) and "device_code" not in b2, "a password grant and a device sign-in on A are refused")
+    except Exception as e:
+        verdict("g9", False, "ways around the sign-in page: %s" % e)
+
+
+def check_off(stage):
+    """After an upgrade that sets stepUp {acr: ""} (stage empty), and after one that leaves it out (stage out): B no longer asks for a level."""
+    n = "g10-%s" % stage
+    try:
+        last = None
+        for _ in range(60):
+            attrs = client_rep(CON_B).get("attributes") or {}
+            last = attrs.get("minimum.acr.value", "<absent>")
+            if "minimum.acr.value" not in attrs:
+                break
+            time.sleep(10)
+        r, a = attempt(console(CON_B))
+        print("    %s: minimum.acr.value=%s; sign-in at B: %s" % (n, last, sees(r, a)))
+        verdict(n, last == "<absent>" and got_in_without_it(r), "B has no minimum.acr.value attribute at all, and a sign-in on the password alone ends with a code")
+    except Exception as e:
+        verdict(n, False, "way back: %s" % e)
+
+
+def check_g():
+    if not CON_A:
+        return
+    check_g0()
+    check_g_address()
+    check_g_signed_in()
+    check_g_second()
+    check_g_around()
+
+
 def main():
     global PUBLIC
     PUBLIC = discover_public_base()
+    if len(sys.argv) > 2 and sys.argv[1] == "off":
+        check_off(sys.argv[2])
+        print("RESULT %s" % ("FAIL (%s)" % ",".join(failures) if failures else "PASS"), flush=True)
+        sys.exit(1 if failures else 0)
     token = secret("keycloak-admin-token", "token")
     s, _, b = call(urllib.request.build_opener(), "GET", KC + "/admin/serverinfo", headers={"Authorization": "Bearer " + token})
     ver = json.loads(b)["systemInfo"]["version"] if s == 200 else "?"
@@ -510,6 +685,7 @@ def main():
     check_f()
     check_f3()
     a2("after the sign-ins", "a2-post")
+    check_g()
     check_a3()
     print("RESULT %s" % ("FAIL (%s)" % ",".join(failures) if failures else "PASS"), flush=True)
     sys.exit(1 if failures else 0)

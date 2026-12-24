@@ -259,6 +259,32 @@ spec:
   waitFor:
     {{- include "kr.lvWaitFor" (dict "steps" $portalSteps) | fromJson | toYaml | nindent 4 }}
 {{- end }}
+{{- range $c := $v.clients }}
+{{- if and $c.stepUp $c.stepUp.acr }}
+---
+# The same flow bound to the client {{ $c.clientId }} (clients[].stepUp), so the minimum sign-in level it asks for is asked for at its own sign-in.
+# This client's KeycloakClient declares no authenticationFlowBindingOverrides (one writer per key).
+apiVersion: {{ $v.resourceGroup }}/v1
+kind: KeycloakClientFlowBinding
+metadata:
+  name: {{ include "kr.clientBindingName" (dict "v" $v "clientId" $c.clientId) }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "kr.labels" $ | nindent 4 }}
+  annotations:
+    {{- include "kr.deletionPolicy" $ | nindent 4 }}
+spec:
+  {{- include "kr.configurationRef" $ | nindent 2 }}
+  realm: {{ $v.realm.name | quote }}
+  clientId: {{ $c.clientId | quote }}
+  type: browser
+  flowAlias: {{ include "kr.ladderAlias" $ | quote }}
+{{- if $s.realmFlow }}
+  waitFor:
+    {{- include "kr.lvWaitFor" (dict "steps" $portalSteps) | fromJson | toYaml | nindent 4 }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- range $c := $v.publicClients }}
 {{- if $c.stepUp }}
 ---

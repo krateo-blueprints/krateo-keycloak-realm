@@ -343,6 +343,35 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- include "kr.checkStepUpLevel2" (dict "v" $v "path" "oidcConfig.stepUp" "acrValues" .acrValues) -}}
 {{- end -}}
 {{- end -}}
+{{- /* clients[].stepUp: a client asks for a minimum sign-in level (the client attribute minimum.acr.value) and is bound to the ladder's flow. */ -}}
+{{- $bindNames := dict -}}
+{{- range $c := $v.clients -}}
+{{- with $c.stepUp -}}
+{{- if not (hasKey . "acr") -}}
+{{- fail (printf "clients[%s].stepUp.acr is required: the name of a level of realm.attributes[\"acr.loa.map\"], or an empty string to take the minimum off" $c.clientId) -}}
+{{- end -}}
+{{- if .acr -}}
+{{- $bn := include "kr.clientBindingName" (dict "v" $v "clientId" $c.clientId) -}}
+{{- if hasKey $bindNames $bn -}}
+{{- fail (printf "clients[%s].stepUp and clients[%s].stepUp would both be named %s: their clientIds are the same up to the length the object name allows; give one of them a clientId that differs earlier" (get $bindNames $bn) $c.clientId $bn) -}}
+{{- end -}}
+{{- $_ := set $bindNames $bn $c.clientId -}}
+{{- if not $v.stepUpLadder.enabled -}}
+{{- fail (printf "clients[%s].stepUp needs stepUpLadder.enabled: a minimum sign-in level is asked for only by a sign-in flow that has levels" $c.clientId) -}}
+{{- end -}}
+{{- if and $v.identityProviders (not $v.stepUpLadder.realmFlow) -}}
+{{- fail (printf "clients[%s].stepUp together with identityProviders needs stepUpLadder.realmFlow" $c.clientId) -}}
+{{- end -}}
+{{- $lm := index $v.realm.attributes "acr.loa.map" | fromJson -}}
+{{- if not (hasKey $lm .acr) -}}
+{{- fail (printf "clients[%s].stepUp.acr: %q is not a key of realm.attributes[\"acr.loa.map\"] (%s)" $c.clientId .acr (keys $lm | sortAlpha | join ", ")) -}}
+{{- end -}}
+{{- if ne (printf "%v" (index $lm .acr)) "2" -}}
+{{- fail (printf "clients[%s].stepUp.acr: %q must map to level 2 in realm.attributes[\"acr.loa.map\"] (it maps to %v): the second factor is asked for at level 2 only" $c.clientId .acr (index $lm .acr)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- $ids := dict -}}
 {{- if $v.parentClient.enabled -}}{{- $_ := set $ids $v.parentClient.clientId true -}}{{- end -}}
 {{- range $v.clients -}}
@@ -2026,4 +2055,26 @@ stay untranslated while everything looks applied. Where the cluster's CRD is rea
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+
+{{- /* An OIDCConfig whose CRD does not declare spec.providerSignOut would have the API server drop it silently, so a sign-out would never end the session at the provider
+while everything looks applied. Where the cluster's CRD is readable and lacks it, the render fails (same lookup pattern as displayNameKey; `helm template` has no cluster and
+skips). ctx.crd is the result of that lookup, ctx.what names the value. */ -}}
+{{- define "kr.requireOidcProviderSignOut" -}}
+{{- if .crd -}}
+{{- range $ver := .crd.spec.versions -}}
+{{- if and $ver.served (eq $ver.name "v1alpha1") -}}
+{{- $sp := dig "schema" "openAPIV3Schema" "properties" "spec" "properties" (dict) $ver -}}
+{{- if not (hasKey $sp "providerSignOut") -}}
+{{- fail (printf "%s is set, but the cluster's OIDCConfig CRD (oidcconfigs.oidc.authn.krateo.io) has no spec.providerSignOut, so the API server would drop it. Install authn-crds >= 0.94.0 first, or leave %s unset" $.what $.what) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* The object name of the KeycloakClientFlowBinding of a clients[] entry with stepUp: the ladder's name prefix, "-cl-" and the clientId, cut at 63 characters. Args: v, clientId. */ -}}
+{{- define "kr.clientBindingName" -}}
+{{- $p := printf "%s-%s" (include "kr.objName" .v.realm.name) (include "kr.objName" .v.stepUpLadder.flowAlias) | trunc 40 | trimSuffix "-" -}}
+{{- printf "%s-cl-%s" $p (include "kr.objName" .clientId) | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
