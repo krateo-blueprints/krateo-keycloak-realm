@@ -612,11 +612,12 @@ until_cmd 36 5 gone_from $GREALM $GCID && pass "grp off (delete): the client is 
 [ -z "$(gc_token)" ] && pass "grp off (delete): its Secret no longer gets a token" || fail "grp off (delete): a token is still issued"
 REST2=$(grp_rest); [ "$REST2" = "$REST1" ] && pass "grp off (delete): the realm, the portal client, the person, the group and the provider are the same as before" || fail "grp off (delete): the rest changed: $REST1 -> $REST2"
 kc -n $NS get secret gc-grp >/dev/null 2>&1 && pass "grp off (delete): the generated Secret stays" || fail "grp off (delete): the Secret is gone"
+GH1=$(kc -n $NS get secret gc-grp -o jsonpath='{.data.clientSecret}' | openssl dgst -sha256 | awk '{print $NF}')
 kc -n $NS delete externalsecrets.external-secrets.io,passwords.generators.external-secrets.io $GOBJ-secret >/dev/null 2>&1 || fail "grp: deleting the ExternalSecret and the generator"
-sec_gone() { kc -n $NS get secret gc-grp 2>&1 | grep -q 'not found'; }
+sec_gone() { case "$(kc -n $NS get secret gc-grp 2>&1)" in *"not found"*) return 0;; esac; return 1; }  # no pipe: with pipefail kubectl's own exit code would count
 until_cmd 24 5 sec_gone && pass "grp: with its ExternalSecret and generator deleted, the Secret is gone too" || fail "grp: the Secret is still there"
 grp_up 0.0.0-ci && until_cmd 120 5 crs_ready $GOBJ && pass "grp on again: Ready" || fail "grp on again: not Ready"
-G2=$(cid_in $GREALM $GCID); [ "$G2" != "$G1" ] && [ "$G2" != none ] && [ "$G2" != error ] && [ -n "$(gc_token)" ] && pass "grp on again: a new client, and its new Secret gets a token" || fail "grp on again: client '$G2' (was $G1), or no token"
+G2=$(cid_in $GREALM $GCID); [ "$G2" != "$G1" ] && [ "$G2" != none ] && [ "$G2" != error ] && [ -n "$(gc_token)" ] && [ "$(kc -n $NS get secret gc-grp -o jsonpath='{.data.clientSecret}' | openssl dgst -sha256 | awk '{print $NF}')" != "$GH1" ] && pass "grp on again: a new client, and its new Secret gets a token" || fail "grp on again: client '$G2' (was $G1), the old Secret, or no token"
 
 step "identityLifecycle.deletionPolicy: identity-lifecycle's client of release main is ended"
 MOBJ=main-identity-lifecycle
