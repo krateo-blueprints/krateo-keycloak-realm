@@ -1,0 +1,75 @@
+name: e2e-smtp-tls
+
+# Kind end-to-end of the realm's outgoing mail over TLS with an SMTP sign-in (realm.smtp, authType basic): STARTTLS on 587 and implicit TLS on 465,
+# a wrong password, and a server whose authority Keycloak does not know. The private authority reaches Keycloak through keycloak.truststores of the
+# Keycloak chart, taken from the checkout below (not published yet). See hack/e2e/smtp-tls.sh.
+# No secrets: Keycloak runs in the cluster and every credential is generated inside it (the mail servers too).
+on:
+  pull_request:
+    paths:
+      - "helm/krateo-keycloak-realm/**"
+      - "hack/e2e/smtp-tls.sh"
+      - "hack/e2e/smtp-tls.py"
+      - "hack/e2e/fixtures/postgres.yaml"
+      - ".github/workflows/e2e-smtp-tls.yaml"
+  workflow_dispatch:
+    inputs:
+      kog_version:
+        description: "keycloak-config-kog chart"
+        default: "0.27.0"
+      kc_blueprint_ref:
+        description: "commit of krateo-blueprints/krateo-keycloak-blueprint with keycloak.truststores (default: the tag 0.18.0)"
+        default: "20fdc9a2ce18ffc828a02d61e8eb044adc15703f"
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: outgoing mail over TLS with a sign-in
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The Keycloak chart with keycloak.truststores, pinned to a full commit until a release carries it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: krateo-blueprints/krateo-keycloak-blueprint
+          ref: ${{ inputs.kc_blueprint_ref || '20fdc9a2ce18ffc828a02d61e8eb044adc15703f' }}
+          path: kc-blueprint
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      # Installs the kind binary only; the script creates its own cluster with an explicit kubeconfig.
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+
+      - name: End-to-end
+        timeout-minutes: 95
+        env:
+          OUT: ${{ runner.temp }}/out
+          KC_BLUEPRINT_SOURCE: ${{ github.workspace }}/kc-blueprint
+          KOG_VERSION: ${{ inputs.kog_version || '0.27.0' }}
+          OASGEN_VERSION: "1.17.0"
+          AUTHN_VERSION: "0.74.0"
+          SNOWPLOW_VERSION: "1.12.93"
+        run: hack/e2e/smtp-tls.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
+
+      - name: Summary (verdicts only)
+        if: always()
+        run: |
+          {
+            echo "### smtp-tls"
+            echo '```'
+            grep -hE '^(PASS|FAIL) |^SUMMARY|^Keycloak server|^[{]' "$RUNNER_TEMP/e2e.log" 2>/dev/null || echo "no log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-smtp-tls
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn
