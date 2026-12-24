@@ -60,6 +60,16 @@ adds the OTP, and a user without an authenticator is sent to `CONFIGURE_TOTP`. I
 
 `resetCredentials` (both keys `null` by default) hardens Keycloak's built-in "Forgot password?" flow: Keycloak's default flow lets the emailed link also reset or add a code app and sign the person in. `disableOtpReset: true` makes the mail set a new password only (a lost code app then needs an administrator), `forceLogin: true` leaves the person signed out after the link. Three-state: `false` writes Keycloak's original back. Recommended with `stepUpLadder`; see docs/configuration.md.
 
+## A minimum sign-in level for a client
+
+`clients[].stepUp: {acr: gold}` (off by default) lets a confidential client ask for a minimum sign-in level: Keycloak raises every request for that client to the level, whatever the address says and also for a person who is signed in already, and the second factor is asked at the client's own sign-in. It needs `stepUpLadder.enabled` and an `acr` of level 2 in `realm.attributes["acr.loa.map"]`; the client's device and CIBA sign-ins are switched off by the same render. See the comments in `values.yaml` and [docs/configuration.md](docs/configuration.md).
+
+To take it off again, first set `stepUp: {acr: ""}` and apply: the minimum is removed and the binding goes. Then leave `stepUp` out.
+
+## Signing out ends the session at the provider
+
+`oidcConfig.providerSignOut: {sessions: Current}` (off by default, also under `publicClients[].oidcConfig`) passes authn's `spec.providerSignOut` to the OIDCConfig: signing out of the portal ends the person's session at the provider as well. It needs authn-crds >= 0.94.0; where the installed CRD lacks the field the render fails, naming the key.
+
 ## Public clients for native and command-line apps
 
 `publicClients[]` (off by default, empty list) renders additional **public** OIDC clients that sign users in exactly like the portal client: no

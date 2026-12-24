@@ -9,6 +9,16 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-24 — 0.33.0: a minimum sign-in level for a client, signing out at the provider
+
+### `clients[].stepUp`: a client can ask for a minimum sign-in level
+
+`clients[].stepUp: {acr}` (off by default) gives a confidential client the attribute `minimum.acr.value` and binds it to the ladder's flow, so every request for it is raised to that level, also from a signed-in browser, and the second factor is asked at the client's own sign-in. The same render switches the client's device and CIBA sign-ins off. To take it off, first `stepUp: {acr: ""}` (removes the minimum, no binding), then leave it out. Refused at render, each with one sentence: `stepUp` without `stepUpLadder.enabled`, an `acr` that is not in `realm.attributes["acr.loa.map"]`, an `acr` that is not level 2, an empty `stepUp`. Needs keycloak-config-kog >= 0.19.0. Without `stepUp` the render is byte for byte what it was (`hack/check-client-step-up.py`). The cases are in `hack/e2e/public-clients.sh`.
+
+### `oidcConfig.providerSignOut`: signing out of the portal ends the session at the provider
+
+`oidcConfig.providerSignOut.sessions` (`Current`, the only value; also `publicClients[].oidcConfig.providerSignOut`) passes authn's `spec.providerSignOut` to the OIDCConfig. Unset renders nothing. Needs authn-crds >= 0.94.0: where the installed OIDCConfig CRD lacks the field the render fails, naming the key. Gate: `hack/check-provider-sign-out.py`.
+
 ## 2026-12-24 — 0.32.0: sign-in languages, what a first sign-in through an outside provider does, more stored events, the events reader client
 
 ### Breaking: `secondFactor.upstreams` is not available together with `secondFactor.enabled`

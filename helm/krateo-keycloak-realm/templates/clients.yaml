@@ -46,6 +46,12 @@ spec:
     backchannel.logout.url: {{ $bl.url | quote }}
     backchannel.logout.session.required: {{ ternary "true" "false" (ne (toString $bl.sessionRequired) "false") | quote }}
     {{- end }}
+    {{- with $c.stepUp }}
+    {{- /* A client can ask for a minimum sign-in level: Keycloak raises a request below it to it, also for a person who is signed in already. Its device and CIBA sign-ins are switched off. */}}
+    minimum.acr.value: {{ .acr | quote }}
+    oauth2.device.authorization.grant.enabled: "false"
+    oidc.ciba.grant.enabled: "false"
+    {{- end }}
   protocolMappers:
     - name: groups
       protocol: openid-connect
