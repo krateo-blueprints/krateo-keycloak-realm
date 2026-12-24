@@ -13,6 +13,10 @@ timestamp: 2026-11-11T00:00:00Z
 
 **tests**: `hack/e2e/existing-accounts.py` has a new row `x`: the same person, with one address, signs in for the first time through the OIDC provider and then through the SAML provider, and the other way round; with `existingAccounts: refuse` the second sign-in is refused (HTTP 409, `federated_identity_account_exists`), the first account stays unchanged with one linked provider, and the person gets in again through the first provider. Arms R and P; the default rows of `existing-accounts-cases.sh` stay `a b c d`. Row `d` now runs in arm P too: a name at the provider that is an existing address gets an account of its own under the prefixed name (existing account unchanged, no link, no mail to it); a prefixed name equal to an existing address, and an outside address equal to an existing name that looks like an address, are refused.
 
+## 2026-12-26 — 0.33.1: a deletion policy for the groups service's client and identity-lifecycle's client
+
+`groupsClient.deletionPolicy` and `identityLifecycle.deletionPolicy` (`""` by default, `orphan`, `delete`), like `eventsReaderClient.deletionPolicy`: with `delete` set while the client is on, switching it off deletes that one client in Keycloak and nothing else. The steps are in docs/configuration.md. Unset renders byte for byte as before. **tests**: `hack/check-client-deletion-policy.py`; `hack/e2e/admin-api-scope.sh` goes from the published 0.32.0 straight to this chart, switches the groups client off with `orphan` (it stays and gets a token) and with `delete` (it is gone; the realm, the portal client, the person, the group and the provider are the same as before), removes its Secret, and switches it on again; the same with `delete` for identity-lifecycle's client. The workflows install one fixed Helm version (4.3.3).
+
 ## 2026-12-24 — 0.33.0: a minimum sign-in level for a client, signing out at the provider
 
 ### `clients[].stepUp`: a client can ask for a minimum sign-in level

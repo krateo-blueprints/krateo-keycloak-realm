@@ -20,11 +20,16 @@
 #               the published chart BACK_VERSION without the key and this chart again (the client and its Secret stay the same both ways); and
 #               eventsReaderClient.deletionPolicy delete then off, the chart-wide policy staying orphan (the client is gone from Keycloak, the Secret stays; the realm and the portal client
 #               keep the orphan policy and stay)
+#   deletionPolicy of groupsClient and identityLifecycle (any Keycloak) release grp goes to the published chart PREV_VERSION and straight back to this
+#               chart; its groups client is switched off with orphan (it stays, its Secret still gets a token), on again, and off with its own delete (it
+#               is gone; the realm, the portal client, the person, the group and the provider keep their ids); its Secret is removed; on again makes a new
+#               client. Release main: identity-lifecycle's client off with delete
 #   < 26.8.2    both releases reconcile; main's KeycloakClientDefaultClientScope is not Ready (the scope does not exist), ctrl renders none;
 #               the same call is 200 for both (no scope check on that Keycloak)
 # Every credential is generated inside this script and never printed. Exit status: the number of FAIL lines.
 set -uo pipefail
 BACKV=${BACK_VERSION:-0.31.0}  # the published chart of the way back: one from before eventsReaderClient
+PREVV=${PREV_VERSION:-0.32.0}  # the published chart the deletion policy steps start from: it has groupsClient, without a deletionPolicy of its own
 OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.61.0} SNOWV=${SNOWPLOW_VERSION:-1.12.90} KCCHARTV=${KC_CHART_VERSION:-0.10.0} KOGV=${KOG_VERSION:?KOG_VERSION (a keycloak-config-kog release serving KeycloakClientDefaultClientScope)}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -89,6 +94,7 @@ pull oci://ghcr.io/krateo-blueprints/charts/keycloak $KCCHARTV
 pull oci://ghcr.io/external-secrets/charts/external-secrets 2.15.0
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOGV
 pull oci://ghcr.io/krateo-blueprints/charts/krateo-keycloak-realm $BACKV
+pull oci://ghcr.io/krateo-blueprints/charts/krateo-keycloak-realm $PREVV
 # This chart (the working tree), packaged from a COPY so the CHART_VERSION placeholder is stamped without touching the tree.
 cp -R "$CHART" $WK/realm-src
 sed -i.bak "s/CHART_VERSION/0.0.0-ci/g" $WK/realm-src/Chart.yaml && rm -f $WK/realm-src/Chart.yaml.bak
@@ -566,6 +572,65 @@ is fine_grained 1 "fine-grained admin permissions switched on are seen"
 M=$(ar master_people)
 C=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $(admin_token)" -H 'Content-Type: application/json' "$LOCAL/admin/realms/master/users" -d '{"username":"extra","enabled":true}')
 [ "$C" = 201 ] && is master_people $((M + 1)) "one more person in master is one more" || fail "person in master -> $C"
+
+step "groupsClient.deletionPolicy: from the published chart $PREVV straight to this chart, then the client is ended"
+GOBJ=grp-identity-lifecycle-groups; GCID=identity-lifecycle-groups
+grp_up() { # grp_up CHART [helm args]: release grp; the chart-wide deletionPolicy stays orphan
+  local c=$1; shift
+  hm upgrade grp $WK/pull/krateo-keycloak-realm-$c.tgz -n $NS -f $WK/grp-values.yaml --set-json "groupsClient.extraDefaultClientScopes=$GSCOPES" "$@" > $WK/r-grp.log 2>&1
+}
+cid_in() { curl -sS -H "Authorization: Bearer $(admin_token)" "$LOCAL/admin/realms/$1/clients?clientId=$2" | jq -r 'if type == "array" then (.[0].id // "none") else "error" end'; }  # none only for an empty list
+crs_of() { # crs_of OBJ: how many of the client's CRs exist
+  local n=0; kc -n $NS get $KCL $1 >/dev/null 2>&1 && n=$((n+1)); kc -n $NS get $RMK $1-roles >/dev/null 2>&1 && n=$((n+1))
+  kc -n $NS get $KD $1-kc-admin-api >/dev/null 2>&1 && n=$((n+1)); echo $n
+}
+crs_gone() { [ "$(crs_of $1)" = 0 ]; }
+crs_ready() { ready $KCL $1 && ready $RMK $1-roles && { [ "$ADMINAPI" != 1 ] || ready $KD $1-kc-admin-api; }; }
+crs_policy() { # crs_policy OBJ WANT: every CR of the client carries WANT
+  [ "$(pol $KCL $1)" = "$2" ] && [ "$(pol $RMK $1-roles)" = "$2" ] && { [ "$ADMINAPI" != 1 ] || [ "$(pol $KD $1-kc-admin-api)" = "$2" ]; }
+}
+grp_rest() { # the ids of what must stay: realm, portal client, person, group, provider (a missing one shows as null or none)
+  echo "$(gapi GET "" | jq -r .id) $(cid_in $GREALM krateo-portal) $(gapi GET '/users?username=grp-person&exact=true' | jq -r '.[0].id') $(gapi GET '/groups?search=admins&exact=true' | jq -r '.[0].id') $(gapi GET /identity-provider/instances/upstream-oidc | jq -r .internalId)"
+}
+G1=$(cid_in $GREALM $GCID); REST1=$(grp_rest)
+[ "$(printf '%s\n' $REST1 | grep -cE '^[0-9a-f-]{36}$')" = 5 ] && pass "grp: the realm, the portal client, the person, the group and the provider have ids" || fail "grp: ids of the rest: $REST1"
+grp_up $PREVV && pass "grp: helm upgrade to the published $PREVV, the groups client on" || { fail "grp: upgrade to $PREVV"; tail -20 $WK/r-grp.log; exit 1; }
+until_cmd 120 5 crs_ready $GOBJ && [ "$(cid_in $GREALM $GCID)" = "$G1" ] && pass "grp under $PREVV: the client's CRs are Ready, same client" || fail "grp under $PREVV: not Ready, or another client"
+grp_up 0.0.0-ci && pass "grp: helm upgrade from $PREVV straight to this chart" || { fail "grp: upgrade from $PREVV"; tail -20 $WK/r-grp.log; exit 1; }
+until_cmd 120 5 crs_ready $GOBJ && [ "$(cid_in $GREALM $GCID)" = "$G1" ] && pass "grp: the client's CRs are Ready, same client" || fail "grp: not Ready, or another client"
+[ -n "$(gc_token)" ] && pass "grp: the client gets a token" || fail "grp: no token"
+grp_up 0.0.0-ci --set groupsClient.enabled=false && until_cmd 60 5 crs_gone $GOBJ && pass "grp off (orphan): the client's CRs are gone" || fail "grp off (orphan): $(crs_of $GOBJ) CRs remain"
+sleep 20  # time for a wrongly deleting controller to act before Keycloak is read
+[ "$(cid_in $GREALM $GCID)" = "$G1" ] && [ -n "$(gc_token)" ] && pass "grp off (orphan): the client stays in Keycloak and its Secret still gets a token" || fail "grp off (orphan): the client is gone or gets no token"
+grp_up 0.0.0-ci --set groupsClient.deletionPolicy=delete && until_cmd 120 5 crs_ready $GOBJ && pass "grp on with its own deletionPolicy delete: Ready" || fail "grp on with delete: not Ready"
+until_cmd 24 5 crs_policy $GOBJ delete && pass "grp: all of the client's CRs carry delete" || fail "grp: not all of the client's CRs carry delete"
+[ "$(pol keycloakrealm.keycloak.ogen.krateo.io $GREALM)" = orphan ] && [ "$(pol $KCL $GREALM-krateo-portal)" = orphan ] && pass "grp: the realm and the portal client carry orphan" || fail "grp: the realm or the portal client does not carry orphan"
+[ "$(cid_in $GREALM $GCID)" = "$G1" ] && pass "grp: still the same client" || fail "grp: the client changed"
+grp_up 0.0.0-ci --set groupsClient.deletionPolicy=delete --set groupsClient.enabled=false && until_cmd 60 5 crs_gone $GOBJ && pass "grp off (delete): the client's CRs are gone" || fail "grp off (delete): $(crs_of $GOBJ) CRs remain"
+gone_from() { [ "$(cid_in $1 $2)" = none ]; }
+until_cmd 36 5 gone_from $GREALM $GCID && pass "grp off (delete): the client is gone from Keycloak" || fail "grp off (delete): the client is still in Keycloak"
+[ -z "$(gc_token)" ] && pass "grp off (delete): its Secret no longer gets a token" || fail "grp off (delete): a token is still issued"
+REST2=$(grp_rest); [ "$REST2" = "$REST1" ] && pass "grp off (delete): the realm, the portal client, the person, the group and the provider are the same as before" || fail "grp off (delete): the rest changed: $REST1 -> $REST2"
+kc -n $NS get secret gc-grp >/dev/null 2>&1 && pass "grp off (delete): the generated Secret stays" || fail "grp off (delete): the Secret is gone"
+GH1=$(kc -n $NS get secret gc-grp -o jsonpath='{.data.clientSecret}' | openssl dgst -sha256 | awk '{print $NF}')
+kc -n $NS delete externalsecrets.external-secrets.io,passwords.generators.external-secrets.io $GOBJ-secret >/dev/null 2>&1 || fail "grp: deleting the ExternalSecret and the generator"
+sec_gone() { case "$(kc -n $NS get secret gc-grp 2>&1)" in *"not found"*) return 0;; esac; return 1; }  # no pipe: with pipefail kubectl's own exit code would count
+until_cmd 24 5 sec_gone && pass "grp: with its ExternalSecret and generator deleted, the Secret is gone too" || fail "grp: the Secret is still there"
+grp_up 0.0.0-ci && until_cmd 120 5 crs_ready $GOBJ && pass "grp on again: Ready" || fail "grp on again: not Ready"
+G2=$(cid_in $GREALM $GCID); [ "$G2" != "$G1" ] && [ "$G2" != none ] && [ "$G2" != error ] && [ -n "$(gc_token)" ] && [ "$(kc -n $NS get secret gc-grp -o jsonpath='{.data.clientSecret}' | openssl dgst -sha256 | awk '{print $NF}')" != "$GH1" ] && pass "grp on again: a new client, and its new Secret gets a token" || fail "grp on again: client '$G2' (was $G1), the old Secret, or no token"
+
+step "identityLifecycle.deletionPolicy: identity-lifecycle's client of release main is ended"
+MOBJ=main-identity-lifecycle
+main_up() { hm upgrade main $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS --reset-values --set realm.name=main --set configuration.name=keycloak-admin-main --set oidcConfig.enabled=false \
+  --set parentClient.redirectUris[0]=https://portal.example.com/auth --set identityLifecycle.baseURL=$KC_URL --set identityLifecycle.secret.name=il-main --set identityLifecycle.deletionPolicy=delete \
+  --set-json "identityLifecycle.extraDefaultClientScopes=$GSCOPES" --set identityLifecycle.enabled=$1 > $WK/r-main.log 2>&1; }
+MP1=$(cid_in main krateo-portal)
+main_up true && until_cmd 120 5 crs_ready $MOBJ && until_cmd 24 5 crs_policy $MOBJ delete && pass "main: identity-lifecycle's client on with delete: Ready, all of its CRs carry delete" || { fail "main: on with delete"; tail -5 $WK/r-main.log; }
+[ -n "$(il_token main)" ] && pass "main: the client gets a token" || fail "main: no token"
+main_up false && until_cmd 60 5 crs_gone $MOBJ && until_cmd 36 5 gone_from main identity-lifecycle && pass "main off (delete): the client is gone from the cluster and from Keycloak" || fail "main off (delete): CRs $(crs_of $MOBJ), client $(cid_in main identity-lifecycle)"
+[ -z "$(il_token main)" ] && pass "main off (delete): its Secret no longer gets a token" || fail "main off (delete): a token is still issued"
+[ "$MP1" != none ] && [ "$(cid_in main krateo-portal)" = "$MP1" ] && ready keycloakrealm.keycloak.ogen.krateo.io main && pass "main off (delete): the realm and the portal client are the same as before" || fail "main off (delete): the realm or the portal client changed"
+[ "$(cid_in ctrl identity-lifecycle)" != none ] && pass "control: the same client of the other realm (ctrl) is untouched" || fail "control: ctrl's client is gone"
 
 echo; echo "SUMMARY fails=$FAILS keycloak=$KCVER kog=$KOGV"
 exit $FAILS

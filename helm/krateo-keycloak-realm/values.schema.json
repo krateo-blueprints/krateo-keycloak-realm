@@ -916,6 +916,17 @@
             "query-groups"
           ]
         },
+        "deletionPolicy": {
+          "type": "string",
+          "title": "Deletion policy of this client",
+          "description": "What happens in Keycloak when this client's objects (the client, its role mapping and its default scopes) are removed, for instance by switching the client off. Empty (default) = the chart's deletionPolicy. orphan: the client stays in Keycloak with its rights. delete: it is deleted there. Applies to these objects only.",
+          "enum": [
+            "",
+            "orphan",
+            "delete"
+          ],
+          "default": ""
+        },
         "extraDefaultClientScopes": {
           "type": "array",
           "title": "Extra default client scopes",
@@ -1011,6 +1022,17 @@
             "manage-users",
             "view-identity-providers"
           ]
+        },
+        "deletionPolicy": {
+          "type": "string",
+          "title": "Deletion policy of this client",
+          "description": "What happens in Keycloak when this client's objects (the client, its role mapping and its default scopes) are removed, for instance by switching the client off. Empty (default) = the chart's deletionPolicy. orphan: the client stays in Keycloak with its rights. delete: it is deleted there. Applies to these objects only.",
+          "enum": [
+            "",
+            "orphan",
+            "delete"
+          ],
+          "default": ""
         },
         "extraDefaultClientScopes": {
           "type": "array",
