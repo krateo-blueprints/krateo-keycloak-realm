@@ -3,7 +3,9 @@
 # working tree and a published keycloak-config-kog, against a Keycloak that ships the Krateo sign-in pages (the keycloak chart's own image). One release,
 # one realm, a real headless browser (hack/e2e/languages-page.py) that reads the sign-in page in a language and signs in.
 #
-#   OASGEN_VERSION=1.17.0 [KOG_VERSION=0.32.0] [KC_CHART_VERSION=0.17.0] hack/e2e/languages.sh
+#   OASGEN_VERSION=1.18.0 [KOG_VERSION=0.32.0] [KC_CHART_VERSION=0.17.0] hack/e2e/languages.sh
+#   KOG_CHART=<the chart's source folder, or a packaged .tgz> instead of KOG_VERSION: a keycloak-config-kog that is not published yet. A folder holds the
+#   placeholder CHART_VERSION, which is stamped with KOG_LOCAL_VERSION (default 0.32.0-rc.local) and packaged like the release does.
 #
 # Cases (PASS or FAIL; FACT lines print what was measured and is not a verdict):
 #   0  the published chart (PUBLISHED_VERSION, default 0.31.0) on this keycloak-config-kog, no languages: the page is English even for a browser asking for Italian
@@ -13,10 +15,12 @@
 #   3  defaultLocale it: the page for a browser with no usable choice is Italian; a browser asking for English still gets English
 #   4  oidcConfig.graphics.displayNameKey reaches the OIDCConfig object (authn's own answer is printed as a fact)
 #   5  Italian taken out of the list: gone in Keycloak; all the keys taken out of the values: Keycloak keeps the last languages it was given; enabled false
-#      switches the choice off
+#      (with defaultLocale it) switches the choice off: every page is English, also for a browser with no usable choice
 #   6  a KeycloakRealm kind without supportedLocales (the installed CRD with the field taken out, the shape of the keycloak-config-kog release before the
 #      languages, whose chart is checked to lack it): the render is refused, naming the key and the release the chart names; controls with and without
-#   7  the way back to the published chart: Ready, a person signs in, and the languages the realm held are kept
+#   7  the way back to the published chart, from a realm with the languages on ([en, it], default it): the realm is unchanged, the page is still Italian, a person
+#      signs in; and from a realm with enabled false (default it): unchanged, English
+# Pages only: no mail is read here.
 # Every credential is generated inside this script and never printed. Exit status: the number of FAIL lines.
 set -uo pipefail
 PUBV=${PUBLISHED_VERSION:-0.31.0}  # the last published realm chart: the start and the way back
@@ -27,6 +31,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CHART=$ROOT/helm/krateo-keycloak-realm
 NAME=kc-languages
+[ -n "${KOG_CHART:-}" ] && KOG_CHART=$(cd "$(dirname "$KOG_CHART")" && pwd)/$(basename "$KOG_CHART")
 OUT=$(mkdir -p "${OUT:-./out}" && cd "${OUT:-./out}" && pwd)
 WK=$(mktemp -d); KCFG=$(mktemp)
 export HELM_CONFIG_HOME=$WK/helm/config HELM_CACHE_HOME=$WK/helm/cache HELM_DATA_HOME=$WK/helm/data
@@ -88,7 +93,20 @@ pull $P/snowplow-crds $SNOWV; pull $P/snowplow $SNOWV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak-operator $KCCHARTV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak $KCCHARTV
 pull oci://ghcr.io/external-secrets/charts/external-secrets 2.15.0
-pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOGV
+if [ -n "${KOG_CHART:-}" ]; then
+  if [ -d "$KOG_CHART" ]; then
+    KOGV=${KOG_LOCAL_VERSION:-0.32.0-rc.local}
+    cp -R "$KOG_CHART" $WK/kog-src
+    grep -rl CHART_VERSION $WK/kog-src | while read -r f; do sed -i.bak "s/CHART_VERSION/$KOGV/g" "$f" && rm -f "$f.bak"; done
+    hm package $WK/kog-src -d $WK/pull > /dev/null || { fail "package the local keycloak-config-kog"; exit 1; }
+  else
+    KOGV=$(hm show chart "$KOG_CHART" | sed -n 's/^version: *//p')
+    cp "$KOG_CHART" "$WK/pull/keycloak-config-kog-$KOGV.tgz"
+  fi
+  echo "keycloak-config-kog $KOGV (local: $(basename "$KOG_CHART"))" | tee -a $OUT/versions.txt
+else
+  pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $KOGV
+fi
 pull oci://ghcr.io/krateo-blueprints/charts/krateo-keycloak-realm $PUBV
 pull oci://ghcr.io/krateo-blueprints/charts/keycloak-config-kog $OLDKOGV
 # This chart (the working tree), packaged from a COPY so the CHART_VERSION placeholder is stamped without touching the tree.
@@ -357,7 +375,7 @@ YAML
     on_en) printf '  internationalization:\n    enabled: true\n    supportedLocales:\n      - en\n      - it\n    defaultLocale: en\n';;
     on_it) printf '  internationalization:\n    enabled: true\n    supportedLocales:\n      - en\n      - it\n    defaultLocale: it\n';;
     en_only) printf '  internationalization:\n    enabled: true\n    supportedLocales:\n      - en\n    defaultLocale: en\n';;
-    off) printf '  internationalization:\n    enabled: false\n    supportedLocales:\n      - en\n      - it\n    defaultLocale: en\n';;
+    off) printf '  internationalization:\n    enabled: false\n    supportedLocales:\n      - en\n      - it\n    defaultLocale: it\n';;
   esac
   cat <<YAML
 configuration:
@@ -477,7 +495,7 @@ OIDC=0
 up $THIS && pass "helm upgrade with the OIDCConfig off again" || fail "upgrade oidc off"
 
 # ======================================================================================================================
-step "case 5: a language taken out of the list, then all the keys out of the values, then the choice switched off"
+step "case 5: a language taken out of the list, then all the keys out of the values, then the choice switched off (defaultLocale it)"
 INTL=en_only
 up $THIS && pass "helm upgrade with supportedLocales [en], defaultLocale en" || { fail "upgrade en only"; tail -20 $WK/up.log; exit 1; }
 until_cmd 120 5 langs_are '{"enabled":true,"supported":["en"],"default":"en"}' && pass "Keycloak holds supportedLocales [en]: it is gone" || fail "Keycloak holds $(realm_langs), want [en]"
@@ -492,11 +510,11 @@ echo "waiting $SETTLE s: a pass of the realm controller after the keys left the 
 sleep $SETTLE
 langs_are '{"enabled":true,"supported":["en"],"default":"en"}' && pass "the keys out of the values write nothing: Keycloak keeps enabled true, [en], default en (the last languages it was given)" || fail "Keycloak holds $(realm_langs) after the keys left the values; the documentation says it keeps [en]"
 INTL=off
-up $THIS && pass "helm upgrade with enabled false (list [en, it])" || { fail "upgrade off"; tail -20 $WK/up.log; exit 1; }
+up $THIS && pass "helm upgrade with enabled false (list [en, it], defaultLocale it)" || { fail "upgrade off"; tail -20 $WK/up.log; exit 1; }
 until_cmd 120 5 realm_is '.internationalizationEnabled' 'false' && pass "Keycloak holds internationalizationEnabled false" || fail "Keycloak holds $(realm_langs), want enabled false"
 speaks "case 5, choice off, Accept-Language it" it "" en
+speaks "case 5, choice off, a browser with no usable choice: defaultLocale it is not used either" fr "" en
 speaks "case 5, choice off, ui_locales=it" fr it en
-LANGS_BEFORE_BACK=$(realm_langs)
 
 # ======================================================================================================================
 step "case 6: a keycloak-config-kog whose KeycloakRealm lacks supportedLocales: the render is refused, naming the release"
@@ -523,17 +541,35 @@ RG=$(hm upgrade $REL $THIS -n $NS -f $WK/values.yaml --dry-run=server 2>&1); RGC
 [ $RGC = 0 ] && pass "control: with the field declared the same upgrade is accepted" || fail "control: refused with the field declared: $(echo "$RG" | head -3 | cut -c1-300)"
 
 # ======================================================================================================================
-step "case 7: the way back to the published chart $PUBV"
-INTL=none; OIDC=0
-up $PUB && pass "helm upgrade back to chart $PUBV" || { fail "way back"; tail -20 $WK/up.log; exit 1; }
-until_cmd 120 5 ready keycloakrealm.keycloak.ogen.krateo.io $REALM && pass "realm $REALM Ready" || fail "realm not Ready after the way back"
-until_cmd 120 5 ready keycloakclient.keycloak.ogen.krateo.io $REALM-$CLIENT && pass "client $CLIENT Ready" || fail "client not Ready after the way back"
-echo "waiting $SETTLE s for the realm controller before Keycloak is read"
-sleep $SETTLE
-echo "FACT  after the way back the realm holds $(realm_langs) (before it: $LANGS_BEFORE_BACK)"
-[ "$(realm_langs)" = "$LANGS_BEFORE_BACK" ] && pass "the way back writes nothing about languages: the realm keeps what it held" || fail "the languages changed with the way back: $(realm_langs), before $LANGS_BEFORE_BACK"
-signs_in "case 7" en
-speaks "case 7" en "" en
+step "case 7: the way back to the published chart $PUBV, from a realm with the languages on, then from one with the choice switched off"
+back() { # back LABEL EXPECTED-LANGS: upgrade to the published chart; Ready; the realm keeps what it held
+  INTL=none; OIDC=0
+  up $PUB && pass "$1: helm upgrade back to chart $PUBV" || { fail "$1: way back"; tail -20 $WK/up.log; exit 1; }
+  until_cmd 120 5 ready keycloakrealm.keycloak.ogen.krateo.io $REALM && pass "$1: realm $REALM Ready" || fail "$1: realm not Ready after the way back"
+  until_cmd 120 5 ready keycloakclient.keycloak.ogen.krateo.io $REALM-$CLIENT && pass "$1: client $CLIENT Ready" || fail "$1: client not Ready after the way back"
+  echo "waiting $SETTLE s for the realm controller before Keycloak is read"
+  sleep $SETTLE
+  echo "FACT  $1: after the way back the realm holds $(realm_langs)"
+  [ "$(realm_langs)" = "$2" ] && pass "$1: the way back writes nothing about languages: the realm still holds $2" || fail "$1: the languages changed with the way back: $(realm_langs), want $2"
+}
+INTL=on_it; OIDC=0
+up $THIS && pass "7a: helm upgrade to this chart with the languages on ([en, it], default it)" || { fail "7a: upgrade on"; tail -20 $WK/up.log; exit 1; }
+ON='{"enabled":true,"supported":["en","it"],"default":"it"}'
+until_cmd 120 5 langs_are "$ON" && pass "7a: Keycloak holds $ON" || fail "7a: Keycloak holds $(realm_langs), want $ON"
+speaks "7a, before the way back" fr "" it
+back "7a" "$ON"
+speaks "7a, after the way back: the page is still Italian" fr "" it
+speaks "7a, after the way back: a browser asking for English" en "" en
+signs_in "7a, after the way back" fr
+INTL=off; OIDC=0
+up $THIS && pass "7b: helm upgrade to this chart with enabled false (default it)" || { fail "7b: upgrade off"; tail -20 $WK/up.log; exit 1; }
+OFFL='{"enabled":false,"supported":["en","it"],"default":"it"}'
+until_cmd 120 5 langs_are "$OFFL" && pass "7b: Keycloak holds $OFFL" || fail "7b: Keycloak holds $(realm_langs), want $OFFL"
+speaks "7b, before the way back" fr "" en
+back "7b" "$OFFL"
+speaks "7b, after the way back: English for a browser with no usable choice" fr "" en
+speaks "7b, after the way back: English for a browser asking for Italian" it "" en
+signs_in "7b, after the way back" it
 
 echo; echo "SUMMARY fails=$FAILS keycloak=$KCVER kog=$KOGV published_chart=$PUBV"
 exit $FAILS

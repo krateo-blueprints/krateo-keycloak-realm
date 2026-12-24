@@ -5,7 +5,7 @@ name: e2e-languages
 # the published realm chart 0.31.0 with no languages, the update to this chart with no languages (the realm is identical before and after), languages on
 # (Keycloak holds exactly what was set; the sign-in page is English by default and Italian with ui_locales and with Accept-Language, read by a real headless
 # browser), defaultLocale it, displayNameKey, a language taken out and then every key taken out of the values, the refusal where the installed KeycloakRealm
-# lacks supportedLocales, and the way back to the published chart. See hack/e2e/languages.sh.
+# lacks supportedLocales, and the way back to the published chart (from a realm with the languages on and from one with them off). See hack/e2e/languages.sh.
 # No secrets: Keycloak runs in the cluster and every credential is generated inside it.
 on:
   pull_request:
@@ -44,7 +44,7 @@ jobs:
           OUT: ${{ runner.temp }}/out
           KC_CHART_VERSION: "0.17.0"
           KOG_VERSION: ${{ inputs.kog_version || '0.32.0' }}
-          OASGEN_VERSION: "1.17.0"
+          OASGEN_VERSION: "1.18.0"
         run: hack/e2e/languages.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
 
       - name: Summary (verdicts only)
