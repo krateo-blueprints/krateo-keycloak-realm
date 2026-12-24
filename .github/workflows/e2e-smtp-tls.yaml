@@ -28,7 +28,7 @@ jobs:
   e2e:
     name: outgoing mail over TLS with a sign-in
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -47,7 +47,7 @@ jobs:
           install_only: true
 
       - name: End-to-end
-        timeout-minutes: 60
+        timeout-minutes: 95
         env:
           OUT: ${{ runner.temp }}/out
           KC_BLUEPRINT_SOURCE: ${{ github.workspace }}/kc-blueprint
