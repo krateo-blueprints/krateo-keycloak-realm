@@ -488,7 +488,7 @@ events_stable() { # a new pass of the realm controller finds the realm as declar
   run_py events-held events-held
 }
 arm() { # arm LABEL ARM [back]: helm install or upgrade to the arm's values, everything Ready, Keycloak holds it
-  local label=$1 a=$2 back=${3:-} chart=${CHART:-$CHARTTGZ}
+  local label=$1 a=$2 back=${3:-} chart=${ARM_CHART:-$CHARTTGZ}
   mkvalues $a $back > $WK/vals-$label.yaml
   if hm status ea -n $NS >/dev/null 2>&1; then hm upgrade ea $chart -n $NS -f $WK/vals-$label.yaml > $WK/h-$label.log 2>&1; else hm install ea $chart -n $NS -f $WK/vals-$label.yaml > $WK/h-$label.log 2>&1; fi \
     && pass "release ea: arm $label" || { fail "release ea arm $label"; tail -20 $WK/h-$label.log; exit 1; }
@@ -497,7 +497,7 @@ arm() { # arm LABEL ARM [back]: helm install or upgrade to the arm's values, eve
 }
 
 step "arm K0: the published chart $PUBV, providers without a line about the first sign-in (what Keycloak does when no flow is named)"
-CHART=$WK/pull/krateo-keycloak-realm-$PUBV.tgz arm K0 K0
+ARM_CHART=$WK/pull/krateo-keycloak-realm-$PUBV.tgz arm K0 K0
 run_py idp-flow-K0 idp-flow
 run_py rows-K0 rows K0 b
 step "arm K: the update from the published chart to this one, adding only the line firstBrokerLoginFlowAlias: first broker login"
