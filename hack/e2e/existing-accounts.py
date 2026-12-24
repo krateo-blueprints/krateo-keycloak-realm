@@ -757,9 +757,38 @@ def row_c_prefixed(c, name):
     remember_linked(c.alias, name, c.dn(name))
 
 
+def row_d_prefixed(c):
+    """arm P: the person's name here is "<alias>-<name at the provider>". d1p: the outside name is an existing address, the prefixed name is not, so the person gets an
+    account of their own and the existing one is untouched. d2p: the prefixed name equals the address of an existing account: refused. d3p: the outside address equals
+    the name of an existing account that looks like an address: refused."""
+    addr = "%s-dname@example.com" % c.tag
+    out_mail = c.mail(c.n("d1p-other"))
+    ex_user = c.n("d1p-ex")
+    br, res, before, n0, m0 = clash_first_page(c, "d1p", ex_user, addr, addr, out_mail)
+    fact("%s d1p: the first sign-in of the person whose name at the provider is an existing address ends at" % c.label, res.brief())
+    mails1 = len(mails_for(out_mail))
+    res2 = c.settle(br, res, out_mail, addr)
+    time.sleep(1)
+    after, own = snapshot(REALM, ex_user), snapshot(REALM, c.dn(addr))
+    show("%s d1p after: existing account %s" % (c.label, ex_user), after)
+    show("%s d1p after: the person's own account %s" % (c.label, c.dn(addr)), own)
+    passfail(c.arm, "%s d1p: the person is asked to confirm their own address by mail, and one mail is sent (mails: %d)" % (c.label, mails1), res.kind == "verify-email" and mails1 == 1)
+    passfail(c.arm, "%s d1p: the person gets in (callback)" % c.label, res2.kind == "callback")
+    passfail(c.arm, "%s d1p: an account of their own, named as the prefix says (%s), with their own address" % (c.label, c.dn(addr)), bool(own) and own["email"] == out_mail.lower() and user_count(REALM) == n0 + 1)
+    passfail(c.arm, "%s d1p: the existing account is unchanged, lists no provider, and no mail went to its address (%d to %d)" % (c.label, m0, len(mails_for(addr))), bool(after) and after == before and after["links"] == [] and len(mails_for(addr)) == m0)
+    other_alias_addr = ("%s-%s%s" % (c.alias, c.tag, "-dname2@example.com")).lower()
+    x = "%s-dname2@example.com" % c.tag
+    clash(c, "d2p", "a prefixed name that is an existing address is refused", c.n("d2p-ex"), other_alias_addr, x, c.mail(c.n("d2p-out-mail")), absent=[c.dn(x)], crossed=True)
+    name = "%s-dmail3@example.com" % c.tag
+    clash(c, "d3p", "an address that is an existing name is refused", name, c.mail(c.n("d3p-ex-mail")), c.n("d3p-out"), name, absent=[c.dn(c.n("d3p-out"))], crossed=True)
+
+
 def row_d(c):
     """an outside name equal to an existing address, and an outside address equal to an existing name"""
-    if c.kind == "caps" or c.prefix:
+    if c.kind == "caps":
+        return
+    if c.prefix:
+        row_d_prefixed(c)
         return
     addr = "%s-dname@example.com" % c.tag
     clash(c, "d1", "a name that is an existing address is refused", c.n("d1-ex"), addr, addr, c.mail(c.n("d1-out-mail")), absent=[addr.lower()], crossed=True)
@@ -1469,7 +1498,7 @@ def gone():
 # Where a row applies, in words (the reason printed for a provider on which it checked nothing).
 ROW_SCOPE = {
     "a": "every provider", "b": "every provider", "c": "every provider",
-    "d": "not the provider that writes capitals, and not arm P",
+    "d": "not the provider that writes capitals",
     "e": "arm K or F, with LADDER on, not the provider that writes capitals",
     "f": "every provider but the one that writes capitals", "k": "every provider but the one that writes capitals",
     "h": "arm R or P, every provider but the one that writes capitals",

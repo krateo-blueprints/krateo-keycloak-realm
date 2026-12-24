@@ -532,7 +532,7 @@ run_py left-out-R left-out R
 step "arm P: R plus a user name mapper that gives each person the name <alias>-<name at the provider>"
 arm P P
 run_py left-out-P left-out P
-run_py rows-P rows P a b c f k p x
+run_py rows-P rows P a b c d f k p x
 # The row report of existing-accounts-cases.sh, through the same main loop (STRICT_ROWS=1, rows named): a row that applies nowhere in arm P ends with status 90 and
 # the line NOTHING RAN; a row that applies ends with status 0 and RAN n checks. The second pass makes other people (NAME_SUFFIX); its FAIL lines count like any.
 strict_py() { # strict_py LABEL WANT_STATUS WANT_LINE ROW: one named row, the status and a line of the report are checked
