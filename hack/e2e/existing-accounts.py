@@ -62,6 +62,15 @@ CHALLENGE = base64.urlsafe_b64encode(hashlib.sha256(VERIFIER.encode()).digest())
 MAIL_SEEN_BY_CONTROL = {"ok": False}
 
 
+CHECKS = {}          # (row, provider alias) -> how many PASS, FAIL and FACT lines the row printed for that provider
+CURRENT = [None]     # the (row, alias) being run
+
+
+def count_check():
+    if CURRENT[0] is not None:
+        CHECKS[CURRENT[0]] = CHECKS.get(CURRENT[0], 0) + 1
+
+
 def say(line):
     print(line, flush=True)
 
@@ -69,6 +78,7 @@ def say(line):
 def passfail(arm, label, ok):
     """R rows decide; K and F rows only print what they saw"""
     global FAILS
+    count_check()
     if arm in ("R", "P"):
         say(("PASS  " if ok else "FAIL  ") + label)
         if not ok:
@@ -78,6 +88,7 @@ def passfail(arm, label, ok):
 
 
 def fact(label, value=""):
+    count_check()
     say("FACT  %s%s" % (label, (": " + str(value)) if value != "" else ""))
 
 
@@ -555,7 +566,7 @@ def down_group(path):
 class Ctx:
     def __init__(self, arm, alias, kind):
         self.arm, self.alias, self.kind = arm, alias, kind
-        self.tag = "%s-%s" % (arm.lower(), {"oidc": "o", "saml": "s", "caps": "c"}[kind])
+        self.tag = "%s-%s%s" % (arm.lower(), {"oidc": "o", "saml": "s", "caps": "c"}[kind], E.get("NAME_SUFFIX", ""))   # NAME_SUFFIX: a second pass in the same realm makes other people
         self.label = "[%s/%s]" % (arm, kind)
         self.dec = arm in ("R", "P")                  # the arms whose rows decide (PASS or FAIL)
         self.prefix = bool(ARMS[arm].get("prefix"))   # the person's name here is "<alias>-<name at the provider>"
@@ -746,9 +757,38 @@ def row_c_prefixed(c, name):
     remember_linked(c.alias, name, c.dn(name))
 
 
+def row_d_prefixed(c):
+    """arm P: the person's name here is "<alias>-<name at the provider>". d1p: the outside name is an existing address, the prefixed name is not, so the person gets an
+    account of their own and the existing one is untouched. d2p: the prefixed name equals the address of an existing account: refused. d3p: the outside address equals
+    the name of an existing account that looks like an address: refused."""
+    addr = "%s-dname@example.com" % c.tag
+    out_mail = c.mail(c.n("d1p-other"))
+    ex_user = c.n("d1p-ex")
+    br, res, before, n0, m0 = clash_first_page(c, "d1p", ex_user, addr, addr, out_mail)
+    fact("%s d1p: the first sign-in of the person whose name at the provider is an existing address ends at" % c.label, res.brief())
+    mails1 = len(mails_for(out_mail))
+    res2 = c.settle(br, res, out_mail, addr)
+    time.sleep(1)
+    after, own = snapshot(REALM, ex_user), snapshot(REALM, c.dn(addr))
+    show("%s d1p after: existing account %s" % (c.label, ex_user), after)
+    show("%s d1p after: the person's own account %s" % (c.label, c.dn(addr)), own)
+    passfail(c.arm, "%s d1p: the person is asked to confirm their own address by mail, and one mail is sent (mails: %d)" % (c.label, mails1), res.kind == "verify-email" and mails1 == 1)
+    passfail(c.arm, "%s d1p: the person gets in (callback)" % c.label, res2.kind == "callback")
+    passfail(c.arm, "%s d1p: an account of their own, named as the prefix says (%s), with their own address" % (c.label, c.dn(addr)), bool(own) and own["email"] == out_mail.lower() and user_count(REALM) == n0 + 1)
+    passfail(c.arm, "%s d1p: the existing account is unchanged, lists no provider, and no mail went to its address (%d to %d)" % (c.label, m0, len(mails_for(addr))), bool(after) and after == before and after["links"] == [] and len(mails_for(addr)) == m0)
+    other_alias_addr = ("%s-%s%s" % (c.alias, c.tag, "-dname2@example.com")).lower()
+    x = "%s-dname2@example.com" % c.tag
+    clash(c, "d2p", "a prefixed name that is an existing address is refused", c.n("d2p-ex"), other_alias_addr, x, c.mail(c.n("d2p-out-mail")), absent=[c.dn(x)], crossed=True)
+    name = "%s-dmail3@example.com" % c.tag
+    clash(c, "d3p", "an address that is an existing name is refused", name, c.mail(c.n("d3p-ex-mail")), c.n("d3p-out"), name, absent=[c.dn(c.n("d3p-out"))], crossed=True)
+
+
 def row_d(c):
     """an outside name equal to an existing address, and an outside address equal to an existing name"""
-    if c.kind == "caps" or c.prefix:
+    if c.kind == "caps":
+        return
+    if c.prefix:
+        row_d_prefixed(c)
         return
     addr = "%s-dname@example.com" % c.tag
     clash(c, "d1", "a name that is an existing address is refused", c.n("d1-ex"), addr, addr, c.mail(c.n("d1-out-mail")), absent=[addr.lower()], crossed=True)
@@ -1057,16 +1097,73 @@ def row_p(c):
             passfail("R", "%s p: the person signs in at the account page (to try the name change)" % c.label, False)
 
 
-ROWS = {"a": row_a, "b": row_b, "c": row_c, "d": row_d, "e": row_e, "f": row_f, "h": row_h, "k": row_k, "i": row_i, "j": row_j, "p": row_p}
+def crossed_providers(first, second, name, direction):
+    """one made-up person at the outside provider signs in here for the first time through provider `first` and gets an account; then the same person signs in
+    through provider `second` with the same address: refused (HTTP 409, the event error federated_identity_account_exists), the first account unchanged and linked
+    to the first provider only, no second account, no mail, no session for the second attempt. Control: the person signs in again through the first provider."""
+    tag, em = "x-" + direction, first.mail(name)
+    up_user(name, em, "Cross", "Person", groups=[UP_GROUP_A])
+    br, res = first_signin(first.alias, name)
+    res = first.settle(br, res, em, name)
+    ex = first.dn(name)
+    snap = snapshot(REALM, ex)
+    show("%s %s after the first sign-in through %s: %s" % (first.label, tag, first.alias, ex), snap)
+    passfail("R", "%s %s: the person gets in through %s (callback) and has one account linked to it only" % (first.label, tag, first.alias),
+             res.kind == "callback" and bool(snap) and snap["links"] == [first.alias] and snap["email"] == em)
+    if not snap or snap["links"] != [first.alias]:
+        return
+    remember_linked(first.alias, name, ex)
+    e0, _ = refusal_events()
+    n0, m0, s0 = user_count(REALM), len(mails_for(em)), sessions(REALM, ex)
+    br2, res2 = first_signin(second.alias, name)
+    for _ in range(10):   # the event is written a moment after the page
+        e1, e_all = refusal_events()
+        if e1 > e0:
+            break
+        time.sleep(1)
+    after = snapshot(REALM, ex)
+    n1, m1, s1 = user_count(REALM), len(mails_for(em)), sessions(REALM, ex)
+    show("%s %s after the attempt through %s: %s" % (first.label, tag, second.alias, ex), after)
+    say("FACT  %s %s: the page's sentence (HTTP %s): %s" % (first.label, tag, res2.code, res2.page.text[:600] if res2.page else ""))
+    passfail("R", "%s %s: through %s with the same address: an error page, HTTP status 409" % (first.label, tag, second.alias), res2.kind == "error" and res2.code == 409)
+    passfail("R", "%s %s: the event error federated_identity_account_exists is recorded (%d to %d)" % (first.label, tag, e0, e1), e1 > e0)
+    passfail("R", "%s %s: the first account is unchanged" % (first.label, tag), after == snap)
+    passfail("R", "%s %s: it still lists exactly one provider, %s" % (first.label, tag, first.alias), bool(after) and after["links"] == [first.alias])
+    passfail("R", "%s %s: no second account (%d to %d; the address belongs to %s only)" % (first.label, tag, n0, n1, ex),
+             n1 == n0 and users_by_email(REALM, em) == [ex] and (second.dn(name) == ex or snapshot(REALM, second.dn(name)) is None))
+    passfail("R", "%s %s: no mail is sent (%d to %d)" % (first.label, tag, m0, m1), m1 == m0)
+    passfail("R", "%s %s: no session for the second attempt (%d to %d) and no callback" % (first.label, tag, s0, s1), s1 == s0 and res2.kind != "callback")
+    br3, res3 = first_signin(first.alias, name)
+    passfail("R", "%s %s: control: the same person signs in again through %s and gets in (callback)" % (first.label, tag, first.alias), res3.kind == "callback")
+
+
+def row_x(c):
+    """the same person through both providers (OIDC and SAML) with the same address, in both directions; arms R and P"""
+    if not c.dec or c.kind != "oidc":
+        return
+    saml = [a for a, k in PROVIDERS if k == "saml"]
+    passfail(c.arm, "%s x: a SAML provider is set up next to the OIDC one" % c.label, bool(saml))
+    if not saml:
+        return
+    s = Ctx(c.arm, saml[0], "saml")
+    crossed_providers(c, s, c.n("x-fwd"), "oidc-then-saml")
+    crossed_providers(s, c, s.n("x-rev"), "saml-then-oidc")
+
+
+ROWS = {"a": row_a, "b": row_b, "c": row_c, "d": row_d, "e": row_e, "f": row_f, "h": row_h, "k": row_k, "i": row_i, "j": row_j, "p": row_p, "x": row_x}
 
 
 def guarded(name, fn, c):
     global FAILS
+    CURRENT[0] = (name, c.alias)
+    CHECKS.setdefault(CURRENT[0], 0)
     try:
         fn(c)
     except Exception as e:  # a row that cannot run is a failure of the run, not a silent skip
         say("FAIL  %s row %s crashed: %s: %s" % (c.label, name, type(e).__name__, str(e)[:200]))
         FAILS += 1
+        CHECKS[CURRENT[0]] += 1
+    CURRENT[0] = None
 
 
 # ---- the switch (g) ------------------------------------------------------------------------------------------------------------
@@ -1398,6 +1495,48 @@ def gone():
     passfail("R", "uninstall: the realm itself is still there (the realm's deletion policy keeps it)", api("GET", "")["realm"] == REALM)
 
 
+# Where a row applies, in words (the reason printed for a provider on which it checked nothing).
+ROW_SCOPE = {
+    "a": "every provider", "b": "every provider", "c": "every provider",
+    "d": "not the provider that writes capitals",
+    "e": "arm K or F, with LADDER on, not the provider that writes capitals",
+    "f": "every provider but the one that writes capitals", "k": "every provider but the one that writes capitals",
+    "h": "arm R or P, every provider but the one that writes capitals",
+    "i": "arm K or R, the OIDC provider only, Keycloak 26.8 or later",
+    "j": "arm R, the OIDC provider only",
+    "p": "arm P, every provider but the one that writes capitals",
+    "x": "arm R or P, the OIDC provider only (it uses the SAML one too, which must be listed)",
+}
+EXIT_NOTHING_RAN = 90   # rows were named on the command line and one of them checked nothing for any provider (and no row failed)
+EXIT_FAILS_CAP = 89
+
+
+def row_report(checks, asked, providers, arm):
+    """the lines that say, per asked row and provider, what happened; and the rows that checked nothing anywhere. checks: {(row, alias): n}"""
+    lines, silent = [], []
+    for r in asked:
+        ran_any = False
+        for alias, kind in providers:
+            n = checks.get((r, alias), 0)
+            if n:
+                ran_any = True
+                lines.append("RAN %d checks: row %s for %s (arm %s, %s)" % (n, r, alias, arm, kind))
+            else:
+                lines.append("SKIPPED row %s for %s (arm %s, %s): it checked nothing here; the row applies to: %s" % (r, alias, arm, kind, ROW_SCOPE.get(r, "see the row")))
+        if not ran_any:
+            silent.append(r)
+    return lines, silent
+
+
+def exit_status(fails, silent, strict):
+    """the exit status: the number of FAIL lines (at most 89 when strict); 90 when named rows checked nothing at all and no row failed"""
+    if not strict:
+        return fails
+    if fails:
+        return min(fails, EXIT_FAILS_CAP)
+    return EXIT_NOTHING_RAN if silent else 0
+
+
 def main():
     load_state()
     cmd = sys.argv[1]
@@ -1408,6 +1547,8 @@ def main():
     elif cmd == "rows":
         arm = sys.argv[2]
         want = sys.argv[3:] or list(ROWS)
+        strict = E.get("STRICT_ROWS") == "1"                    # set by existing-accounts-cases.sh only: say what every asked row did, per provider
+        named = strict and E.get("ROWS_NAMED") == "1" and bool(sys.argv[3:])   # the rows were named by the person who ran it, not the default list
         events_on()
         say("== arm %s: trustEmail %s, provider syncMode %s, %s ==" % (arm, ARMS[arm]["trust"], ARMS[arm]["sync"], "existingAccounts: refuse" if ARMS[arm]["refuse"] else "Keycloak's own first broker login"))
         for alias, kind in PROVIDERS:
@@ -1415,6 +1556,14 @@ def main():
                 if arm == "P" and kind == "caps":
                     continue
                 guarded(r, ROWS[r], Ctx(arm, alias, kind))
+        if strict:
+            lines, silent = row_report(CHECKS, want, [(a, k) for a, k in PROVIDERS if not (arm == "P" and k == "caps")], arm)
+            for ln in lines:
+                say(ln)
+            for r in silent:
+                say("NOTHING RAN: row %s checked nothing for any provider in arm %s (applies to: %s)" % (r, arm, ROW_SCOPE.get(r, "see the row")))
+            say("SUMMARY fails=%d" % FAILS)
+            return exit_status(FAILS, silent if named else [], True)
     elif cmd == "idp-flow":
         fact("realm's own first broker login flow", api("GET", "").get("firstBrokerLoginFlow"))
         fact("the first sign-in flow each provider names (Keycloak's own when none)", {k: v.get("firstBrokerLoginFlowAlias") for k, v in sorted(idps().items())})

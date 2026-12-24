@@ -24,9 +24,13 @@
 #   - REALM saves the event type IDENTITY_PROVIDER_FIRST_LOGIN_ERROR (realm.events.types of the release; the script writes no setting, it checks that Keycloak
 #     holds it, or the types listed in EVENT_TYPES, comma separated) so that the refusal can be checked by the event error federated_identity_account_exists as
 #     well as by the HTTP status 409.
-#   - ROWS: the rows to run: a (a new person), b (the same address), c (the same name, capitals), d (a name that is an address and the reverse), f (changed
+#   - ROWS: the rows to run: a (a new person), b (the same address), c (the same name, capitals), d (a name that is an address and the reverse; arm P: the prefixed name against an address, and the reverse), f (changed
 #     name, address and groups), h (the way out: the old account deleted), j (five refusals do not lock the existing account), p (arm P: the alias in the name),
-#     i (adding a provider on the account page; arm K or R). Default: a b c d.
+#     i (adding a provider on the account page; arm K or R), x (arm R or P: the same person signs in through the OIDC and then the SAML provider with the same
+#     address, and the other way round; needs one provider of each kind in PROVIDERS). Default: a b c d.
+# What it says about the rows: at the end, one line per asked row and provider, "RAN n checks: row ..." or "SKIPPED row ... for <provider>: it checked nothing
+# here; the row applies to: ...". The exit status is the number of FAIL lines (at most 89). If you named the rows yourself (ROWS=...) and one of them checked nothing
+# for any provider, and no row failed, the exit status is 90 (the line NOTHING RAN names the row): the platform or the arm does not offer what the row needs.
 set -u
 KC_URL=${KC_URL:-https://keycloak.example.com}
 REALM=${REALM:-platform}
@@ -47,6 +51,7 @@ GROUP_A=${GROUP_A:-alpha}
 UP_GROUP_A=${UP_GROUP_A:-team-a}
 MAIL=${MAIL:-}
 ARM=${ARM:-R}
+[ -n "${ROWS:-}" ] && ROWS_NAMED=1 || ROWS_NAMED=0   # rows named by the person who runs this, or the default list
 ROWS=${ROWS:-a b c d}
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -67,4 +72,4 @@ tok=$("${CURL[@]}" "$ADMIN_URL/realms/$ADMIN_REALM/protocol/openid-connect/token
 [ -n "$tok" ] || { echo "FAIL  the admin client gets no token"; exit 1; }
 env KC_URL="$KC_URL" REALM="$REALM" UP_URL="$UP_URL" UP_REALM="$UP_REALM" CA_FILE="$CA_FILE" ADMIN_URL="$ADMIN_URL" UP_ADMIN_URL="$UP_ADMIN_URL" ADMIN_REALM="$ADMIN_REALM" \
   BOOT_ID_FILE="$ADMIN_ID_FILE" BOOT_SECRET_FILE="$ADMIN_SECRET_FILE" PROVIDERS="$PROVIDERS" CLIENT="$CLIENT" CALLBACK="$CALLBACK" GROUP_A="$GROUP_A" UP_GROUP_A="$UP_GROUP_A" \
-  MAIL="$MAIL" STATE="$WK" LADDER="${LADDER:-1}" python3 -I -u "$HERE/existing-accounts.py" rows "$ARM" $ROWS
+  MAIL="$MAIL" STATE="$WK" LADDER="${LADDER:-1}" STRICT_ROWS=1 ROWS_NAMED="$ROWS_NAMED" python3 -I -u "$HERE/existing-accounts.py" rows "$ARM" $ROWS
