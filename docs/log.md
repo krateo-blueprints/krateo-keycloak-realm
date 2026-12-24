@@ -11,13 +11,27 @@ timestamp: 2026-11-11T00:00:00Z
 
 ## Unreleased
 
-**Breaking.** Every outside provider says what its first sign-in does. A provider of `identityProviders[]` now sets `existingAccounts: refuse` or `firstBrokerLoginFlowAlias` (a flow of your own choosing; Keycloak's own is `first broker login`). With neither, the render stops with a sentence that names both. Both together are refused, as before. No new key. A release with a provider that sets neither stops at render. The line `firstBrokerLoginFlowAlias: first broker login` keeps what the release does today: a provider that names none uses the realm's first broker login flow, which is Keycloak's own `first broker login` unless the realm was changed, and the line names that flow. `hack/e2e/existing-accounts.sh` updates from the published chart to this one with only that line added and compares the answers.
+### Breaking: Every outside provider says what its first sign-in does
 
-**`eventsReaderClient`: the client of identity-lifecycle's identity provider events reader.** **What.** `eventsReaderClient` (`enabled` false by default, `clientId` `identity-lifecycle-events`, `secret` `identity-lifecycle-events-idp` / `clientSecret`, `roleClientId` `realm-management`, `roles` `view-events` and `view-users`, `extraDefaultClientScopes` `[kc-admin-api]`), built by the same template as `identityLifecycle`'s and `groupsClient`'s. The reader (`identity-lifecycle events`) writes the realm's stored user events as audit records. With the key on the render is refused unless `realm.events.enabled` is true and `realm.events.types` holds every type the reader writes a record for (the default list does). The default list of stored event types grows by the four failures of a sign-in through an outside provider (`IDENTITY_PROVIDER_LOGIN_ERROR`, `_FIRST_LOGIN_ERROR`, `_POST_LOGIN_ERROR`, `_RESPONSE_ERROR`): failures only, the only event of a refused attempt. It also stores the account-linking types (`FEDERATED_IDENTITY_LINK`, `FEDERATED_IDENTITY_LINK_ERROR`, `FEDERATED_IDENTITY_OVERRIDE_LINK`, `REMOVE_FEDERATED_IDENTITY`: a few events when a person links or unlinks an outside provider), ahead of the reader version that records them; the render check of `eventsReaderClient` requires only what the released reader records. With it off the render is unchanged (byte for byte against the merge base). **Why view-users.** The reader names a person by looking the account up by id; Keycloak's `GET /users/{id}` needs `view-users` or `manage-users` (`query-users` alone is refused). Both roles are required by the render. **Needs.** keycloak-config-kog >= 0.8.0 (>= 0.26.0 for the scope). Gate: `hack/check-events-reader-client.py`.
+A provider of `identityProviders[]` now sets `existingAccounts: refuse` or `firstBrokerLoginFlowAlias` (a flow of your own choosing; Keycloak's own is `first broker login`). With neither, the render stops with a sentence that names both. Both together are refused, as before. No new key.
 
-**`realm.internationalization` and `graphics.displayNameKey`: sign-in pages and mails in more than one language.** **What.** `realm.internationalization` (`enabled`, `supportedLocales`, `defaultLocale`) renders `internationalizationEnabled`, `supportedLocales` and `defaultLocale` into the KeycloakRealm, each only when set; unset renders what it did (`hack/check-internationalization.py` compares byte for byte with the merge base). `oidcConfig.graphics.displayNameKey` and the same key of a listed public client's `oidcConfig.graphics` reach the OIDCConfig only when set. **Checks.** `enabled: true` without a locale, a `defaultLocale` that is not in the list, a locale listed twice and a malformed code each fail the render with a plain sentence. `supportedLocales` is refused where the installed KeycloakRealm CRD lacks it, `displayNameKey` where the OIDCConfig CRD lacks it (an older CRD would drop them silently). The keycloak-config-kog release that declares `supportedLocales` is written in one place, `kr.kogSupportedLocalesFloor`. **Needs.** A keycloak-config-kog whose KeycloakRealm declares `supportedLocales` (set at release); the texts of a second language come from the Keycloak theme, not from this chart.
+**Breaking.** A release with a provider that sets neither stops at render. The line `firstBrokerLoginFlowAlias: first broker login` keeps what the release does today: a provider that names none uses the realm's first broker login flow, which is Keycloak's own `first broker login` unless the realm was changed, and the line names that flow. `hack/e2e/existing-accounts.sh` updates from the published chart to this one with only that line added and compares the answers.
 
-## Unreleased — `identityProviders[].existingAccounts`: a first sign-in never links to an existing account
+### `eventsReaderClient`: the client of identity-lifecycle's identity provider events reader
+
+`eventsReaderClient` (`enabled` false by default, `clientId` `identity-lifecycle-events`, `secret` `identity-lifecycle-events-idp` / `clientSecret`, `roleClientId` `realm-management`, `roles` `view-events` and `view-users`, `extraDefaultClientScopes` `[kc-admin-api]`), built by the same template as `identityLifecycle`'s and `groupsClient`'s. The reader (`identity-lifecycle events`) writes the realm's stored user events as audit records. With the key on the render is refused unless `realm.events.enabled` is true and `realm.events.types` holds every type the reader writes a record for (the default list does). The default list of stored event types grows by the four failures of a sign-in through an outside provider (`IDENTITY_PROVIDER_LOGIN_ERROR`, `_FIRST_LOGIN_ERROR`, `_POST_LOGIN_ERROR`, `_RESPONSE_ERROR`): failures only, the only event of a refused attempt. It also stores the account-linking types (`FEDERATED_IDENTITY_LINK`, `FEDERATED_IDENTITY_LINK_ERROR`, `FEDERATED_IDENTITY_OVERRIDE_LINK`, `REMOVE_FEDERATED_IDENTITY`: a few events when a person links or unlinks an outside provider), ahead of the reader version that records them; the render check of `eventsReaderClient` requires only what the released reader records. With it off the render is unchanged (byte for byte against the merge base).
+
+**Why view-users.** The reader names a person by looking the account up by id; Keycloak's `GET /users/{id}` needs `view-users` or `manage-users` (`query-users` alone is refused). Both roles are required by the render.
+
+**Needs.** keycloak-config-kog >= 0.8.0 (>= 0.26.0 for the scope). Gate: `hack/check-events-reader-client.py`.
+
+### `realm.internationalization` and `graphics.displayNameKey`: sign-in pages and mails in more than one language
+
+`realm.internationalization` (`enabled`, `supportedLocales`, `defaultLocale`) renders `internationalizationEnabled`, `supportedLocales` and `defaultLocale` into the KeycloakRealm, each only when set; unset renders what it did (`hack/check-internationalization.py` compares byte for byte with the merge base). `oidcConfig.graphics.displayNameKey` and the same key of a listed public client's `oidcConfig.graphics` reach the OIDCConfig only when set.
+**Checks.** `enabled: true` without a locale, a `defaultLocale` that is not in the list, a locale listed twice and a malformed code each fail the render with a plain sentence. `supportedLocales` is refused where the installed KeycloakRealm CRD lacks it, `displayNameKey` where the OIDCConfig CRD lacks it (an older CRD would drop them silently). The keycloak-config-kog release that declares `supportedLocales` is written in one place, `kr.kogSupportedLocalesFloor`.
+**Needs.** A keycloak-config-kog whose KeycloakRealm declares `supportedLocales` (set at release); the texts of a second language come from the Keycloak theme, not from this chart.
+
+## 2026-12-23 — 0.31.0: `identityProviders[].existingAccounts`: a first sign-in never links to an existing account
 
 **What.** New optional key per provider, the only value `refuse` (unset renders exactly what it did, `hack/check-existing-accounts.py` compares byte for byte with the merge base). The chart renders one first sign-in flow of its own, `first-sign-in-new-account`, once for every provider that sets it: `idp-create-user-if-unique` (REQUIRED, the only step; name, address and the other details come from the provider). With that step REQUIRED, Keycloak answers a name or an address that belongs to an existing account with an error page and creates and links nothing. The flow has no step that confirms, verifies or links. The provider names it in `firstBrokerLoginFlowAlias`; the two keys together are refused, and so is an alias another flow of the chart already has.
 
@@ -27,7 +41,7 @@ timestamp: 2026-11-11T00:00:00Z
 
 **Upgrading.** Switching the key on points the provider at the new flow once it exists (Keycloak refuses a flow that is not there); people already linked sign in as before. Switching it off removes the flow after the provider stops naming it.
 
-## Unreleased — `accountLinking.selfService` and a render check for the alias prefix
+## 2026-12-23 — 0.31.0: `accountLinking.selfService` and a render check for the alias prefix
 
 **What.** New realm-wide key `accountLinking.selfService` (null renders nothing; false disables Keycloak's required action `idp_link`, so a signed-in person cannot add a provider to their own account; true enables it). One orphaned `KeycloakRequiredAction` with Keycloak's own name and priority. The render also refuses a provider whose alias plus a hyphen begins another provider's alias, and a `users[]` name that begins with such an alias and a hyphen, but only where a provider uses `${ALIAS}` in a user name mapper (the documented way to give people a local name that carries the provider's alias).
 
@@ -37,7 +51,7 @@ timestamp: 2026-11-11T00:00:00Z
 
 The new leg `required groups` runs authn's list of groups that must prove a second factor against this chart's levels (`secondFactor.enabled` stays false), with the rows of a member with and without a code app, a group below a listed one, two listed groups, the way back, the wrong order (list on, `secondFactor.oidcConfig` off: 403 `SignInMethodNotAllowed`), the clients that do not go through authn, and security keys on and off again (docs/second-factor.md). `hack/second-factor-count.sql` counts, as numbers only, who in a group could give a second factor today; proven in the same leg.
 
-## Unreleased — `secondFactor`: a code or a security key at every sign-in for the members of the given groups, in three switches
+## 2026-12-23 — 0.30.0: `secondFactor`: a code or a security key at every sign-in for the members of the given groups, in three switches
 
 **Why.** Some people (for example the administrators) must give a second factor at every sign-in, in every way in, with the proof visible in the token (`amr`).
 
@@ -52,17 +66,17 @@ The new leg `required groups` runs authn's list of groups that must prove a seco
 A read-only query for Keycloak's database, numbers only: administration roles on a named group, on groups, on people, on programs and in the default role, whether fine-grained admin
 permissions are on, and the number of people in `master`. The chart gives such roles to programs only, and nothing compares the roles of groups and people with a declaration. Proven in `e2e-admin-api-scope`, with each kind given by hand as the control.
 
-## Unreleased — `parentClient.baseUrl`: a way back to the portal from Keycloak's pages
+## 2026-12-23 — 0.30.0: `parentClient.baseUrl`: a way back to the portal from Keycloak's pages
 
 New value, empty by default (nothing rendered). With the portal's address in it, Keycloak's error and information pages link back to it, while Keycloak still knows which client the person came from (not once the sign-in's cookies are gone).
 
-## Unreleased — people from an identity provider reach level 2
+## 2026-12-23 — 0.29.0: people from an identity provider reach level 2
 
 **What.** With `stepUpLadder.realmFlow`, every `identityProviders[]` entry gets `postBrokerLoginFlowAlias: <realmFlowAlias>-after-provider`, and that flow is rendered: the sign-in at the provider
 counts as level 1, and level 2 is code or key, or the set-up of a code app. Before, a person without a password in the realm was shown a password form for a critical action and could not go on.
 **Changes an existing realm** that has both `realmFlow` and a provider: one flow with its steps is new, and each provider gets the one field. Needs no new value. Proven with keycloak-upstream-realm's `e2e-brokered-signin`.
 
-## Unreleased — `realm.bruteForce.preset`: one named set of brute-force values
+## 2026-12-23 — 0.28.0: `realm.bruteForce.preset`: one named set of brute-force values
 
 **What.** `realm.bruteForce.preset` (`""` by default, enum `""` and `standard`) expands to `enabled: true`, `failureFactor: 10`, `waitIncrementSeconds: 300`,
 `maxFailureWaitSeconds: 900`, `permanentLockout: false` in `kr.realmSecurity`. Keys set explicitly override the preset; an explicit `enabled: false` wins and
@@ -77,7 +91,7 @@ in with, which fail more often than people; a paused account cannot sign in even
 declaration would disappear; `lookup` returns nothing under `helm template` and GitOps renderers, so those would apply the preset to existing installations. A value set
 by the installer for new installations is visible and stays on upgrade. Changing the default itself belongs to a major release marked as breaking.
 
-## Unreleased — `realm.editUsernameAllowed`: whether users may change their own username
+## 2026-12-22 — 0.27.0: `realm.editUsernameAllowed`: whether users may change their own username
 
 **What.** `realm.editUsernameAllowed` (default unset) renders `KeycloakRealm.spec.editUsernameAllowed`, Keycloak's "Edit username" setting: unset renders
 nothing, `false` and `true` are declarations that are put back at the next poll if changed in the console. **The default render does not change.** The
@@ -86,14 +100,14 @@ if the field is not declared (an older CRD would prune it silently); `helm templ
 unset, false and true and the refusal against fake CRDs; the step T6 of `e2e-fresh-full-path` proves them against a real Keycloak (unset leaves a value set
 in the console alone across an update, false and true arrive) and the refusal against the live CRD without the field.
 
-## Unreleased — `realm.accountTheme`
+## 2026-12-22 — 0.27.0: `realm.accountTheme`
 
 **What.** A string value, `""` by default, rendered into the KeycloakRealm as `spec.accountTheme` only when non-empty (same as `loginTheme` and
 `emailTheme`), so Keycloak keeps its own value otherwise. The field exists only in keycloak-config-kog >= 0.28.0; an older CRD would prune it silently, so the render looks the installed CRD up and fails, naming the
 key and the fix. `helm template` cannot look anything up and renders it. The default render is unchanged. `hack/check-realm-themes.py` (lint) proves
 the default, the set value, the refusal where the CRD lacks the field, and that a CRD declaring it passes.
 
-## Unreleased — `users[].generatedPassword`: a password made in the cluster for an account a program signs in with
+## 2026-12-22 — 0.26.0: `users[].generatedPassword`: a password made in the cluster for an account a program signs in with
 
 **Why.** `users[]` renders no credentials (a person sets a password by mail), but a program's account (a monitoring check that signs in through the browser pages and only reads) has no mailbox and no person.
 
@@ -105,7 +119,7 @@ the default, the set value, the refusal where the CRD lacks the field, and that 
 
 **Not changed, and why.** The expired-password required action cannot be cleared by this chart (the KOG treats `requiredActions` as create-only), and the KOG re-sends the current Secret value on every update of the `KeycloakUser` (`applyOn` has only `always` and `create`): both are documented, and a KOG option that sends a credential only when its Secret changed would remove the second.
 
-## Unreleased — `stepUpLadder.realmFlow`: the realm's sign-in flow records levels
+## 2026-12-22 — 0.25.0: `stepUpLadder.realmFlow`: the realm's sign-in flow records levels
 
 **Why.** Keycloak asks for the existing factor before a factor is added or removed when the sign-in flow records levels. With levels in the realm's own flow too, it does so whichever client the person came through.
 
@@ -113,7 +127,7 @@ the default, the set value, the refusal where the CRD lacks the field, and that 
 
 **Upgrading.** Off, the render is byte-identical to the previous release (`hack/check-realm-flow.py`). On needs a keycloak-config-kog that serves `KeycloakRealmFlowBinding` with `spec.waitFor`.
 
-## Unreleased — `resetCredentials`: the "Forgot password?" mail sets a new password only
+## 2026-12-22 — 0.24.0: `resetCredentials`: the "Forgot password?" mail sets a new password only
 
 **Why.** Keycloak's standard "Forgot password?" flow (the built-in flow `reset credentials`) lets the emailed link also reset or add a code app (the step `Reset OTP`) and sign the person in. Some installations want the mail to do one thing: set a new password, after which the person signs in with it and with their existing code app. Measured on Keycloak 26.8.3 (`hack/e2e/reset-password.sh`).
 
@@ -131,7 +145,7 @@ Each is one `KeycloakAuthenticationExecution` that ADOPTS the existing built-in 
 
 **Proof.** `hack/e2e/reset-password.sh` (workflow `e2e-reset-password`), real Chromium and real mails on Keycloak 26.8.3.
 
-## Unreleased — `groupsClient`: the client of identity-lifecycle's groups service; a correction about mappers and missing groups
+## 2026-12-22 — 0.23.0: `groupsClient`: the client of identity-lifecycle's groups service; a correction about mappers and missing groups
 
 **Why.** identity-lifecycle's groups service (the portal's group management) calls Keycloak's admin API with a client of its own, which this chart should declare like identity-lifecycle's.
 
@@ -143,7 +157,7 @@ Each is one `KeycloakAuthenticationExecution` that ADOPTS the existing built-in 
 
 **Checks.** `hack/check-groups-client.py` (defaults, shape, both clients together, refusals, closed schema with bounds) in lint; an arm of `hack/e2e/admin-api-scope.sh` that uses the client's own token.
 
-## Unreleased — `realm.smtp.credentialsSecret.externalSecret`: an optional ExternalSecret for the SMTP Secret
+## 2026-12-21 — 0.22.0: `realm.smtp.credentialsSecret.externalSecret`: an optional ExternalSecret for the SMTP Secret
 
 **Why.** `realm.smtp.credentialsSecret` names a Secret somebody had to create by hand before the first install.
 
@@ -153,7 +167,7 @@ Each is one `KeycloakAuthenticationExecution` that ADOPTS the existing built-in 
 
 **Checks.** `hack/check-smtp-external-secret.py` (renders, refusals, schema bounds) in lint; an arm of `hack/e2e/stepup-ladder.sh` (ESO 2.15.0, kubernetes provider): from nothing the Secret appears with the right keys and the realm is Ready; a hand-made Secret with other values is taken over (same UID, new values, owner reference set, realm still Ready).
 
-## Unreleased — `realm.smtp.token.scope` has no default (was a Microsoft URL)
+## 2026-12-21 — 0.22.0: `realm.smtp.token.scope` has no default (was a Microsoft URL)
 
 **Why.** The default `https://outlook.office365.com/.default` was one mail provider's scope in a provider-neutral chart; any other provider's token mode would silently send Microsoft's scope.
 
