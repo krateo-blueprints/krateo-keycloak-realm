@@ -379,10 +379,10 @@ signs_in() { # signs_in LABEL ACCEPT: the browser fills the form; the verdict is
   o=$(bsi signin "$2" lang-person $WK/person.pw 2>$WK/page.err); r=$(printf '%s\n' "$o" | sed -n 's/^RESULT=//p')
   if [ "$r" = callback ]; then pass "$1: a person signs in with the password and the browser is sent back to the client with a code"
   else fail "$1: the sign-in ended as '$r': $(printf '%s\n' "$o" | grep -E '^(URL|TITLE|ERROR)=' | tr '\n' ' ' | cut -c1-500) $(tail -2 $WK/page.err | tr '\n' ' ' | cut -c1-200)"; fi
-  # Independent of the browser: Keycloak stored a LOGIN for this person after the start, and no LOGIN_ERROR.
+  # Independent of the browser: Keycloak stored one LOGIN for this person after the start, and no LOGIN_ERROR.
   local ev; ev=$(api GET "/events?user=$(api GET '/users?username=lang-person&exact=true' | jq -r '.[0].id')&max=100" | jq -c --argjson t "$since" '[.[] | select(.time >= $t) | .type] | {login: (map(select(. == "LOGIN")) | length), error: (map(select(. == "LOGIN_ERROR")) | length)}')
   echo "FACT  $1: Keycloak's stored events for the person since the sign-in began: $ev"
-  printf '%s' "$ev" | jq -e '.login >= 1 and .error == 0' >/dev/null && pass "$1: Keycloak stored a LOGIN for the person and no LOGIN_ERROR" || fail "$1: Keycloak did not store exactly a LOGIN for the person ($ev)"
+  printf '%s' "$ev" | jq -e '.login == 1 and .error == 0' >/dev/null && pass "$1: Keycloak stored exactly one LOGIN for the person and no LOGIN_ERROR" || fail "$1: Keycloak did not store exactly one LOGIN and no LOGIN_ERROR for the person ($ev)"
 }
 realm_is() { [ "$(api GET "" | jq -c "$1")" = "$2" ]; }  # realm_is JQ-EXPRESSION EXPECTED-JSON, on Keycloak's own representation
 realm_langs() { api GET "" | jq -c '{enabled: .internationalizationEnabled, supported: ((.supportedLocales // []) | sort), default: (.defaultLocale // "")}'; }
