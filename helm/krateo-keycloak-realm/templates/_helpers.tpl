@@ -1740,14 +1740,14 @@ spec:
   builtIn: false
 {{- end -}}
 
-{{- /* waitFor on a sub-flow: without the field the API server would drop it silently and the sub-flow would be on while it is half-built. One lookup for every setting that needs it. Args: v, key (the setting), why (what could happen), tail (more advice, may be empty). */ -}}
+{{- /* waitFor on a sub-flow: without the field the API server would drop it silently and the sub-flow would be on while it is half-built. One lookup for every setting that needs it. Args: v, key (the setting), why (what could happen). */ -}}
 {{- define "kr.checkExecutionWaitFor" -}}
 {{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakauthenticationexecutions.%s" .v.resourceGroup) -}}
 {{- if $crd -}}
 {{- range $ver := $crd.spec.versions -}}
 {{- if and $ver.served (eq $ver.name "v1") -}}
 {{- if not (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" (dict) $ver) "waitFor") -}}
-{{- fail (printf "%s: the cluster's KeycloakAuthenticationExecution CRD has no `waitFor` field, so %s. Install keycloak-config-kog >= 0.31.0 first%s" $.key $.why $.tail) -}}
+{{- fail (printf "%s: the cluster's KeycloakAuthenticationExecution CRD has no `waitFor` field, so %s. Install keycloak-config-kog >= 0.31.0 first" $.key $.why) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -1774,7 +1774,7 @@ spec:
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- include "kr.checkExecutionWaitFor" (dict "v" $v "key" "stepUpLadder.realmFlow" "why" "a sub-flow of the levels could be on while it is half-built" "tail" "") -}}
+{{- include "kr.checkExecutionWaitFor" (dict "v" $v "key" "stepUpLadder.realmFlow" "why" "a sub-flow of the levels could be on while it is half-built") -}}
 {{- if $s.realmFlowSecurityKeys -}}
 {{- /* Clients bound to the old step-up flow by another chart (a binding object that this release does not own) keep that flow, which does not accept a key. */ -}}
 {{- $own := dict -}}
@@ -1911,7 +1911,7 @@ delete this define and its include in kr.checkSecondFactor to lift the refusal. 
 {{- end -}}
 {{- end -}}
 {{- if $sf.enabled -}}
-{{- include "kr.checkExecutionWaitFor" (dict "v" $v "key" "secondFactor.enabled" "why" "the members of the groups could be refused while the block is being written" "tail" " (secondFactor.amr and secondFactor.oidcConfig do not need it)") -}}
+{{- include "kr.checkExecutionWaitFor" (dict "v" $v "key" "secondFactor.enabled" "why" "the members of the groups could be refused while the block is being written") -}}
 {{- if not (and $sf.amr.enabled $sf.oidcConfig.enabled) -}}{{- fail "secondFactor.enabled needs secondFactor.amr.enabled and secondFactor.oidcConfig.enabled first (roll them one after the other: references, then the block authn reads, then the second factor itself)" -}}{{- end -}}
 {{- if not $sf.groups -}}{{- fail "secondFactor.enabled needs secondFactor.groups: the names of the groups (declared in groups[]) whose members give a second factor at every sign-in" -}}{{- end -}}
 {{- if not (and (kindIs "bool" $v.resetCredentials.disableOtpReset) $v.resetCredentials.disableOtpReset (kindIs "bool" $v.resetCredentials.forceLogin) $v.resetCredentials.forceLogin) -}}
