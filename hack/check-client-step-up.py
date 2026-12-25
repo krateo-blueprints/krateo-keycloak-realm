@@ -106,6 +106,12 @@ try:
                 # with the realm's flow on, the ladder's own flows are the subject of check-realm-flow and check-second-factor; what this check proves here is that the clients are rendered as before
                 same = lambda t: [x for x in t.split("\n---\n") if "\nkind: KeycloakClient\n" in x]
                 ok(same(a.stdout) == same(b.stdout), f"default ({label}): the clients render differently from the merge base")
+                # control: one changed line in a client document must turn this comparison red
+                docs_b = b.stdout.split("\n---\n"); k = next((i for i, x in enumerate(docs_b) if "\nkind: KeycloakClient\n" in x), None)
+                if k is None: errors.append(f"default ({label}): control: no client document to change")
+                else:
+                    docs_b[k] += "\n# control"
+                    ok(same(a.stdout) != same("\n---\n".join(docs_b)), f"default ({label}): control: a changed client document did not turn the comparison red")
             else:
                 ok(a.stdout == b.stdout, f"default ({label}): the render differs from the merge base")
             print(f"default ({label}): {'byte-identical' if a.stdout == b.stdout else 'DIFFERENT'} to the merge base ({len(b.stdout)} bytes)")
