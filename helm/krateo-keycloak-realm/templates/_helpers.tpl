@@ -1560,12 +1560,16 @@ a step cannot be turned into a sub-flow in place). Every client binding of the l
 {{- end -}}
 
 {{- /* Level 2: "code or key", with the set-up of a code app when the person has neither. A CONDITIONAL "have" sub-flow (a factor is configured: code OR key) and a CONDITIONAL "setup" sub-flow that runs only when "have" did not.
-Args: flow (parent flow alias), t (name prefix). Returns a JSON list of steps. */ -}}
+Args: flow (parent flow alias), t (name prefix), age, given (optional: the alias of the sub-flow of the second factor block in which the code or key is asked at level 1; see below). Returns a JSON list of steps.
+With "given", a person who gives the code or key in the same sign-in is asked for it once. A CONDITIONAL sub-flow "given" comes FIRST (priority 15, before "have" at 20) and lets level 2 pass on the proof that the block's sub-flow succeeded; "have" runs only when that sub-flow did not succeed (its condition looks at "given", and Keycloak counts a flow that is missing, disabled or not successful as not executed, so while "given" is being written "have" asks as before), and "setup" only when no code or key was used in the sign-in. */ -}}
 {{- define "kr.lvHaveSetup" -}}
 {{- $f := .flow -}}{{- $t := .t -}}{{- $have := printf "%s-have" $f -}}{{- $setup := printf "%s-setup" $f -}}
 {{- $s := list -}}
 {{- $s = append $s (dict "n" (printf "%s-have" $t) "flow" $f "sub" $have "req" "CONDITIONAL" "prio" 20) -}}
 {{- $s = append $s (dict "n" (printf "%s-have-conf" $t) "flow" $have "provider" "conditional-user-configured" "req" "REQUIRED" "prio" 10) -}}
+{{- if .given -}}
+{{- $s = append $s (dict "n" (printf "%s-have-nb" $t) "flow" $have "provider" "conditional-sub-flow-executed" "req" "REQUIRED" "prio" 15 "del" true "config" (dict "flow_to_check" (printf "%s-given" $f) "check_result" "not-executed")) -}}
+{{- end -}}
 {{- $otp := dict "n" (printf "%s-have-otp" $t) "flow" $have "provider" "auth-otp-form" "req" "ALTERNATIVE" "prio" 20 -}}
 {{- $key := dict "n" (printf "%s-have-key" $t) "flow" $have "provider" "webauthn-authenticator" "req" "ALTERNATIVE" "prio" 30 -}}
 {{- if .age -}}
@@ -1576,6 +1580,10 @@ Args: flow (parent flow alias), t (name prefix). Returns a JSON list of steps. *
 {{- $s = append $s $key -}}
 {{- $s = append $s (dict "n" (printf "%s-setup" $t) "flow" $f "sub" $setup "req" "CONDITIONAL" "prio" 30) -}}
 {{- $s = append $s (dict "n" (printf "%s-setup-not" $t) "flow" $setup "provider" "conditional-sub-flow-executed" "req" "REQUIRED" "prio" 10 "config" (dict "flow_to_check" $have "check_result" "not-executed")) -}}
+{{- if .given -}}
+{{- /* no code or key was used in this sign-in; the two conditions of this flow are of two kinds */ -}}
+{{- $s = append $s (dict "n" (printf "%s-setup-nb" $t) "flow" $setup "provider" "conditional-credential" "req" "REQUIRED" "prio" 15 "del" true "config" (dict "credentials" "otp##webauthn" "included" "false")) -}}
+{{- end -}}
 {{- /* what "setup" asks: one REQUIRED sub-flow with two alternatives, the key first and then a sub-flow with the code form (its set-up is offered to a person with neither); the step "-setup-otp" of earlier releases stays in the render as DISABLED so that an upgrade switches it off */ -}}
 {{- $pick := printf "%s-pick" $setup -}}{{- $pickotp := printf "%s-pick-otp" $setup -}}
 {{- $skey := dict "n" (printf "%s-setup-pick-key" $t) "flow" $pick "provider" "webauthn-authenticator" "req" "ALTERNATIVE" "prio" 10 -}}
@@ -1590,6 +1598,14 @@ Args: flow (parent flow alias), t (name prefix). Returns a JSON list of steps. *
 {{- $s = append $s $skey -}}
 {{- $s = append $s $psub -}}
 {{- $s = append $s $sotp -}}
+{{- if .given -}}
+{{- $gf := printf "%s-given" $f -}}
+{{- $g := list -}}
+{{- $g = append $g (dict "n" (printf "%s-given-done" $t) "flow" $gf "provider" "conditional-sub-flow-executed" "req" "REQUIRED" "prio" 10 "del" true "config" (dict "flow_to_check" .given "check_result" "executed")) -}}
+{{- $g = append $g (dict "n" (printf "%s-given-pass" $t) "flow" $gf "provider" "allow-access-authenticator" "req" "REQUIRED" "prio" 20 "del" true) -}}
+{{- $s = append $s (dict "n" (printf "%s-given" $t) "flow" $f "sub" $gf "req" "CONDITIONAL" "prio" 15 "del" true "waitFor" (include "kr.lvWaitFor" (dict "steps" $g) | fromJson)) -}}
+{{- $s = concat $s $g -}}
+{{- end -}}
 {{- $s | toJson -}}
 {{- end -}}
 
@@ -1624,7 +1640,7 @@ Args: flow (alias), t (name prefix), ordinary (bool). Returns a JSON list of ste
 {{- end -}}
 {{- $s = append $s (dict "n" (printf "%s-loa2" $t) "flow" (printf "%s-forms" $F) "sub" (printf "%s-loa2" $F) "req" "CONDITIONAL" "prio" 20) -}}
 {{- $s = append $s (dict "n" (printf "%s-loa2-cond" $t) "flow" (printf "%s-loa2" $F) "provider" "conditional-level-of-authentication" "req" "REQUIRED" "prio" 10 "config" (dict "loa-condition-level" "2" "loa-max-age" "0")) -}}
-{{- $s = concat $s (include "kr.lvHaveSetup" (dict "flow" (printf "%s-loa2" $F) "t" (printf "%s-l2" $t) "age" $age) | fromJsonArray) -}}
+{{- $s = concat $s (include "kr.lvHaveSetup" (dict "flow" (printf "%s-loa2" $F) "t" (printf "%s-l2" $t) "age" $age "given" (ternary (printf "%s-loa1-block-have" $F) "" (default false $sf.block))) | fromJsonArray) -}}
 {{- $s | toJson -}}
 {{- end -}}
 
@@ -1648,7 +1664,7 @@ Args: flow (alias), t (name prefix), ordinary (bool). Returns a JSON list of ste
 
 {{- /* The flow Keycloak runs after EVERY sign-in through an identity provider (postBrokerLoginFlowAlias of each provider, with realmFlow). Such a sign-in passes by the forms of the ladder, so without it no level is
 recorded: a request for level 2 would start at level 1, a password this person does not have here. The sign-in at the provider counts as level 1; when the client asked for level 2 the same "code or key, or set up a code app" follows.
-Args: flow, t, age (the references of secondFactor.amr; 0 = none), atLevel1 (more steps inside level 1, after its own; secondfactor.yaml).
+Args: flow, t, age (the references of secondFactor.amr; 0 = none), given (optional: the alias of the sub-flow of the block, see kr.lvHaveSetup), atLevel1 (more steps inside level 1, after its own; secondfactor.yaml).
 The first step always lets the person through: a flow of conditional steps alone ends in an error when none of them applies. */ -}}
 {{- define "kr.lvAfterProviderAlias" -}}{{- $v := include "kr.values" . | fromYaml -}}{{ printf "%s-after-provider" $v.stepUpLadder.realmFlowAlias }}{{- end -}}
 {{- define "kr.lvAfterProvider" -}}
@@ -1660,7 +1676,7 @@ The first step always lets the person through: a flow of conditional steps alone
 {{- range .atLevel1 -}}{{- $s = append $s . -}}{{- end -}}
 {{- $s = append $s (dict "n" (printf "%s-loa2" $t) "flow" $F "sub" (printf "%s-loa2" $F) "req" "CONDITIONAL" "prio" 30) -}}
 {{- $s = append $s (dict "n" (printf "%s-loa2-cond" $t) "flow" (printf "%s-loa2" $F) "provider" "conditional-level-of-authentication" "req" "REQUIRED" "prio" 10 "config" (dict "loa-condition-level" "2" "loa-max-age" "0")) -}}
-{{- $s = concat $s (include "kr.lvHaveSetup" (dict "flow" (printf "%s-loa2" $F) "t" (printf "%s-l2" $t) "age" $age) | fromJsonArray) -}}
+{{- $s = concat $s (include "kr.lvHaveSetup" (dict "flow" (printf "%s-loa2" $F) "t" (printf "%s-l2" $t) "age" $age "given" (.given | default "")) | fromJsonArray) -}}
 {{- $s | toJson -}}
 {{- end -}}
 

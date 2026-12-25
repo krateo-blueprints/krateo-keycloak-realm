@@ -866,4 +866,5 @@ def main():
     else: sys.exit("unknown command")
 
 
-main()
+if __name__ == "__main__":
+    main()

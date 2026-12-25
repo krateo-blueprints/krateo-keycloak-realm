@@ -145,10 +145,10 @@ def check(ds):
                     errors.append(f"{f}: reference max age {c['default.reference.maxAge']}, expected the longest session (36000)")
                 if c["default.reference.value"] not in ("pwd", "otp", "pop", "upstream_mfa"):
                     errors.append(f"{f}: reference value {c['default.reference.value']}")
-    # (3b) the block and the set-up part's key-or-code sub-flow stay DISABLED until their own steps are there; no other sub-flow waits
+    # (3b) the block, the level 2 sub-flow that passes on the proof of the block (hack/check-one-code.py) and the set-up part's key-or-code sub-flow stay DISABLED until their own steps are there; no other sub-flow waits
     for x in ds:
         if x["kind"] == "KeycloakAuthenticationExecution":
-            want = tree(ds, x["spec"]["alias"]) if x["spec"].get("subFlow") and x["spec"]["alias"].endswith(("-block", "-setup-pick")) else None
+            want = tree(ds, x["spec"]["alias"]) if x["spec"].get("subFlow") and x["spec"]["alias"].endswith(("-block", "-loa2-given", "-setup-pick")) else None
             if x["spec"].get("waitFor") != want:
                 errors.append(f"{x['metadata']['name']}: waitFor {x['spec'].get('waitFor')}, want {want}")
     # (4) bindings: ONE browser binding for the realm, one directGrant; waitFor of every binding equals the rendered tree
@@ -173,8 +173,14 @@ def check(ds):
         want = ["conditional-level-of-authentication", "allow-access-authenticator", f"sub:{pf}-loa1-block"] + ([f"sub:{pf}-confirmed"] if UPSTREAMS and a == "up" else [])
         if inner != want:
             errors.append(f"{pf}-loa1: {inner}, expected {want}")
+        # the steps that make a person who gave the code in the block be asked once (hack/check-one-code.py) are left out of this comparison
+        def once(s2):  # exactly the steps added by hack/check-one-code.py, nothing else: any other extra step still turns the comparison red
+            cf, fa, c = (s2.get("config") or {}), s2.get("flowAlias", ""), s2.get("config") or {}
+            return ((fa.endswith("-loa2-have") and s2.get("provider") == "conditional-sub-flow-executed" and cf.get("flow_to_check", "").endswith("-loa2-given") and cf.get("check_result") == "not-executed")
+                    or (fa.endswith("-loa2-setup") and s2.get("provider") == "conditional-credential" and c == {"credentials": "otp##webauthn", "included": "false"})
+                    or fa.endswith("-loa2-given") or s2.get("alias", "").endswith("-loa2-given"))
         shape = lambda f: [(s2.get("provider") or "sub", s2["requirement"], s2["priority"], s2.get("config") and {c: v for c, v in s2["config"].items() if c != "flow_to_check"})
-                           for g in ("-loa2", "-loa2-have", "-loa2-setup", "-loa2-setup-pick", "-loa2-setup-pick-otp") for s2 in k[("krateo", f + g)]]
+                           for g in ("-loa2", "-loa2-have", "-loa2-setup", "-loa2-setup-pick", "-loa2-setup-pick-otp") for s2 in k[("krateo", f + g)] if not once(s2)]
         if shape(pf) != shape(F + "-after-provider"):
             errors.append(f"{pf}: level 2 differs from {F}-after-provider's")
         silent = [s2 for ss in k.values() for s2 in ss if s2["flowAlias"] == pf + "-confirmed-ref" or (s2.get("config") or {}).get("default.reference.value") == "upstream_mfa"]
@@ -225,7 +231,7 @@ def groups_mappers(ds):
 
 def block_deleted(ds, label):
     """What exists only with the block is deleted in Keycloak when it leaves the render, whatever deletionPolicy says: the block's steps, the not-member condition
-    of the ordinary two-factor step, and the direct grant and post broker login flows with their steps. Every other step follows deletionPolicy (orphan by default)."""
+    of the ordinary two-factor step, the steps that make a person who gave the code asked once (hack/check-one-code.py), and the direct grant and post broker login flows with their steps. Every other step follows deletionPolicy (orphan by default)."""
     import re
     for d in ds:
         n = d["metadata"]["name"]
@@ -235,7 +241,7 @@ def block_deleted(ds, label):
         elif d["kind"] == "KeycloakAuthenticationExecution":
             fa = d["spec"]["flowAlias"]
             own = fa.endswith("-direct") or "-direct-" in fa or "-pbl-" in fa
-            want = "delete" if own or re.search(r"-(block|2fa-grp|b-(have|setup))", n) else "orphan"
+            want = "delete" if own or re.search(r"-(block|2fa-grp|b-(have|setup)|l2-(have-nb|setup-nb|given))", n) else "orphan"
         else:
             continue
         got = (d["metadata"].get("annotations") or {}).get("krateo.io/deletion-policy")

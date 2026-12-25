@@ -47,7 +47,7 @@
 {{- $inner = append $inner (dict "n" (printf "%s-conf-attr" $t) "flow" $c "provider" "conditional-user-attribute" "req" "REQUIRED" "prio" 20 "config" (dict "attribute_name" $attr "attribute_expected_value" (include "kr.sfAccepted" $u.acceptedValues) "regex" "true")) }}
 {{- $inner = append $inner (dict "n" (printf "%s-conf-ref" $t) "flow" $c "provider" "allow-access-authenticator" "req" "REQUIRED" "prio" 30 "config" (include "kr.sfRef" (dict "value" "upstream_mfa" "age" $age) | fromJson)) }}
 {{- end }}
-{{- $steps := include "kr.lvAfterProvider" (dict "flow" $pf "t" $t "age" ($age | int) "atLevel1" $inner) | fromJsonArray }}
+{{- $steps := include "kr.lvAfterProvider" (dict "flow" $pf "t" $t "age" ($age | int) "given" (printf "%s-block-have" $l1) "atLevel1" $inner) | fromJsonArray }}
 {{- range $st := $steps }}
 {{- $_ := set $st "del" true }}
 {{- include "kr.lvExec" (dict "root" $ "v" $v "p" $p "step" $st) }}

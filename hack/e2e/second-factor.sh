@@ -8,7 +8,7 @@
 # inside this run and never printed. Exit status: the number of FAIL lines.
 # Order: install this tree with realmFlow (all switches off) -> rows -> switch 1 (amr) -> rows -> switch 2 (oidcConfig) -> rows, the OIDCConfig block ->
 # switch 3 (enabled) -> rows, one browser binding -> back out 3, 2, 1 with the rows of each state.
-# LEG=required-groups runs hack/e2e/required-groups.sh instead, after the same installation.
+# LEG=required-groups runs hack/e2e/required-groups.sh instead, after the same installation; LEG=one-code runs hack/e2e/one-code.sh.
 # With BASE_CHART (a published version that has stepUpLadder.realmFlow) and KOG_BASE instead: install both with realmFlow on and keys off -> rows -> upgrade
 # keycloak-config-kog in place -> upgrade to this tree with switches 1 and 2 in ONE step (stepUp Record where authn serves it) -> rows -> Require -> back to BASE_CHART.
 # With KOG_LATE=1 as well: this tree is first tried on KOG_BASE (refused with realmFlow: nothing created; accepted without it), then keycloak-config-kog is upgraded, then this tree
@@ -384,6 +384,12 @@ roll() { # roll LABEL AMR OIDC SF PHASE : upgrade while sign-ins run, wait for e
 # LEG=required-groups: authn's secondFactor.requiredGroups against this chart's levels (the three switches of the other legs are not rolled here)
 if [ "${LEG:-}" = required-groups ]; then
   . "$HERE/required-groups.sh"
+  exit $FAILS
+fi
+
+# LEG=one-code: a person who gives the code in the same sign-in is asked for it once (hack/e2e/one-code.sh)
+if [ "${LEG:-}" = one-code ]; then
+  . "$HERE/one-code.sh"
   exit $FAILS
 fi
 
