@@ -23,7 +23,7 @@ Rule for the chart: every factor type that a flow accepts at level 2 has a level
 A sign-in through a provider of `identityProviders[]` passes by the forms of the flow, so on its own it records no level. A request for level 2 then starts at level 1 and shows a password form, to a person who has no password in this realm. With `realmFlow` every provider therefore names a flow that Keycloak runs after each of its sign-ins (`postBrokerLoginFlowAlias`, alias `<realmFlowAlias>-after-provider`):
 
 * the sign-in at the provider counts as level 1;
-* when the client asked for level 2, "code or key" follows, or the set-up of a code app for a person who has neither. The factor belongs to this realm; what the provider itself may have checked is not looked at.
+* when the client asked for level 2, "code or key" follows, or the set-up of a code app for a person who has neither (the set-up part asks a person who has a key for the key first). The factor belongs to this realm; what the provider itself may have checked is not looked at.
 
 When the sign-in is older than the client allows (`max_age`), Keycloak shows its sign-in form with the provider's button: the person goes to the provider once more and then gives the code. Nothing is rendered without `realmFlow` or without a provider.
 
@@ -52,7 +52,7 @@ What a key does then (`e2e-realm-flow`, with a simulated key; try a real one in 
 
 ## Upgrading from a release without it
 
-Set `stepUpLadder.realmFlow: true`. Needs a keycloak-config-kog that serves `KeycloakRealmFlowBinding` with `spec.waitFor`, checked at render. Setting it back to `false` removes the realm binding (the realm gets Keycloak's own flow back), binds the portal clients to the previous flow again, and removes the new flows (with the delete policy). The required actions this release disabled stay as they are (nothing is rendered when it is off, so the chart cannot undo them): enable them in the admin console, or with a `KeycloakRequiredAction` that sets `enabled: true`.
+Set `stepUpLadder.realmFlow: true`. Needs keycloak-config-kog 0.31.0 or later: it serves `spec.waitFor` on the flow bindings and on the sign-in steps (the set-up part of level 2 waits for its steps), checked at render for both, with the sentence "Install keycloak-config-kog >= 0.31.0 first". Update the provider first; going back, this chart first. Setting it back to `false` removes the realm binding (the realm gets Keycloak's own flow back), binds the portal clients to the previous flow again, and removes the new flows (with the delete policy). The required actions this release disabled stay as they are (nothing is rendered when it is off, so the chart cannot undo them): enable them in the admin console, or with a `KeycloakRequiredAction` that sets `enabled: true`.
 
 ## End-to-end
 

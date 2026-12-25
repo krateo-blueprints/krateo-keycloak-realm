@@ -11,6 +11,10 @@ timestamp: 2026-11-11T00:00:00Z
 
 ## Next release
 
+**sign-in levels**: the set-up part of level 2 (the part for a person with neither a code app nor a key) is now one required sub-flow with two alternatives: the key, and then a sub-flow with the code form, whose set-up is offered to a person with neither. A person who has a key is asked for it there as well. No setting is added; the render with `stepUpLadder.realmFlow` off is unchanged. The earlier code form step of that part stays in the flow as DISABLED.
+
+**needs**: with `stepUpLadder.realmFlow` on this version needs keycloak-config-kog 0.31.0 or later (the set-up part of level 2 waits for its steps); the render says so ("Install keycloak-config-kog >= 0.31.0 first") where the installed `KeycloakAuthenticationExecution` kind has no `waitFor`, and creates nothing. Update the provider first; going back, this chart first. With `realmFlow` off nothing changes.
+
 **tests**: `hack/e2e/existing-accounts.py` has a new row `x`: the same person, with one address, signs in for the first time through the OIDC provider and then through the SAML provider, and the other way round; with `existingAccounts: refuse` the second sign-in is refused (HTTP 409, `federated_identity_account_exists`), the first account stays unchanged with one linked provider, and the person gets in again through the first provider. Arms R and P; the default rows of `existing-accounts-cases.sh` stay `a b c d`. Row `d` now runs in arm P too: a name at the provider that is an existing address gets an account of its own under the prefixed name (existing account unchanged, no link, no mail to it); a prefixed name equal to an existing address, and an outside address equal to an existing name that looks like an address, are refused.
 
 ## 2026-12-26 — 0.33.1: a deletion policy for the groups service's client and identity-lifecycle's client
@@ -97,7 +101,7 @@ The new leg `required groups` runs authn's list of groups that must prove a seco
 
 **What.** `secondFactor` (off by default; `docs/second-factor.md`), built into the one realm flow of `stepUpLadder.realmFlow`: `amr.enabled` (reference values on the steps that prove a factor), `oidcConfig.enabled` (`spec.secondFactor` in every OIDCConfig) and `enabled` (the block for the groups, the direct grant flow, a post broker login flow per identity provider). Each switch is refused without the one before it; `enabled` also needs `resetCredentials.disableOtpReset` and `forceLogin` both true. There is one realm browser binding (never two on one field); every binding carries `waitFor`, and so does the block itself (it stays switched off in Keycloak until its own steps are there). `oidcConfig.stepUp` (`Record` or `Require`) says what authn does with a step-up whose token proves no factor.
 
-**Needs.** Switch 1: nothing newer than before. Switch 2: authn-crds newer than 0.81.0, and 0.88.0 or later for `oidcConfig.stepUp`. Switch 3: keycloak-config-kog 0.31.0 or later. The render refuses each switch, with the reason, where the installed CRD lacks the field.
+**Needs.** Switch 1: nothing newer than before (from 0.33.2 on, `stepUpLadder.realmFlow` itself needs keycloak-config-kog 0.31.0 or later). Switch 2: authn-crds newer than 0.81.0, and 0.88.0 or later for `oidcConfig.stepUp`. Switch 3: keycloak-config-kog 0.31.0 or later. The render refuses each switch, with the reason, where the installed CRD lacks the field.
 
 **Upgrading.** All switches off, the render is the previous release's (`hack/check-second-factor.py`). Roll the switches one after the other, each after the previous one is Ready (1 and 2 may go together with `stepUp: Record`); back out in the opposite order. Backing out switch 1 leaves the reference values on the existing steps; they have no effect without the mapper.
 

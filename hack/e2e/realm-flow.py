@@ -474,10 +474,12 @@ def cmd_sf(phase):
         if not a.endswith("-levels"): continue
         for e in api("GET", "/authentication/flows/%s/executions" % urllib.parse.quote(a)):
             if e.get("authenticationConfig") and api("GET", "/authentication/config/" + e["authenticationConfig"])["config"].get("default.reference.value"): refs += 1
-    # pinned both ways: the provider does not delete a config the spec drops (an omitted field says nothing), so after backing out switch 1 exactly the 9 reference
-    # values of the base steps remain (none of the block's 6), and no token has amr because the clients lose the mapper
+    # pinned both ways: the provider does not delete a config the spec drops (an omitted field says nothing), so after backing out switch 1 exactly the 11 reference
+    # values of the base steps remain (none of the block's 8), and no token has amr because the clients lose the mapper.
+    # Counted from the rendered objects: 11 base steps (realm's flow 6, portal's flow 5: password, code of level 1 in the realm's flow, and at level 2 the code and
+    # the key of the have part and the key and the code of the set-up part's pick); the block adds the same four at level 1 in both flows: 8 more, 19 in all.
     after = len(sys.argv) > 3
-    want = {"off": 9 if after else 0, "amr": 9, "oidc": 9, "on": 15}[phase]
+    want = {"off": 11 if after else 0, "amr": 11, "oidc": 11, "on": 19}[phase]
     verdict(refs == want, "reference values on the steps (%s%s): %d, expected %d" % (phase, ", after backing out" if after else "", refs, want))
     own = [a for a in flows if a.endswith("-direct") or "-pbl-" in a]
     verdict(bool(own) == (phase == "on"), "direct grant and post broker login flows (%s): %s" % (phase, own))

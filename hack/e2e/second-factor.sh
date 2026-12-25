@@ -11,7 +11,8 @@
 # LEG=required-groups runs hack/e2e/required-groups.sh instead, after the same installation.
 # With BASE_CHART (a published version that has stepUpLadder.realmFlow) and KOG_BASE instead: install both with realmFlow on and keys off -> rows -> upgrade
 # keycloak-config-kog in place -> upgrade to this tree with switches 1 and 2 in ONE step (stepUp Record where authn serves it) -> rows -> Require -> back to BASE_CHART.
-# With KOG_LATE=1 as well: this tree first, on KOG_BASE, then keycloak-config-kog on top of it -> Require -> keycloak-config-kog back (KOG_BACK) -> back to BASE_CHART.
+# With KOG_LATE=1 as well: this tree is first tried on KOG_BASE (refused with realmFlow: nothing created; accepted without it), then keycloak-config-kog is upgraded, then this tree
+# is installed on top of it -> Require -> back to BASE_CHART, then keycloak-config-kog back (KOG_BACK).
 set -uo pipefail
 OASGENV=${OASGEN_VERSION:-1.18.0} AUTHNV=${AUTHN_VERSION:-0.89.0} SNOWV=${SNOWPLOW_VERSION:-1.12.96} KCCHARTV=${KC_CHART_VERSION:-0.12.0} KOGV=${KOG_VERSION:-0.29.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -360,7 +361,7 @@ roll() { # roll LABEL AMR OIDC SF PHASE : upgrade while sign-ins run, wait for e
   rm -f $WK/stop; : > $OUT/loop-$5.log
   py loop $WK/stop $OUT/loop-$5.log members > $OUT/loop-$5.out 2>&1 & local LP=$!
   sleep 30; local T0; T0=$(date -u +%H:%M:%S)
-  rel upgrade "$2" "$3" "$4" && pass "upgrade: $1" || { fail "upgrade: $1"; tail -8 $WK/rel.log; }
+  rel upgrade "$2" "$3" "$4" && pass "upgrade: $1" || { fail "upgrade: $1"; tail -8 $WK/rel.log; touch $WK/stop; wait $LP 2>/dev/null; exit 1; }
   settle && pass "every object of the release is Ready" || fail "objects not Ready after: $1"
   local T1; T1=$(date -u +%H:%M:%S); sleep 30; touch $WK/stop; wait $LP 2>/dev/null
   awk -v a=$T0 -v b=$T1 '{w=($1>=a && $1<=b)?"in-window":"outside"; r=($4=="OK")?"ok":"fail"; n[w" "r]++} END{for(k in n) print "count", k, n[k]+0}' $OUT/loop-$5.log
@@ -478,6 +479,22 @@ if [ -n "$KOG_BASE" ] && [ -z "${KOG_LATE:-}" ]; then
   step "0b. a setting changed by hand before the provider is upgraded"; steps_before
   kog_up 1
 fi
+if [ -n "$KOG_BASE" ] && [ -n "${KOG_LATE:-}" ]; then
+  # this tree on the older provider: stepUpLadder.realmFlow needs a keycloak-config-kog that serves waitFor on the sign-in steps (0.31.0), so the render refuses it
+  # and nothing is created; with realmFlow off the same tree is accepted (a server-side dry run, which creates nothing either). Then the provider first, then this tree.
+  step "0c. this tree on keycloak-config-kog $KOG_BASE: refused with realmFlow, accepted without it"
+  REV0=$(hm history sf -n $NS -o json | jq 'length'); EXE0=$(kc get keycloakauthenticationexecutions.keycloak.ogen.krateo.io -A -o name | wc -l | tr -d ' ')
+  CH=$CHARTTGZ OLD=""; STEPUP=""
+  if rel upgrade false false false; then fail "this tree was rendered with realmFlow on keycloak-config-kog $KOG_BASE"
+  elif grep -qF "stepUpLadder.realmFlow: the cluster's KeycloakAuthenticationExecution CRD has no \`waitFor\` field" $WK/rel.log && grep -qF "Install keycloak-config-kog >= 0.31.0 first" $WK/rel.log; then pass "refused with realmFlow on keycloak-config-kog $KOG_BASE, naming keycloak-config-kog >= 0.31.0"
+  else fail "refused with another message: $(tail -3 $WK/rel.log | cut -c1-300)"; fi
+  [ "$(hm history sf -n $NS -o json | jq 'length')" = "$REV0" ] && [ "$(kc get keycloakauthenticationexecutions.keycloak.ogen.krateo.io -A -o name | wc -l | tr -d ' ')" = "$EXE0" ] && pass "nothing was created or changed by the refused upgrade (release revision $REV0, $EXE0 sign-in steps)" || fail "the refused upgrade changed the release or the sign-in steps"
+  values false false false | sed 's/^  realmFlow: true$/  realmFlow: false/; s/^  realmFlowSecurityKeys: .*$/  realmFlowSecurityKeys: false/' > $WK/sf-values-off.yaml
+  hm upgrade sf "$CHARTTGZ" -n $NS -f $WK/sf-values-off.yaml --dry-run=server > $WK/rel-off.log 2>&1 && pass "with realmFlow off the same tree is accepted on keycloak-config-kog $KOG_BASE (dry run on the server, nothing created)" || { fail "with realmFlow off the tree is refused on keycloak-config-kog $KOG_BASE"; tail -5 $WK/rel-off.log; }
+  cmp_steps late && pass "step settings: nothing differs before the provider is upgraded" || fail "step settings: something differs before the provider is upgraded"
+  kog_up 2b
+  cmp_steps lateup && pass "step settings: nothing differs after the provider is upgraded" || fail "step settings: something differs after the provider is upgraded"
+fi
 py session save | tee -a $OUT/session.log
 CH=$CHARTTGZ OLD=""; STEPUP=""; crd_has stepUp && STEPUP=Record
 echo "INFO  authn-crds $AUTHNV serves secondFactor.stepUp: $([ -n "$STEPUP" ] && echo yes || echo no)"
@@ -495,21 +512,14 @@ if kc get crd keycloakauthenticationexecutions.keycloak.ogen.krateo.io -o json |
 elif rel upgrade true true true; then fail "switch 3 was rendered although the CRD has no waitFor"
 elif grep -q 'CRD has no `waitFor` field' $WK/rel.log; then pass "switch 3 is refused by the render where the provider has no waitFor on a sub-flow"
 else fail "switch 3 refused with another message: $(tail -3 $WK/rel.log | cut -c1-300)"; fi
-if [ -n "$KOG_BASE" ] && [ -n "${KOG_LATE:-}" ]; then
-  cmp_steps late && pass "step settings: nothing differs before the provider is upgraded" || fail "step settings: something differs before the provider is upgraded"
-  kog_up 2b
-  cmp_steps lateup && pass "step settings: nothing differs after the provider is upgraded" || fail "step settings: something differs after the provider is upgraded"
-  srows oidc late
-fi
 if [ -n "$STEPUP" ]; then
   STEPUP=Require; roll "3. stepUp Require" true true false oidc
   [ "$(step_up_field)" = Require ] && pass "OIDCConfig secondFactor.stepUp: Require" || fail "OIDCConfig secondFactor.stepUp: $(step_up_field)"
 fi
-if [ -n "$KOG_BASE" ] && [ -n "${KOG_LATE:-}" ]; then kog_back 3b oidc; fi
 CH=$BASETGZ OLD=1; roll "4. back to realm chart $BASE_CHART" false false false off
 [ -z "$(oidc_methods)" ] && pass "OIDCConfig has no secondFactor block again" || fail "OIDCConfig methods after going back: $(oidc_methods)"
 want_state "realm_browser_flow=krateo-realm-levels portal_flow=krateo-portal-stepup-levels" && pass "the flows are the same as before" || fail "state after going back: $(state)"
-[ -n "$KOG_BASE" ] && [ -z "${KOG_LATE:-}" ] && kog_back 5 off
+[ -n "$KOG_BASE" ] && kog_back 5 off
 echo; echo "== done FAILS=$FAILS $(now) =="
 exit $FAILS
 fi

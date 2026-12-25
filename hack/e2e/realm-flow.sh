@@ -353,7 +353,7 @@ if [ -n "$KOG_BASE" ]; then
   want_state "realm_browser_flow=browser portal_flow=krateo-portal-stepup" && pass "the KOG upgrade alone changes no flow: $(state)" || fail "the KOG upgrade changed a flow: $(state)"
 fi
 T0=$(date -u +%H:%M:%S)
-rel upgrade "$CHARTTGZ" true false && pass "upgrade with realmFlow" || { fail "upgrade with realmFlow"; tail -20 $WK/rel.log; }
+rel upgrade "$CHARTTGZ" true false && pass "upgrade with realmFlow" || { fail "upgrade with realmFlow"; tail -20 $WK/rel.log; exit 1; }
 want_state "realm_browser_flow=krateo-realm-levels portal_flow=krateo-portal-stepup-levels" && pass "switched: $(state)" || fail "state after the switch: $(state)"
 T1=$(date -u +%H:%M:%S); sleep 40; touch $WK/stop; wait $LOOP 2>/dev/null
 echo "switch window $T0 .. $T1 (UTC)"
@@ -404,7 +404,7 @@ for _ in $(seq 1 24); do CO=$(clients_on_flow krateo-portal-stepup); NEW=$(clien
 W_REB=$((SECONDS - T_REB)); [ "$W_REB" -le 60 ] && pass "the database showed the rebinding within 60 s of the patch ($W_REB s)" || fail "the database showed the rebinding only $W_REB s after the patch"
 echo "INFO  the database showed the rebinding $W_REB s after the patch (the binding object stays Ready through an update: its conditions carry no observedGeneration)"
 [ -z "$CO" ] && case " $NEW" in *" rf-other "*) true;; *) false;; esac && [ ! -s $WK/dbq.err ] && pass "database: after the rebinding no client is bound to the old flow; the new flow holds: $NEW" || fail "database: clients bound to the old flow after the rebinding: '$CO' ($(tail -1 $WK/dbq.err))"
-rel upgrade "$CHARTTGZ" true true && pass "after rebinding to the new flow the chart renders with realmFlowSecurityKeys" || { fail "keys render after rebinding"; tail -5 $WK/rel.log; }
+rel upgrade "$CHARTTGZ" true true && pass "after rebinding to the new flow the chart renders with realmFlowSecurityKeys" || { fail "keys render after rebinding"; tail -5 $WK/rel.log; exit 1; }
 sleep 30
 K0=$(people_with_key)
 rows keys
@@ -417,11 +417,11 @@ screens=$(ls $OUT/shots 2>/dev/null | wc -l | tr -d ' '); echo "screenshots: $sc
 
 step "4. off: Keycloak's own flow and the old portal flow bound again"
 kc -n $NS delete keycloakclientflowbinding rf-other-old >/dev/null
-rel upgrade "$CHARTTGZ" false false && pass "upgrade with realmFlow off" || { fail "off"; tail -5 $WK/rel.log; }
+rel upgrade "$CHARTTGZ" false false && pass "upgrade with realmFlow off" || { fail "off"; tail -5 $WK/rel.log; exit 1; }
 want_state "realm_browser_flow=browser portal_flow=krateo-portal-stepup" && pass "off: $(state)" || fail "off state: $(state)"
 rows off
 step "5. on again"
-rel upgrade "$CHARTTGZ" true false && pass "on again" || { fail "on again"; tail -5 $WK/rel.log; }
+rel upgrade "$CHARTTGZ" true false && pass "on again" || { fail "on again"; tail -5 $WK/rel.log; exit 1; }
 want_state "realm_browser_flow=krateo-realm-levels portal_flow=krateo-portal-stepup-levels" && pass "on again: $(state)" || fail "on-again state: $(state)"
 rows on
 

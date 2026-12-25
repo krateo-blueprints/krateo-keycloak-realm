@@ -136,7 +136,19 @@ try:
             if rc_o.returncode or rc_n.returncode:
                 errors.append(f"default ({label}): render failed: main {rc_o.stderr[:200]}; current {rc_n.stderr[:200]}")
                 continue
-            ok(_sn(rc_o.stdout) == _sn(rc_n.stdout), f"default ({label}): the render differs from the merge base")
+            if "realmFlow" in label:
+                # with the realm's flow on, the ladder's own flows and bindings are the subject of check-realm-flow and check-second-factor; here the rest of the render (providers, mappers, clients) must be as before
+                flows = ("kind: KeycloakAuthenticationFlow\n", "kind: KeycloakAuthenticationExecution\n", "kind: KeycloakRealmFlowBinding\n", "kind: KeycloakClientFlowBinding\n")
+                rest = lambda t: [x for x in t.split("\n---\n") if not any("\n" + f in x for f in flows)]
+                ok(rest(_sn(rc_o.stdout)) == rest(_sn(rc_n.stdout)), f"default ({label}): the render, apart from the ladder's flows and bindings, differs from the merge base")
+                # control: one changed line in a document that is not a flow or a binding must turn this comparison red
+                dn = _sn(rc_n.stdout).split("\n---\n"); k = next((i for i, x in enumerate(dn) if not any("\n" + f in x for f in flows) and "kind:" in x), None)
+                if k is None: errors.append(f"default ({label}): control: no document to change")
+                else:
+                    dn[k] += "\n# control"
+                    ok(rest(_sn(rc_o.stdout)) != rest("\n---\n".join(dn)), f"default ({label}): control: a changed document did not turn the comparison red")
+            else:
+                ok(_sn(rc_o.stdout) == _sn(rc_n.stdout), f"default ({label}): the render differs from the merge base")
             print(f"default ({label}): {'byte-identical' if _sn(rc_o.stdout) == _sn(rc_n.stdout) else 'DIFFERENT'} to the merge base ({len(rc_n.stdout)} bytes)")
         # positive control: the comparison can fail
         ctl = merge(LADDER, {"identityProviders": providers(refuse=("up-oidc",))})
