@@ -52,7 +52,7 @@ What a key does then (`e2e-realm-flow`, with a simulated key; try a real one in 
 
 ## Upgrading from a release without it
 
-Set `stepUpLadder.realmFlow: true`. Needs a keycloak-config-kog that serves `KeycloakRealmFlowBinding` with `spec.waitFor`, checked at render. Setting it back to `false` removes the realm binding (the realm gets Keycloak's own flow back), binds the portal clients to the previous flow again, and removes the new flows (with the delete policy). The required actions this release disabled stay as they are (nothing is rendered when it is off, so the chart cannot undo them): enable them in the admin console, or with a `KeycloakRequiredAction` that sets `enabled: true`.
+Set `stepUpLadder.realmFlow: true`. Needs keycloak-config-kog 0.31.0 or later: it serves `spec.waitFor` on the flow bindings and on the sign-in steps (the set-up part of level 2 waits for its steps), checked at render for both, with the sentence "Install keycloak-config-kog >= 0.31.0 first". Update the provider first; going back, this chart first. Setting it back to `false` removes the realm binding (the realm gets Keycloak's own flow back), binds the portal clients to the previous flow again, and removes the new flows (with the delete policy). The required actions this release disabled stay as they are (nothing is rendered when it is off, so the chart cannot undo them): enable them in the admin console, or with a `KeycloakRequiredAction` that sets `enabled: true`.
 
 ## End-to-end
 

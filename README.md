@@ -12,7 +12,7 @@ controllers reconcile them against Keycloak and heal changes made in the Keycloa
 
 Requires keycloak-config-kog >= 0.9.2 (with oasgen-provider >= 0.67.0) installed and authenticated
 against the target Keycloak. 0.9.2 declares the Remember me timeouts this chart renders; an older KOG's
-CRD prunes them silently, so pin the two together.
+CRD prunes them silently, so pin the two together. With `stepUpLadder.realmFlow` on it needs keycloak-config-kog >= 0.31.0 (the render says so where an older one is installed): update the provider first, and going back, this chart first.
 Install in the KOG's namespace:
 
 ```console

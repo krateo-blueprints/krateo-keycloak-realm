@@ -4,7 +4,7 @@ name: e2e-realm-flow
 # with levels, the portal's flow with levels, the factor changes asked for the existing factor through three clients, REST removals refused, plain sign-ins,
 # the switch (and back) while sign-ins run, sessions open before the switch, a second client bound to the old flow, and security keys behind their own value.
 # Starts from the published charts 0.22.0 and 0.24.0 (matrix), the second with keycloak-config-kog 0.27.0 upgraded in place. keycloak-config-kog is the published chart that serves `waitFor` on the
-# flow binding kinds (0.29.0).
+# flow binding kinds and on the sign-in steps (0.31.0 or later; this tree refuses an older one).
 # No secrets: Keycloak runs in the cluster and every credential is generated inside it.
 on:
   pull_request:
@@ -18,8 +18,8 @@ on:
   workflow_dispatch:
     inputs:
       kog_ref:
-        description: "git ref of krateo-blueprints/keycloak-provider-kog to package (waitFor on both flow binding kinds)"
-        default: "0.30.0"
+        description: "git ref of krateo-blueprints/keycloak-provider-kog to package (waitFor on both flow binding kinds and on the sign-in steps: 0.31.0 or later)"
+        default: "0.32.1"
 
 permissions:
   contents: read
@@ -63,7 +63,7 @@ jobs:
         env:
           OUT: ${{ runner.temp }}/out
           BASE_CHART: ${{ matrix.base }}
-          KOG_REF: ${{ inputs.kog_ref || '0.30.0' }}
+          KOG_REF: ${{ inputs.kog_ref || '0.32.1' }}
           KOG_BASE: ${{ matrix.kog_base }}
           OASGEN_VERSION: ${{ matrix.oasgen }}
           AUTHN_VERSION: ${{ matrix.authn }}
