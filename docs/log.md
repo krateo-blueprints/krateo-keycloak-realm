@@ -11,6 +11,8 @@ timestamp: 2026-11-11T00:00:00Z
 
 ## Next release
 
+**sign-in levels**: the set-up part of level 2 (the part for a person with neither a code app nor a key) is now one required sub-flow with two alternatives: the key, and then a sub-flow with the code form, whose set-up is offered to a person with neither. A person who has a key is asked for it there as well. No setting is added; the render with `stepUpLadder.realmFlow` off is unchanged. The earlier code form step of that part stays in the flow as DISABLED.
+
 **tests**: `hack/e2e/existing-accounts.py` has a new row `x`: the same person, with one address, signs in for the first time through the OIDC provider and then through the SAML provider, and the other way round; with `existingAccounts: refuse` the second sign-in is refused (HTTP 409, `federated_identity_account_exists`), the first account stays unchanged with one linked provider, and the person gets in again through the first provider. Arms R and P; the default rows of `existing-accounts-cases.sh` stay `a b c d`. Row `d` now runs in arm P too: a name at the provider that is an existing address gets an account of its own under the prefixed name (existing account unchanged, no link, no mail to it); a prefixed name equal to an existing address, and an outside address equal to an existing name that looks like an address, are refused.
 
 ## 2026-12-26 — 0.33.1: a deletion policy for the groups service's client and identity-lifecycle's client

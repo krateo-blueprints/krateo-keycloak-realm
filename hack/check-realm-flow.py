@@ -123,6 +123,16 @@ def check(ds, keys_on=False):
         setup = t[f"{F}-loa2-setup"]
         if setup[0]["provider"] != "conditional-sub-flow-executed" or setup[0]["config"] != {"flow_to_check": f"{F}-loa2-have", "check_result": "not-executed"}:
             errors.append(f"{F}: level 2 'setup' does not run only when 'have' did not")
+        # what "setup" asks: one REQUIRED sub-flow, the key (ALTERNATIVE) and then a sub-flow with the code form (REQUIRED); the earlier release's code form stays as DISABLED
+        sd = {(s.get("provider") or "sub:" + s["alias"]): s["requirement"] for s in setup}
+        if sd != {"conditional-sub-flow-executed": "REQUIRED", "auth-otp-form": "DISABLED", f"sub:{F}-loa2-setup-pick": "REQUIRED"}:
+            errors.append(f"{F}: level 2 'setup' holds {sd}")
+        pk = {(s.get("provider") or "sub:" + s["alias"]): s["requirement"] for s in t[f"{F}-loa2-setup-pick"]}
+        if pk != {"webauthn-authenticator": "ALTERNATIVE", f"sub:{F}-loa2-setup-pick-otp": "ALTERNATIVE"}:
+            errors.append(f"{F}: the set-up sub-flow holds {pk}")
+        po = {s["provider"]: s["requirement"] for s in t[f"{F}-loa2-setup-pick-otp"]}
+        if po != {"auth-otp-form": "REQUIRED"}:
+            errors.append(f"{F}: the code form's sub-flow holds {po}")
     b = byk.get("KeycloakRealmFlowBinding", [])
     if len(b) != 1 or {k: b[0]["spec"].get(k) for k in ("realm", "type", "flowAlias")} != {"realm": "krateo", "type": "browser", "flowAlias": R}:
         errors.append(f"realm binding: {[x['spec'] for x in b]}")
@@ -196,7 +206,7 @@ def main():
     steps = lambda flow: [(d["spec"].get("provider") or "sub", d["spec"]["requirement"]) for d in sorted((x for x in ds if x["kind"] == "KeycloakAuthenticationExecution" and x["spec"]["flowAlias"] == flow), key=lambda x: x["spec"]["priority"])]
     if steps(after) != [("allow-access-authenticator", "REQUIRED"), ("sub", "CONDITIONAL"), ("sub", "CONDITIONAL")]: errors.append(f"after-provider flow: {steps(after)}")
     if steps(after + "-loa1") != [("conditional-level-of-authentication", "REQUIRED"), ("allow-access-authenticator", "REQUIRED")]: errors.append(f"after-provider level 1: {steps(after + '-loa1')}")
-    for part in ("-loa2", "-loa2-have", "-loa2-setup"):
+    for part in ("-loa2", "-loa2-have", "-loa2-setup", "-loa2-setup-pick", "-loa2-setup-pick-otp"):
         if steps(after + part) != steps("krateo-realm-levels" + part) or not steps(after + part): errors.append(f"after-provider level 2 differs from the realm's flow at {part}: {steps(after + part)}")
     if any(d["kind"] == "KeycloakAuthenticationFlow" and d["spec"]["alias"].endswith("-after-provider") for d in docs(ON)): errors.append("the after-provider flow is rendered without any provider")
 

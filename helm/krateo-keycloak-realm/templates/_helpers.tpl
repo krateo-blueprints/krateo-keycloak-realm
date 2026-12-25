@@ -1568,16 +1568,27 @@ Args: flow (parent flow alias), t (name prefix). Returns a JSON list of steps. *
 {{- $s = append $s (dict "n" (printf "%s-have-conf" $t) "flow" $have "provider" "conditional-user-configured" "req" "REQUIRED" "prio" 10) -}}
 {{- $otp := dict "n" (printf "%s-have-otp" $t) "flow" $have "provider" "auth-otp-form" "req" "ALTERNATIVE" "prio" 20 -}}
 {{- $key := dict "n" (printf "%s-have-key" $t) "flow" $have "provider" "webauthn-authenticator" "req" "ALTERNATIVE" "prio" 30 -}}
-{{- $sotp := dict "n" (printf "%s-setup-otp" $t) "flow" $setup "provider" "auth-otp-form" "req" "REQUIRED" "prio" 20 -}}
 {{- if .age -}}
 {{- $_ := set $otp "config" (include "kr.sfRef" (dict "value" "otp" "age" .age) | fromJson) -}}
 {{- $_ := set $key "config" (include "kr.sfRef" (dict "value" "pop" "age" .age) | fromJson) -}}
-{{- $_ := set $sotp "config" (include "kr.sfRef" (dict "value" "otp" "age" .age) | fromJson) -}}
 {{- end -}}
 {{- $s = append $s $otp -}}
 {{- $s = append $s $key -}}
 {{- $s = append $s (dict "n" (printf "%s-setup" $t) "flow" $f "sub" $setup "req" "CONDITIONAL" "prio" 30) -}}
 {{- $s = append $s (dict "n" (printf "%s-setup-not" $t) "flow" $setup "provider" "conditional-sub-flow-executed" "req" "REQUIRED" "prio" 10 "config" (dict "flow_to_check" $have "check_result" "not-executed")) -}}
+{{- /* what "setup" asks: one REQUIRED sub-flow with two alternatives, the key first and then a sub-flow with the code form (its set-up is offered to a person with neither); the step "-setup-otp" of earlier releases stays in the render as DISABLED so that an upgrade switches it off */ -}}
+{{- $pick := printf "%s-pick" $setup -}}{{- $pickotp := printf "%s-pick-otp" $setup -}}
+{{- $skey := dict "n" (printf "%s-setup-pick-key" $t) "flow" $pick "provider" "webauthn-authenticator" "req" "ALTERNATIVE" "prio" 10 -}}
+{{- $sotp := dict "n" (printf "%s-setup-pick-code" $t) "flow" $pickotp "provider" "auth-otp-form" "req" "REQUIRED" "prio" 10 -}}
+{{- if .age -}}
+{{- $_ := set $skey "config" (include "kr.sfRef" (dict "value" "pop" "age" .age) | fromJson) -}}
+{{- $_ := set $sotp "config" (include "kr.sfRef" (dict "value" "otp" "age" .age) | fromJson) -}}
+{{- end -}}
+{{- $psub := dict "n" (printf "%s-setup-pick-code-flow" $t) "flow" $pick "sub" $pickotp "req" "ALTERNATIVE" "prio" 20 -}}
+{{- $s = append $s (dict "n" (printf "%s-setup-otp" $t) "flow" $setup "provider" "auth-otp-form" "req" "DISABLED" "prio" 20) -}}
+{{- $s = append $s (dict "n" (printf "%s-setup-pick" $t) "flow" $setup "sub" $pick "req" "REQUIRED" "prio" 30 "waitFor" (include "kr.lvWaitFor" (dict "steps" (list $skey $psub $sotp)) | fromJson)) -}}
+{{- $s = append $s $skey -}}
+{{- $s = append $s $psub -}}
 {{- $s = append $s $sotp -}}
 {{- $s | toJson -}}
 {{- end -}}

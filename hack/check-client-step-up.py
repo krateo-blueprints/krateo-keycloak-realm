@@ -102,7 +102,12 @@ try:
             if a.returncode or b.returncode:
                 errors.append(f"default ({label}): render failed: base {a.stderr[:200]}; current {b.stderr[:200]}")
                 continue
-            ok(a.stdout == b.stdout, f"default ({label}): the render differs from the merge base")
+            if "realmFlow" in label:
+                # with the realm's flow on, the ladder's own flows are the subject of check-realm-flow and check-second-factor; what this check proves here is that the clients are rendered as before
+                same = lambda t: [x for x in t.split("\n---\n") if "\nkind: KeycloakClient\n" in x]
+                ok(same(a.stdout) == same(b.stdout), f"default ({label}): the clients render differently from the merge base")
+            else:
+                ok(a.stdout == b.stdout, f"default ({label}): the render differs from the merge base")
             print(f"default ({label}): {'byte-identical' if a.stdout == b.stdout else 'DIFFERENT'} to the merge base ({len(b.stdout)} bytes)")
 
     # render

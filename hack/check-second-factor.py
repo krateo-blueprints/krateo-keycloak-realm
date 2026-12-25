@@ -145,10 +145,10 @@ def check(ds):
                     errors.append(f"{f}: reference max age {c['default.reference.maxAge']}, expected the longest session (36000)")
                 if c["default.reference.value"] not in ("pwd", "otp", "pop", "upstream_mfa"):
                     errors.append(f"{f}: reference value {c['default.reference.value']}")
-    # (3b) the block stays DISABLED until its own steps are there; no other sub-flow waits
+    # (3b) the block and the set-up part's key-or-code sub-flow stay DISABLED until their own steps are there; no other sub-flow waits
     for x in ds:
         if x["kind"] == "KeycloakAuthenticationExecution":
-            want = tree(ds, x["spec"]["alias"]) if x["spec"].get("subFlow") and x["spec"]["alias"].endswith("-block") else None
+            want = tree(ds, x["spec"]["alias"]) if x["spec"].get("subFlow") and x["spec"]["alias"].endswith(("-block", "-setup-pick")) else None
             if x["spec"].get("waitFor") != want:
                 errors.append(f"{x['metadata']['name']}: waitFor {x['spec'].get('waitFor')}, want {want}")
     # (4) bindings: ONE browser binding for the realm, one directGrant; waitFor of every binding equals the rendered tree
@@ -174,7 +174,7 @@ def check(ds):
         if inner != want:
             errors.append(f"{pf}-loa1: {inner}, expected {want}")
         shape = lambda f: [(s2.get("provider") or "sub", s2["requirement"], s2["priority"], s2.get("config") and {c: v for c, v in s2["config"].items() if c != "flow_to_check"})
-                           for g in ("-loa2", "-loa2-have", "-loa2-setup") for s2 in k[("krateo", f + g)]]
+                           for g in ("-loa2", "-loa2-have", "-loa2-setup", "-loa2-setup-pick", "-loa2-setup-pick-otp") for s2 in k[("krateo", f + g)]]
         if shape(pf) != shape(F + "-after-provider"):
             errors.append(f"{pf}: level 2 differs from {F}-after-provider's")
         silent = [s2 for ss in k.values() for s2 in ss if s2["flowAlias"] == pf + "-confirmed-ref" or (s2.get("config") or {}).get("default.reference.value") == "upstream_mfa"]
@@ -287,8 +287,8 @@ def main():
     ap = docs(merge(LAD, {"identityProviders": [{"alias": "plain", "providerId": "oidc", "firstBrokerLoginFlowAlias": "first broker login"}], "secondFactor": {"amr": {"enabled": True}}}))
     got = sorted((s.get("config") or {}).get("default.reference.value") for (_, f), ss in kids(ap).items() if "-after-provider" in f for s in ss
                  if "default.reference.value" in (s.get("config") or {}))
-    if got != ["otp", "otp", "pop"]:
-        errors.append(f"switch 1: reference values after a provider's sign-in {got}, expected otp, otp, pop")
+    if got != ["otp", "otp", "pop", "pop"]:
+        errors.append(f"switch 1: reference values after a provider's sign-in {got}, expected otp, otp, pop, pop")
     ds = docs(ON)
     # a step that exists with the block off keeps its priority with the block on (a priority cannot be changed in place: the provider would delete and create the sub-flow)
     pr = lambda x: {d["metadata"]["name"]: d["spec"].get("priority") for d in x if d["kind"] == "KeycloakAuthenticationExecution"}
