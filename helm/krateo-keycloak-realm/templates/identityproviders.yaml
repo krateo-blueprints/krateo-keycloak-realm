@@ -62,7 +62,7 @@ spec:
     {{- toYaml $cfg | nindent 4 }}
   {{- end }}
 {{- /* includeAncestors: the generated ancestor mappers render exactly like declared ones (kr.idpAncestors) */}}
-{{- range $m := concat ($p.mappers | default list) (include "kr.idpAncestors" (dict "i" $i "p" $p) | fromJsonArray) }}
+{{- range $m := concat ($p.mappers | default list) (include "kr.idpAncestors" (dict "p" $p) | fromJsonArray) }}
 {{- $mc := dict }}
 {{- range $k, $val := ($m.config | default dict) }}{{- $_ := set $mc $k ($val | toString) }}{{- end }}
 {{- with $m.syncMode }}{{- $_ := set $mc "syncMode" . }}{{- end }}

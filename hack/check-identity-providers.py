@@ -241,15 +241,15 @@ try:
         m = {"name": "m", "type": "oidc-hardcoded-group-idp-mapper", "group": "tenants"}; m.update(kw)
         return mod(OIDC, mappers=[m])
     neg = [
-        ("duplicate alias", [cp(OIDC), cp(OIDC)], G, True, 'alias "upstream-oidc" is declared twice', False),
-        ("alias not DNS-safe", [mod(OIDC, alias="Up_Stream")], G, True, 'alias "Up_Stream" is not DNS-safe', True),
-        ("unknown providerId (template)", [mod(OIDC, providerId="github")], G, True, 'providerId "github" is not supported: use oidc or saml', True),
+        ("duplicate alias", [cp(OIDC), cp(OIDC)], G, True, "identityProviders, entry number 2: the alias is declared twice", False),
+        ("alias not DNS-safe", [mod(OIDC, alias="Up_Stream")], G, True, "identityProviders, entry number 1: alias is not DNS-safe", True),
+        ("unknown providerId (template)", [mod(OIDC, providerId="github")], G, True, "identityProviders, entry number 1: providerId is not supported: use oidc or saml", True),
         ("unknown providerId (schema)", [mod(OIDC, providerId="github")], G, True, "providerId", False),
         ("missing providerId", [{"alias": "x"}], G, True, "providerId", True),
-        ("mapper group not declared", [mapper(group="nope")], G, True, '"nope" is not declared in groups[]', False),
-        ("mapper full path under an undeclared group", [mapper(group="/nope/sub")], G, True, '"/nope/sub" is not declared in groups[]', False),
+        ("mapper group not declared", [mapper(group="nope")], G, True, "identityProviders, entry number 1, mappers entry number 1: group is not declared in groups[]", False),
+        ("mapper full path under an undeclared group", [mapper(group="/nope/sub")], G, True, "identityProviders, entry number 1, mappers entry number 1: group is not declared in groups[]", False),
         ("mapper group empty path segment", [mapper(group="/tenants//x")], G, True, "empty segment", False),
-        ("duplicate mapper name", [mod(OIDC, mappers=[mapper()["mappers"][0], mapper()["mappers"][0]])], G, True, 'name "m" is declared twice', False),
+        ("duplicate mapper name", [mod(OIDC, mappers=[mapper()["mappers"][0], mapper()["mappers"][0]])], G, True, "identityProviders, entry number 1, mappers entry number 2: the name is declared twice", False),
         ("client secret in config", [mod(OIDC, config={"clientSecret": "x"})], G, True, "a client secret is never a value", False),
         ("client secret in config (case)", [mod(OIDC, config={"CLIENTSECRET": "x"})], G, True, "a client secret is never a value", False),
         ("oidc block on a saml provider", [mod(SAML, oidc={"clientId": "x"})], G, True, "oidc is set but providerId is saml", False),

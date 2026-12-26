@@ -86,7 +86,7 @@ try:
     def fake(c):
         dst = stamp("fake")
         try:
-            (dst / "templates" / "zz-crd-test.yaml").write_text('{{- include "kr.requireOidcProviderSignOut" (dict "crd" (fromJson `%s`) "what" "oidcConfig.providerSignOut") -}}\n' % json.dumps(c))
+            (dst / "templates" / "zz-crd-test.yaml").write_text('{{- if include "kr.oidcProviderSignOutMissing" (dict "crd" (fromJson `%s`)) -}}{{- fail "oidcConfig.providerSignOut is set, but the CRD has no spec.providerSignOut: install authn-crds >= 0.94.0" -}}{{- end -}}\n' % json.dumps(c))
             p = helm(dst)
         finally:
             shutil.rmtree(dst, ignore_errors=True)

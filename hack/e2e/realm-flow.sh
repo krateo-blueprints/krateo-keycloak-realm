@@ -396,7 +396,7 @@ CO=$(clients_on_flow krateo-portal-stepup)
 [ "$CO" = "rf-other " ] && pass "database: the clients bound to the old flow: $CO" || fail "database: clients bound to the old flow: '$CO' ($(tail -1 $WK/dbq.err))"
 py keycheck rf-other 2>&1 | tee -a $OUT/keys.log | grep -E '^(PASS|FAIL|INFO)'; FAILS=$((FAILS + $(grep -c '^FAIL' $OUT/keys.log)))
 rel upgrade "$CHARTTGZ" true true; rc=$?
-if [ $rc != 0 ] && grep -q "rf-other" $WK/rel.log; then pass "realmFlowSecurityKeys is refused and names the binding: $(grep -o 'KeycloakClientFlowBinding[^:]*:[^.]*' $WK/rel.log | head -1 | cut -c1-200)"; else fail "realmFlowSecurityKeys was not refused (rc $rc)"; fi
+if [ $rc != 0 ] && grep -qF "stepUpLadder.realmFlowSecurityKeys: some KeycloakClientFlowBinding objects still bind a client to the old step-up flow" $WK/rel.log; then pass "realmFlowSecurityKeys is refused because of the binding"; else fail "realmFlowSecurityKeys was not refused because of the binding (rc $rc): $(grep -m1 Error $WK/rel.log | cut -c1-300)"; fi
 kc -n $NS patch keycloakclientflowbinding rf-other-old --type merge -p '{"spec":{"flowAlias":"krateo-portal-stepup-levels"}}' >/dev/null
 # Ready carries no observedGeneration, so it cannot tell that the patch was applied: read the database until it shows the new binding, and say how long that took
 T_REB=$SECONDS

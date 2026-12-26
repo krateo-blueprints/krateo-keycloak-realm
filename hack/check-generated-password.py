@@ -201,8 +201,8 @@ try:
         print("rotateEvery: a periodic ExternalSecret at the stated interval")
     if helm(cur, vals(user(rotateEvery="1440h"), policy=POLICY)).returncode:
         errors.append("rotateEvery: exactly two thirds of expireDays (1440h of 90 days) is refused; it is the allowed maximum")
-    refused("rotateEvery above two thirds of expireDays", vals(user(rotateEvery="1441h"), policy=POLICY), "rotateEvery (1441h) is more than two thirds of realm.passwordPolicy.expireDays (90 days)", "Use at most 1440h")
-    refused("rotateEvery below a minute", vals(user(rotateEvery="30s")), "rotateEvery (30s) is below one minute")
+    refused("rotateEvery above two thirds of expireDays", vals(user(rotateEvery="1441h"), policy=POLICY), "rotateEvery is more than two thirds of realm.passwordPolicy.expireDays", "Use at most two thirds of expireDays")
+    refused("rotateEvery below a minute", vals(user(rotateEvery="30s")), "rotateEvery is below one minute")
     refused("rotateEvery not a duration", vals(user(rotateEvery="monthly")), "rotateEvery")
 
     # ---------------- every class, by construction ----------------
@@ -276,15 +276,15 @@ try:
     if helm(cur, vals(user(), policy=POLICY)).returncode:
         errors.append("positive control: the valid input is refused")
     refused("deactivated", vals(merge(user(), {"deactivated": True}), identityLifecycle={"enabled": True, "baseURL": "http://kc:8080"}),
-            "users[svc-monitor].generatedPassword.enabled with users[svc-monitor].deactivated")
-    refused("created disabled", vals(merge(user(), {"enabled": False})), "generatedPassword.enabled with users[svc-monitor].enabled: false")
-    refused("length below minLength", vals(user(length=8), policy=POLICY), "generatedPassword.length (8) is below realm.passwordPolicy.minLength (12)")
-    refused("length not above the classes' need", vals(user(length=6), policy={"upperCase": 2, "lowerCase": 2, "digits": 1}), "generatedPassword.length (6) must exceed")
-    refused("length above the realm maximum", vals(user(length=70)), "generatedPassword.length (70) is above the longest password this realm accepts (64")
-    refused("minLength above the maximum", vals(user(), policy={"minLength": 70}), "no password can satisfy it", "allows at most 64")
-    refused("minLength above maxLength(N)", vals(user(), policy={"minLength": 30, "extra": ["maxLength(20)"]}), "no password can satisfy it", "allows at most 20")
+            "users, entry number 1: generatedPassword.enabled with deactivated")
+    refused("created disabled", vals(merge(user(), {"enabled": False})), "users, entry number 1: generatedPassword.enabled with enabled: false")
+    refused("length below minLength", vals(user(length=8), policy=POLICY), "generatedPassword.length is below realm.passwordPolicy.minLength")
+    refused("length not above the classes' need", vals(user(length=6), policy={"upperCase": 2, "lowerCase": 2, "digits": 1}), "generatedPassword.length must exceed")
+    refused("length above the realm maximum", vals(user(length=70)), "generatedPassword.length is above the longest password this realm accepts")
+    refused("minLength above the maximum", vals(user(), policy={"minLength": 70}), "no password can satisfy it")
+    refused("minLength above maxLength(N)", vals(user(), policy={"minLength": 30, "extra": ["maxLength(20)"]}), "no password can satisfy it")
     refused("classes above maxLength(N)", vals(user(), policy={"upperCase": 8, "lowerCase": 8, "digits": 8, "specialChars": 8, "extra": ["maxLength(30)"]}), "no password can satisfy it")
-    refused("duplicate secretName", vals(user(secretName="shared"), merge(user(secretName="shared"), {"username": "svc-other"})), "secretName \"shared\" is also the Secret of users[svc-monitor]")
+    refused("duplicate secretName", vals(user(secretName="shared"), merge(user(secretName="shared"), {"username": "svc-other"})), "generatedPassword.secretName is also the Secret of an earlier user")
     refused("ExternalSecret not served", vals(user()), ES, "users[].generatedPassword", apis=[GEN])
     refused("Password generator not served", vals(user()), GEN, "users[].generatedPassword", apis=[ES])
     refused("generation 0", vals(user(generation=0)), "generation")

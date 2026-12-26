@@ -338,9 +338,9 @@ chk_refusal() { # chk_refusal LABEL GROUPS-JSON TEXT
   local out rc; out=$(realm_helm upgrade "$2" --dry-run 2>&1); rc=$?
   [ $rc != 0 ] && echo "$out" | grep -qF "$3" && pass "refused ($1): $(echo "$out" | grep -F "$3" | head -1 | cut -c1-200)" || fail "$1: rc=$rc, expected text $3: $(echo "$out" | head -3 | cut -c1-200)"
 }
-chk_refusal 'slash in a name' '[{"name":"tenants","children":[{"name":"a/b"}]}]' 'groups[0].children[0].name "a/b" contains "/"'
-chk_refusal 'duplicate siblings' '[{"name":"tenants","children":[{"name":"a"},{"name":"a"}]}]' 'groups[0].children[1].name "a" is declared twice under /tenants'
-chk_refusal 'duplicate nested' '[{"name":"tenants","children":[{"name":"a","children":[{"name":"z"},{"name":"z"}]}]}]' 'groups[0].children[0].children[1].name "z" is declared twice under /tenants/a'
+chk_refusal 'slash in a name' '[{"name":"tenants","children":[{"name":"a/b"}]}]' 'groups, entry number 1: the name of one of its subgroups (children, at any depth) contains "/"'
+chk_refusal 'duplicate siblings' '[{"name":"tenants","children":[{"name":"a"},{"name":"a"}]}]' 'groups, entry number 1: a name of its subgroups (children, at any depth) is declared twice under the same parent'
+chk_refusal 'duplicate nested' '[{"name":"tenants","children":[{"name":"a","children":[{"name":"z"},{"name":"z"}]}]}]' 'groups, entry number 1: a name of its subgroups (children, at any depth) is declared twice under the same parent'
 out=$(realm_helm upgrade "$DEL" --dry-run 2>&1) && pass "control: the valid input passes a dry run" || fail "valid input refused: $(echo "$out" | head -3)"
 
 echo "READY-SAMPLES total=$RF_TOTAL absent=$RF_ABSENT violations=$RF_BAD STAMP_EXPECT=${STAMP_EXPECT:-unset}"

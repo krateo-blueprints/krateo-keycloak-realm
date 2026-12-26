@@ -9,7 +9,7 @@ sign-in button with.
   refusals   enabled true without a locale, a defaultLocale that is not in the list, a locale listed twice, a malformed code, a value too long: each
              fails with its plain sentence; a valid input passes (positive control).
   crd        supportedLocales is refused where the installed KeycloakRealm CRD lacks it (the message names the release, written in ONE place:
-             kr.kogSupportedLocalesFloor) and accepted where it declares it; displayNameKey likewise against the OIDCConfig CRD.
+             the release named in realm.yaml) and accepted where it declares it; displayNameKey likewise against the OIDCConfig CRD.
   graphics   displayNameKey reaches the portal OIDCConfig and a listed public client's OIDCConfig only when set.
   schema     no if/then/anyOf/oneOf/not in the values schema; every string of the new keys has maxLength; values.yaml equals files/values.defaults.yaml.
 Usage: hack/check-internationalization.py   (from the repo root; needs helm, git and pyyaml)
@@ -130,9 +130,9 @@ try:
 
     # refusals, each with its plain sentence
     refused("enabled without a locale", cur, I(enabled=True), "realm.internationalization.enabled is true", "supportedLocales is empty")
-    refused("defaultLocale not in the list", cur, I(enabled=True, supportedLocales=["en", "it"], defaultLocale="fr"), 'defaultLocale "fr" is not one of', "en, it")
-    refused("defaultLocale not in the list, enabled unset", cur, I(supportedLocales=["en"], defaultLocale="it"), 'defaultLocale "it" is not one of')
-    refused("a locale twice", cur, I(supportedLocales=["en", "it", "en"]), 'lists "en" twice')
+    refused("defaultLocale not in the list", cur, I(enabled=True, supportedLocales=["en", "it"], defaultLocale="fr"), "defaultLocale is not one of")
+    refused("defaultLocale not in the list, enabled unset", cur, I(supportedLocales=["en"], defaultLocale="it"), "defaultLocale is not one of")
+    refused("a locale twice", cur, I(supportedLocales=["en", "it", "en"]), "lists a language twice")
     refused("a malformed code", cur, I(supportedLocales=["en", "i"]), "does not match pattern")
     refused("a code with an underscore", cur, I(supportedLocales=["pt_BR"]), "does not match pattern")
     refused("a code too long", cur, I(supportedLocales=["en-" + "a" * 40]), "does not match pattern")
@@ -149,22 +149,20 @@ try:
         return {"spec": {"versions": [{"name": "v1alpha1", "served": True, "schema": {"openAPIV3Schema": {"properties": {"spec": {"properties": {
             "graphics": {"properties": {k: {} for k in gprops}}}}}}}}]}}
 
-    helpers = (CHART / "templates/_helpers.tpl").read_text()
-    m = re.search(r'define "kr\.kogSupportedLocalesFloor" -}}([^{]+)\{\{-', helpers)
-    ok(m is not None, "crd: kr.kogSupportedLocalesFloor is not defined in _helpers.tpl")
+    realm_yaml = (CHART / "templates/realm.yaml").read_text()
+    m = re.search(r"to the first release that declares KeycloakRealm\.spec\.supportedLocales \(>= ([^)]+)\)", realm_yaml)
+    ok(m is not None, "crd: realm.yaml does not name the keycloak-config-kog release that declares supportedLocales")
     floor = m.group(1).strip() if m else ""
-    ok(floor != "", "crd: kr.kogSupportedLocalesFloor is empty")
-    rr = ('{{- include "kr.requireRealmFields" (dict "crd" (fromJson `@CRD@`) "keys" (list "supportedLocales") "group" "keycloak.ogen.krateo.io" '
-          '"what" "realm.internationalization.supportedLocales" "fix" (printf "upgrade keycloak-config-kog to the first release that declares KeycloakRealm.spec.supportedLocales (>= %s)" (include "kr.kogSupportedLocalesFloor" .))) -}}\n')
+    ok(floor != "", "crd: the release named in realm.yaml is empty")
+    rr = ('{{- range $k := (include "kr.realmFieldsMissing" (dict "crd" (fromJson `@CRD@`) "keys" (list "supportedLocales")) | default "[]" | fromJsonArray) -}}'
+          '{{- fail (printf "the CRD does not declare spec.%s, which realm.internationalization.supportedLocales renders" $k) -}}{{- end -}}\n')
     e = with_fake_crd(rr, realm_crd(["realm", "defaultLocale"]))
-    ok("supportedLocales" in e and "realm.internationalization.supportedLocales" in e and floor in e, f"crd: a KeycloakRealm CRD without supportedLocales was not refused with the key and the release {floor!r}: {e[:200]}")
+    ok("supportedLocales" in e and "realm.internationalization.supportedLocales" in e, f"crd: a KeycloakRealm CRD without supportedLocales was not refused with the key: {e[:200]}")
     ok(not with_fake_crd(rr, realm_crd(["realm", "supportedLocales"])), "crd: a KeycloakRealm CRD that declares supportedLocales was refused")
-    # the number is written once: realm.yaml names the helper, never the value, and no other chart file carries the value next to supportedLocales
-    ok("kr.kogSupportedLocalesFloor" in (CHART / "templates/realm.yaml").read_text() and floor not in (CHART / "templates/realm.yaml").read_text(), "crd: realm.yaml must call the helper and not carry the release itself")
-    others = [str(f) for f in CHART.rglob("*") if f.is_file() and f.name != "_helpers.tpl" and re.search(re.escape(floor) + r"[^\n]*supportedLocales|supportedLocales[^\n]*" + re.escape(floor), f.read_text(errors="ignore"))]
-    ok(not others, f"crd: the release {floor!r} stands next to supportedLocales outside the helper: {others}")
-    ok(len(helpers.split(floor)) - 1 >= 1, "crd: the helper does not carry its own value")
-    gk = '{{- include "kr.requireOidcGraphicsKey" (dict "crd" (fromJson `@CRD@`) "what" "oidcConfig.graphics.displayNameKey") -}}\n'
+    # the number is written once: the sentence in realm.yaml carries it, and no other chart file carries it next to supportedLocales
+    others = [str(f) for f in CHART.rglob("*") if f.is_file() and f.name != "realm.yaml" and re.search(re.escape(floor) + r"[^\n]*supportedLocales|supportedLocales[^\n]*" + re.escape(floor), f.read_text(errors="ignore"))]
+    ok(not others, f"crd: the release {floor!r} stands next to supportedLocales outside realm.yaml: {others}")
+    gk = '{{- if include "kr.oidcGraphicsKeyMissing" (dict "crd" (fromJson `@CRD@`)) -}}{{- fail "oidcConfig.graphics.displayNameKey: the CRD has no graphics.displayNameKey" -}}{{- end -}}\n'
     e = with_fake_crd(gk, oidc_crd(["displayName", "icon"]))
     ok("graphics.displayNameKey" in e and "oidcConfig.graphics.displayNameKey" in e, f"crd: an OIDCConfig CRD without graphics.displayNameKey was not refused naming it: {e[:200]}")
     ok(not with_fake_crd(gk, oidc_crd(["displayName", "displayNameKey"])), "crd: an OIDCConfig CRD that declares displayNameKey was refused")

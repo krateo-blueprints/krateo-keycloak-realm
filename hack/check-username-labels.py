@@ -271,8 +271,17 @@ try:
 
     # refusal: no valid label exists under the frozen contract
     rc, out, err = render(cur, [U("_svc")])
-    if rc == 0 or "_svc" not in err or "identity.krateo.io/user" not in err:
-        errors.append(f"username '_svc' (bounded form starts with '-') must fail the render naming it, got rc={rc} {err.strip()[:200]!r}")
+    if rc == 0 or "users, entry number 1" not in err or "identity.krateo.io/user" not in err:
+        errors.append(f"username '_svc' (bounded form starts with '-') must fail the render naming its entry number, got rc={rc} {err.strip()[:200]!r}")
+    rc, out, err = render(cur, [U("ada"), U("_svc-x")])
+    if rc == 0 or "users, entry number 2" not in err:
+        errors.append(f"the second user '_svc-x' with a group must be refused as entry number 2, got rc={rc} {err.strip()[:200]!r}")
+    # the label is rendered only for a user that has groups and is not deactivated: any other user with such a name renders, as it always did
+    for label, user in (("groups: []", {"username": "_svc-x", "groups": []}), ("no groups key (oidcConfig off, so no group is required)", {"username": "_svc-x"}),
+                        ("deactivated", {"username": "_svc-x", "groups": ["admins"], "deactivated": True})):
+        rc, out, err = render(cur, [user], extra=["--api-versions", "identity.krateo.io/v1alpha1/UserLifecycle", "--set", "oidcConfig.enabled=false"])
+        if rc != 0:
+            errors.append(f"username '_svc-x' with {label} renders no label and must render, got rc={rc} {err.strip()[:200]!r}")
 
     # regression: every object but the realm is identical to the last tag's, wherever the old chart could render at all (the realm itself
     # gets new defaults over the releases, e.g. recorded event types, and carries no username label)

@@ -325,9 +325,9 @@ def main():
         errors.append(f"reference max age with remember-me 90000: {ages}")
     # refusals
     SF = lambda **k: merge(ON, {"secondFactor": k})
-    refused("group not declared", SF(groups=["nope"]), "secondFactor.groups", "nope")
+    refused("group not declared", SF(groups=["nope"]), "secondFactor.groups, entry number 1: the group is not declared in groups[]")
     refused("no groups", SF(groups=[]), "secondFactor.groups")
-    refused("attribute already on the group", merge(ON, {"groups": [{"name": "alpha", "attributes": {"second-factor": ["x"]}}]}), "groups[alpha].attributes")
+    refused("attribute already on the group", merge(ON, {"groups": [{"name": "alpha", "attributes": {"second-factor": ["x"]}}]}), "groups[].attributes")
     refused("no ladder", merge(ON, {"stepUpLadder": {"enabled": False}}), "stepUpLadder")
     refused("no realm flow", merge(ON, {"stepUpLadder": {"realmFlow": False, "realmFlowSecurityKeys": False}}), "stepUpLadder.realmFlow")
     refused("amr alone without realm flow", merge({"realm": ON["realm"], "stepUpLadder": {"enabled": True}, "secondFactor": {"amr": {"enabled": True}}}, {}), "stepUpLadder.realmFlow")
@@ -340,7 +340,7 @@ def main():
     refused("no user profile", merge(ON, {"userProfile": {"enabled": False}}), "userProfile.enabled")
     if UPSTREAMS:
         refused("saml upstream", SF(upstreams=[{"alias": "saml", "acceptedValues": ["x"]}]), "saml", "OIDC")
-        refused("unknown upstream", SF(upstreams=[{"alias": "zzz", "acceptedValues": ["x"]}]), "zzz")
+        refused("unknown upstream", SF(upstreams=[{"alias": "zzz", "acceptedValues": ["x"]}]), "is not the alias of an identityProviders[] entry")
     else:
         msg = "secondFactor.upstreams is not available together with secondFactor.enabled in this version: leave upstreams empty"
         refused("upstreams together with enabled", SF(upstreams=UP_LIST), msg)

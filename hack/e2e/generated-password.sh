@@ -620,9 +620,9 @@ def d2(v): user(v, "gp-monitor")["generatedPassword"]["length"] = 8
 def d3(v): v["realm"]["passwordPolicy"]["minLength"] = 70
 edit(sys.argv[2], d1); edit(sys.argv[3], d2); edit(sys.argv[4], d3)
 PY
-refuse "deactivated" "generatedPassword.enabled with users\[gp-monitor\].deactivated" $WK/d1.yaml
-refuse "length below minLength" "generatedPassword.length (8) is below realm.passwordPolicy.minLength (12)" $WK/d2.yaml
-refuse "minLength above the realm maximum" "allows at most 64" $WK/d3.yaml
+refuse "deactivated" ": generatedPassword.enabled with deactivated:" $WK/d1.yaml
+refuse "length below minLength" ": generatedPassword.length is below realm.passwordPolicy.minLength:" $WK/d2.yaml
+refuse "minLength above the realm maximum" ": realm.passwordPolicy asks for more characters" $WK/d3.yaml
 
 # ============================== O: the option is switched off ==============================
 step "O: users[gp-monitor].generatedPassword switched off (the entry stays, the option goes)"

@@ -229,16 +229,16 @@ try:
     # refusals
     two = providers(refuse=("up-oidc",))
     two[0]["firstBrokerLoginFlowAlias"] = "first broker login"
-    refused("both existingAccounts and firstBrokerLoginFlowAlias", cur, {"identityProviders": two}, "identityProviders[up-oidc]", "both set")
+    refused("both existingAccounts and firstBrokerLoginFlowAlias", cur, {"identityProviders": two}, "identityProviders, entry number 1", "both set")
     # a provider says what its first sign-in does: neither stops, either one renders, both stops (above)
     none = [{"alias": "up-none", "providerId": "oidc"}]
-    refused("neither existingAccounts nor firstBrokerLoginFlowAlias", cur, {"identityProviders": none}, "identityProviders[up-none]", "existingAccounts: refuse", "firstBrokerLoginFlowAlias")
-    refused("an empty firstBrokerLoginFlowAlias is not a choice", cur, {"identityProviders": [dict(none[0], firstBrokerLoginFlowAlias="")]}, "identityProviders[up-none]")
+    refused("neither existingAccounts nor firstBrokerLoginFlowAlias", cur, {"identityProviders": none}, "identityProviders, entry number 1 does not say what its first sign-in does", "existingAccounts: refuse", "firstBrokerLoginFlowAlias")
+    refused("an empty firstBrokerLoginFlowAlias is not a choice", cur, {"identityProviders": [dict(none[0], firstBrokerLoginFlowAlias="")]}, "identityProviders, entry number 1 does not say what its first sign-in does")
     for label, one in (("existingAccounts: refuse", dict(none[0], existingAccounts="refuse")), ("firstBrokerLoginFlowAlias", dict(none[0], firstBrokerLoginFlowAlias="first broker login")),
                        ("a flow of the installation's own", dict(none[0], firstBrokerLoginFlowAlias="my first sign-in"))):
         p = render(cur, {"identityProviders": [one]})
         ok(p.returncode == 0, f"either choice renders ({label}): {p.stderr.strip()[:200]}")
-    refused("the second provider says nothing", cur, {"identityProviders": providers(plain=False) + none}, "identityProviders[up-none]")
+    refused("the second provider says nothing", cur, {"identityProviders": providers(plain=False) + none}, "does not say what its first sign-in does")
     bad = providers(refuse=("up-oidc",))
     bad[0]["existingAccounts"] = "link"
     refused("a value other than refuse (schema)", cur, {"identityProviders": bad}, "existingAccounts")
@@ -269,11 +269,11 @@ try:
     def pfx(a1, a2, tmpl="${ALIAS}-${CLAIM.preferred_username}", users=()):
         m = [{"name": "pfx", "type": "oidc-username-idp-mapper", "syncMode": "IMPORT", "config": {"template": tmpl, "target": "LOCAL"}}]
         return {"identityProviders": [{"alias": a1, "providerId": "oidc", "firstBrokerLoginFlowAlias": "first broker login", "mappers": m}, {"alias": a2, "providerId": "oidc", "firstBrokerLoginFlowAlias": "first broker login"}], "users": [{"username": u, "groups": []} for u in users]}
-    refused("alias prefix: one alias begins with another and a hyphen", cur, pfx("ab", "ab-c"), '"ab"', '"ab-c"', "${ALIAS}")
-    refused("alias prefix: the other one uses the template", cur, {"identityProviders": list(reversed(pfx("ab", "ab-c")["identityProviders"]))}, '"ab-c"')
+    refused("alias prefix: one alias begins with another and a hyphen", cur, pfx("ab", "ab-c"), "followed by a hyphen is the beginning of the alias of entry number", "${ALIAS}")
+    refused("alias prefix: the other one uses the template", cur, {"identityProviders": list(reversed(pfx("ab", "ab-c")["identityProviders"]))}, "followed by a hyphen is the beginning of the alias of entry number")
     ok(render(cur, pfx("ab", "ab-c", tmpl="${CLAIM.preferred_username}")).returncode == 0, "alias prefix: without ${ALIAS} in a template the same aliases must render")
     ok(render(cur, pfx("ab", "abc")).returncode == 0, "alias prefix: aliases that do not overlap on a hyphen must render")
-    refused("alias prefix: a declared user begins with an alias and a hyphen", cur, pfx("ab", "xyz", users=("Ab-ada",)), "users[Ab-ada]", '"ab"')
+    refused("alias prefix: a declared user begins with an alias and a hyphen", cur, pfx("ab", "xyz", users=("Ab-ada",)), "users, entry number 1: the name starts with the alias of an identity provider and a hyphen")
     ok(render(cur, pfx("ab", "xyz", users=("abada", "ada"))).returncode == 0, "alias prefix: other users must render")
     ok(render(cur, pfx("ab", "xyz", tmpl="${CLAIM.x}", users=("ab-ada",))).returncode == 0, "alias prefix: a user named like that is fine where no provider uses ${ALIAS}")
 finally:
