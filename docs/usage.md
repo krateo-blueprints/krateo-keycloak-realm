@@ -55,8 +55,8 @@ recorded no user events at all. CI now checks every enabled type against the pin
 
 Each type and listener may appear once. Keycloak keeps both lists as sets and keycloak-config-kog
 compares them as sets, so a duplicate would never match the realm, which would be re-PUT and never
-converge. Since 0.3.2 the chart refuses a duplicate at render, naming it, e.g.
-`realm.events.types: "LOGIN" is listed twice`.
+converge. Since 0.3.2 the chart refuses a duplicate at render, naming the entry by its position, e.g.
+`realm.events.types, entry number 3: the value is listed twice`.
 
 ## Confidential clients (relying parties)
 
@@ -94,7 +94,7 @@ identity-lifecycle's joiner flow get their memberships from it, not from here.
 
 **A user must be in an admitted group.** While sign-in is restricted by group (`oidcConfig.enabled` with the portal client, admitting
 `oidcConfig.allowedGroups`, or every name in `groups[]` when that is empty), a `users[]` entry with no `groups` key, or with groups
-of which none is admitted, fails the render, naming the user and the admitted groups: it would be refused at its first sign-in
+of which none is admitted, fails the render, naming the user by its position: it would be refused at its first sign-in
 (`tenants` alone is not admitted by default). Add one of the admitted groups, or write `groups: []` when the user's membership is
 managed elsewhere (no admission check applies to it). `groups: []` renders no GroupMembership and needs neither
 `identityLifecycle` nor `baseURL`. With `oidcConfig.enabled: false` (or no portal client, or no admitted group) the key stays optional.

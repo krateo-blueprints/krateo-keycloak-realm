@@ -113,9 +113,9 @@ try:
     neg = [
         ("identityLifecycle.enabled false", [U("tenants")], [], True, nobase, "identityLifecycle.enabled"),
         ("empty baseURL", [U("tenants")], ["--set", "identityLifecycle.baseURL="], True, BASE, "identityLifecycle.baseURL"),
-        ("undeclared group", [U("tenants", "nope")], [], True, BASE, '"nope" is not declared in groups[]'),
+        ("undeclared group", [U("tenants", "nope")], [], True, BASE, "users, entry number 1, groups entry number 2: the group is not declared in groups[]"),
         ("kind not served", [U("tenants")], [], False, BASE, "--api-versions " + GM_API),
-        ("duplicate group", [U("tenants", "tenants")], [], True, BASE, '"tenants" is listed twice'),
+        ("duplicate group", [U("tenants", "tenants")], [], True, BASE, "users, entry number 1, groups entry number 2: the group is listed twice"),
         ("empty group name", [U("")], [], True, BASE, "minLength"),
     ]
     neg[-1][1][0]["groups"] = [""]
@@ -171,14 +171,14 @@ try:
     # requirement (0.13.0): a user with NO groups key cannot sign in where sign-in is group-restricted, so the render refuses it
     nokey = {"username": "ada", "email": "ada@example.com"}
     rc, _, err = render(cur, [nokey], base=BASE0)
-    want = "users[ada] declares no groups, so it can't sign in to krateo (admitted groups: admins, devs, sre). Fix: add one of the admitted groups (admins, devs, sre), or set groups: [] if its membership is managed elsewhere"
+    want = "users, entry number 1 declares no groups, so it can't sign in to the realm. Fix: add one of the admitted groups (oidcConfig.allowedGroups, or every name in groups[] when that is empty), or set groups: [] if its membership is managed elsewhere"
     if rc == 0 or want not in err:
         errors.append(f"requirement: a user without a groups key must fail with the message; rc={rc} {err.strip()[:300]}")
     else:
         print("requirement: no groups key + oidcConfig on -> fails:", want[:90])
     rc, _, err = render(cur, [nokey], base=BASE0 + ["--set-json", 'oidcConfig.allowedGroups=["admins"]'])
-    if rc == 0 or "(admitted groups: admins)" not in err:
-        errors.append(f"requirement: the message must name oidcConfig.allowedGroups when set; rc={rc} {err.strip()[:300]}")
+    if rc == 0 or want not in err:
+        errors.append(f"requirement: with oidcConfig.allowedGroups set the message must say where the admitted groups come from; rc={rc} {err.strip()[:300]}")
     rc, docs, err = render(cur, [dict(nokey, groups=[])], base=BASE0)
     if rc or gms(docs) or len(users_of(docs)) != 1:
         errors.append(f"requirement: groups: [] must pass and render no GroupMembership: rc={rc} {err[:200]}")
@@ -203,7 +203,7 @@ try:
             print(f"admission '{label}':", "passes" if ok else "fails -> " + msg[:110])
     admit("[devs], default admitted", ["devs"], [], True)
     admit("[tenants], default admitted", ["tenants"], [],
-          False, "users[ada].groups [tenants] contains no group admitted to sign in to krateo (admitted: admins, devs, sre). Add one of them, or set groups: [] if its membership is managed elsewhere")
+          False, "users, entry number 1: groups contains no group admitted to sign in to the realm (oidcConfig.allowedGroups, or every name in groups[] when that is empty). Add one of them, or set groups: [] if its membership is managed elsewhere")
     admit("[tenants], allowedGroups [tenants]", ["tenants"], ["--set-json", 'oidcConfig.allowedGroups=["tenants"]'], True)
     admit("[tenants, devs]", ["tenants", "devs"], [], True)
     admit("[tenants], oidcConfig off", ["tenants"], ["--set", "oidcConfig.enabled=false"], True)

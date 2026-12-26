@@ -40,7 +40,7 @@ def spec(*extra):
 
 
 def refusal(props, key="accountTheme", what="realm.accountTheme"):
-    """Render kr.requireRealmFields with a fake installed CRD that declares `props` and asks for accountTheme: returns helm's error text or ''."""
+    """Render kr.realmFieldsMissing with a fake installed CRD that declares `props` and asks for accountTheme: returns helm's error text or ''."""
     work = Path(tempfile.mkdtemp(prefix="realmthemes-crd-"))
     try:
         dst = work / "c"
@@ -49,7 +49,7 @@ def refusal(props, key="accountTheme", what="realm.accountTheme"):
         cy.write_text(cy.read_text().replace("CHART_VERSION", "0.0.0-ci"))
         crd = json.dumps({"spec": {"versions": [{"name": "v1", "schema": {"openAPIV3Schema": {"properties": {"spec": {"properties": {k: {} for k in props}}}}}}]}})
         (dst / "templates" / "zz-crd-test.yaml").write_text(
-            '{{- include "kr.requireRealmFields" (dict "crd" (fromJson `' + crd + '`) "keys" (list "'+key+'") "group" "keycloak.ogen.krateo.io" "what" "'+what+'" "fix" "upgrade keycloak-config-kog") -}}\n')
+            '{{- range $k := (include "kr.realmFieldsMissing" (dict "crd" (fromJson `' + crd + '`) "keys" (list "'+key+'")) | default "[]" | fromJsonArray) -}}{{- fail (printf "the CRD does not declare spec.%s, which '+what+' renders: upgrade keycloak-config-kog" $k) -}}{{- end -}}\n')
         p = subprocess.run(["helm", "template", "r", str(dst), "--set", "parentClient.redirectUris[0]=https://x/auth"], capture_output=True, text=True)
     finally:
         shutil.rmtree(work, ignore_errors=True)

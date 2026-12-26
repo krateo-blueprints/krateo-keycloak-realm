@@ -270,7 +270,7 @@ try:
     refused("oidcConfig acr not in the map", vals(oc(stepUp={"acrValues": ["platinum"]})), "oidcConfig.stepUp.acrValues", "not a key of")
     refused("oidcConfig acr of level 1", vals(oc(stepUp={"acrValues": ["silver"]})), "must map to level 2")
     refused("oidcConfig stepUp without acrValues", vals(oc(stepUp={"maxAge": "5m"})), "acrValues is required")
-    refused("oidcConfig stepUp on a client not bound to the ladder", vals(with_entry(stepUp=False)), "needs publicClients[example-cli].stepUp: true")
+    refused("oidcConfig stepUp on a client not bound to the ladder", vals(with_entry(stepUp=False)), "oidcConfig.stepUp needs stepUp: true")
     refused("reserved allowedGroups", vals(oc(allowedGroups=["krateo:loa:2"])), "reserved")
     refused("undeclared key", vals(with_entry(secret="x")), "secret")
     refused("undeclared oidcConfig key", vals(oc(clientSecret="x")), "clientSecret")

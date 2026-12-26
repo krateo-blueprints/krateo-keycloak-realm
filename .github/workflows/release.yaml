@@ -48,12 +48,12 @@ jobs:
       contents: read # check out the chart, so the placeholder check does not depend on the repository being public
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The release of keycloak-config-kog that declares supportedLocales is written in one place, kr.kogSupportedLocalesFloor, as NEXT-RELEASE until
+      # The release of keycloak-config-kog that declares supportedLocales is written in one place, the sentence in templates/realm.yaml, as NEXT-RELEASE until
       # it is known. Lint stays green with the placeholder; a release must not carry it, or the refusal would tell people to install "NEXT-RELEASE".
       - name: The chart must not carry the NEXT-RELEASE placeholder
         run: |
           if grep -rn "NEXT-RELEASE" helm/; then
-            echo "::error::NEXT-RELEASE is still in the chart: set kr.kogSupportedLocalesFloor in templates/_helpers.tpl to the keycloak-config-kog release that declares supportedLocales."
+            echo "::error::NEXT-RELEASE is still in the chart: set the release in the supportedLocales sentence of templates/realm.yaml to the keycloak-config-kog release that declares supportedLocales."
             exit 1
           fi
       - name: The commit being released must have passed lint

@@ -160,8 +160,8 @@ refused("no acr.loa.map", {"stepUpLadder": {"enabled": True}}, "stepUpLadder.ena
 refused("map without level 2", merge(LADDER, {"realm": {"attributes": {"acr.loa.map": '{"silver":1}'}}}), "level 2")
 refused("map without level 1", merge(LADDER, {"realm": {"attributes": {"acr.loa.map": '{"gold":2}'}}}), "level 1")
 refused("map not JSON", merge(LADDER, {"realm": {"attributes": {"acr.loa.map": "gold=2"}}}), "acr.loa.map")
-refused("stepUp acr at level 1", merge(LADDER, {"oidcConfig": {"stepUp": {"acrValues": ["silver"]}}}), "silver", "level 2")
-refused("stepUp acr not in map", merge(LADDER, {"oidcConfig": {"stepUp": {"acrValues": ["platinum"]}}}), "platinum", "acr.loa.map")
+refused("stepUp acr at level 1", merge(LADDER, {"oidcConfig": {"stepUp": {"acrValues": ["silver"]}}}), "level 2")
+refused("stepUp acr not in map", merge(LADDER, {"oidcConfig": {"stepUp": {"acrValues": ["platinum"]}}}), "an acr value is not a key", "acr.loa.map")
 refused("portal client off", merge(LADDER, {"parentClient": {"enabled": False}}), "parentClient.enabled")
 for _a in ("registration", "browser", "forms", "clients"):
     refused(f"built-in alias {_a}", merge(LADDER, {"stepUpLadder": {"flowAlias": _a}}), "built-in flow")

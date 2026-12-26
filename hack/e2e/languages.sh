@@ -566,7 +566,7 @@ CRDN=keycloakrealms.keycloak.ogen.krateo.io
 PROP=$(kc get crd $CRDN -o json | jq -c '[.spec.versions[] | select(.name == "v1") | .schema.openAPIV3Schema.properties.spec.properties.supportedLocales][0]')
 [ "$PROP" != null ] && pass "the installed CRD declares spec.supportedLocales" || fail "the installed CRD of $KOGV does not declare spec.supportedLocales"
 kc get crd $CRDN -o json | jq 'del(.spec.versions[].schema.openAPIV3Schema.properties.spec.properties.supportedLocales)' | kc replace -f - >/dev/null && pass "the field is taken out of the CRD (the shape of $OLDKOGV, whose chart does not describe it)" || fail "could not edit the CRD"
-FLOOR=$(sed -n 's/.*define "kr.kogSupportedLocalesFloor" -}}\(.*\){{- end -}}.*/\1/p' "$CHART/templates/_helpers.tpl")
+FLOOR=$(sed -n 's/.*declares KeycloakRealm.spec.supportedLocales (>= \([^)]*\)).*/\1/p' "$CHART/templates/realm.yaml")
 [ -n "$FLOOR" ] && echo "the release named in the refusal is read from the chart: $FLOOR" || fail "could not read the release the chart names"
 INTL=on_en
 mkvalues > $WK/values.yaml

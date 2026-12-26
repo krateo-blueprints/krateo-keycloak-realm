@@ -152,7 +152,7 @@ rendered object, in a status, in an event or in a log (the end-to-end test searc
 
 **The password satisfies `realm.passwordPolicy`.** Length and classes are derived from `minLength`, `upperCase`, `lowerCase`, `digits` and `specialChars`
 (every generated password carries at least one lower-case letter, one upper-case letter, one digit and one symbol of `-_.` (letters, digits and these three: nothing a shell, a URL or YAML treats specially), and at least the
-policy's counts), and the render fails, naming `users[<name>].generatedPassword...`, for what cannot be satisfied. External Secrets' Password generator
+policy's counts), and the render fails, naming `users, entry number N: generatedPassword...`, for what cannot be satisfied. External Secrets' Password generator
 places exactly the digits and symbols asked for but draws the other characters from a random mix of lower and upper case, so those two classes would be
 only *likely*; the chart therefore uses one generator per class (body, lower-case, upper-case, digits, symbols) joined by the `ExternalSecret`'s template, so
 every count is guaranteed, not probable. `notUsername`, `notEmail` and `history` hold for a random password. **`extra` is not checked** (a `regexPattern`,

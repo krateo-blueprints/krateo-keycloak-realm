@@ -33,7 +33,7 @@ When the sign-in is older than the client allows (`max_age`), Keycloak shows its
 
     KEYCLOAK_TOKEN=... python3 hack/check-old-flow-clients.py --url <keycloak url> --realm <realm> --alias <stepUpLadder.flowAlias>
 
-With `realmFlowSecurityKeys` the render also refuses, naming them, while a `KeycloakClientFlowBinding` that this release does not own still names the old flow.
+With `realmFlowSecurityKeys` the render also refuses while a `KeycloakClientFlowBinding` that this release does not own still names the old flow.
 
 What a key does then (`e2e-realm-flow`, with a simulated key; try a real one in the browsers you support):
 

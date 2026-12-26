@@ -128,7 +128,7 @@ refused("no acrValues", step(ttl="15m"), "acrValues")
 refused("unknown member", step(acrValues=["gold"], level=2))
 refused("acrValue not in acr.loa.map",
         {"realm": {"attributes": {"acr.loa.map": LOA}}, **step(acrValues=["gold", "platinum"])},
-        "platinum", "acr.loa.map", "gold, silver")
+        "an acr value is not a key", "acr.loa.map")
 refused("acr.loa.map not JSON", {"realm": {"attributes": {"acr.loa.map": "gold=2"}}, **step(acrValues=["gold"])}, "acr.loa.map")
 ok = oidc({"realm": {"attributes": {"acr.loa.map": LOA}}, **step(acrValues=["silver", "gold"])})
 if ok["spec"]["stepUp"]["acrValues"] != ["silver", "gold"]:

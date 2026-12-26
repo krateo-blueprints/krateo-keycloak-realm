@@ -180,17 +180,17 @@ try:
         ("depth 1 (full path)", [prov([adv("a", "/tenants", "team-a")])], "full path of depth 2 or more"),
         ("depth 1 (bare name)", [prov([adv("a", "tenants", "team-a")])], "full path of depth 2 or more"),
         ("no group", [prov([{"name": "a", "type": "oidc-advanced-group-idp-mapper", "includeAncestors": True, "claims": [{"key": "groups", "value": "x"}]}])], "full path of depth 2 or more"),
-        ("two pairs", [prov([dict(base(), claims=[{"key": "groups", "value": "a"}, {"key": "groups", "value": "b"}])])], "exactly one claims pair, found 2"),
-        ("no pair", [prov([{k: v for k, v in base().items() if k != "claims"}])], "exactly one claims pair, found 0"),
-        ("saml two pairs", [prov([dict(adv("a", "/tenants/test", "x", kind="saml"), attributes=[{"key": "g", "value": "a"}, {"key": "g", "value": "b"}])], kind="saml")], "exactly one attributes pair, found 2"),
+        ("two pairs", [prov([dict(base(), claims=[{"key": "groups", "value": "a"}, {"key": "groups", "value": "b"}])])], "exactly one claims pair"),
+        ("no pair", [prov([{k: v for k, v in base().items() if k != "claims"}])], "exactly one claims pair"),
+        ("saml two pairs", [prov([dict(adv("a", "/tenants/test", "x", kind="saml"), attributes=[{"key": "g", "value": "a"}, {"key": "g", "value": "b"}])], kind="saml")], "exactly one attributes pair"),
         ("regex true", [prov([base(regex=True)])], "needs regex not true"),
-        ("mismatched syncMode", [prov([adv("a", "/tenants/test", "x"), adv("b", "/tenants/other", "y", sync="IMPORT")])], 'mappers "a" and "b" share the ancestor /tenants but differ'),
-        ("mismatched syncMode (absent)", [prov([adv("a", "/tenants/test", "x"), adv("b", "/tenants/other", "y", sync=None)])], 'mappers "a" and "b" share the ancestor /tenants but differ'),
-        ("mismatched key", [prov([adv("a", "/tenants/test", "x"), adv("b", "/tenants/other", "y", key="roles")])], 'mappers "a" and "b" share the ancestor /tenants but differ'),
+        ("mismatched syncMode", [prov([adv("a", "/tenants/test", "x"), adv("b", "/tenants/other", "y", sync="IMPORT")])], "this mapper and an earlier one share an ancestor but differ"),
+        ("mismatched syncMode (absent)", [prov([adv("a", "/tenants/test", "x"), adv("b", "/tenants/other", "y", sync=None)])], "this mapper and an earlier one share an ancestor but differ"),
+        ("mismatched key", [prov([adv("a", "/tenants/test", "x"), adv("b", "/tenants/other", "y", key="roles")])], "this mapper and an earlier one share an ancestor but differ"),
         # type can differ within a provider only between an oidc and a saml advanced mapper, which the provider-type checks refuse first
-        ("mismatched type (oidc and saml mapper in one provider)", [prov([adv("a", "/tenants/test", "x"), adv("b", "/tenants/other", "y", kind="saml")])], "].attributes is for a saml provider"),
-        ("name collision", [prov([adv("a", "/tenants/test", "x"), {"name": "ancestor-tenants-bd3790e4", "type": "oidc-hardcoded-group-idp-mapper"}])], 'named "ancestor-tenants-bd3790e4"'),
-        ("declared mapper on the ancestor (index path)", [prov([adv("a", "/tenants/test", "x"), {"name": "direct", "type": "oidc-hardcoded-group-idp-mapper", "group": "/tenants"}])], "identityProviders[0].mappers[1] (\"direct\") targets /tenants, which includeAncestors already manages for provider \"up\""),
+        ("mismatched type (oidc and saml mapper in one provider)", [prov([adv("a", "/tenants/test", "x"), adv("b", "/tenants/other", "y", kind="saml")])], "attributes is for a saml provider"),
+        ("name collision", [prov([adv("a", "/tenants/test", "x"), {"name": "ancestor-tenants-bd3790e4", "type": "oidc-hardcoded-group-idp-mapper"}])], "a generated ancestor mapper (includeAncestors) is named like this declared mapper"),
+        ("declared mapper on the ancestor (index path)", [prov([adv("a", "/tenants/test", "x"), {"name": "direct", "type": "oidc-hardcoded-group-idp-mapper", "group": "/tenants"}])], "identityProviders, entry number 1, mappers entry number 2 targets a group that includeAncestors already manages"),
         ("declared mapper on the ancestor", [prov([adv("a", "/tenants/test", "x"), {"name": "direct", "type": "oidc-hardcoded-group-idp-mapper", "group": "/tenants"}])], "Mappers on the same group OR together"),
         ("declared mapper on the ancestor (bare name)", [prov([adv("a", "/tenants/test", "x"), {"name": "direct", "type": "oidc-hardcoded-group-idp-mapper", "group": "tenants"}])], "Mappers on the same group OR together"),
         ("declared mapper on a middle ancestor", [prov([adv("a", "/a/b/c", "x"), adv("direct", "/a/b", "y", inc=False)])], "Mappers on the same group OR together"),
@@ -199,13 +199,13 @@ try:
         rc, _, err = helm(cur, provs, ["--skip-schema-validation"] if label in ("wrong type", "no group") else [])
         if rc == 0:
             errors.append(f"refusal '{label}': the render SUCCEEDED")
-        elif text not in err or "identityProviders[" not in err:
+        elif text not in err or "identityProviders, entry number" not in err:
             errors.append(f"refusal '{label}': failed, but without {text!r}: {err.strip()[:400]}")
         else:
             print(f"refusal '{label}':", next(l for l in err.splitlines() if text in l).strip()[:230])
     # the key path is named
     rc, _, err = helm(cur, [prov([adv("x", "/tenants/test", "x", inc=None), adv("a", "/tenants/test", "x", regex=True)])])
-    check(rc != 0 and "identityProviders[0].mappers[1].includeAncestors" in err, f"refusal: the key path identityProviders[i].mappers[j].includeAncestors is not named: {err[:300]}")
+    check(rc != 0 and "identityProviders, entry number 1, mappers entry number 2: includeAncestors needs regex not true" in err, f"refusal: the entry numbers of the provider and the mapper are not named: {err[:300]}")
     # schema: type only, never a conditional
     schema = json.loads((CHART / "values.schema.json").read_text())
     ia = schema["properties"]["identityProviders"]["items"]["properties"]["mappers"]["items"]["properties"]["includeAncestors"]

@@ -134,7 +134,7 @@ try:
     rm_long, _ = realm("--set", "realm.sessions.ssoSessionMaxLifespan=3600", "--set", "realm.rememberMeSessions.maxLifespan=86400")
     if rm_long.get("ssoSessionMaxLifespanRememberMe") != 86400:
         errors.append("a Remember-me lifespan longer than the session cap must render (Keycloak accepts it)")
-    refused("idle above max", "realm.sessions.ssoSessionIdleTimeout (7200) is greater than realm.sessions.ssoSessionMaxLifespan (3600)",
+    refused("idle above max", "realm.sessions.ssoSessionIdleTimeout is greater than realm.sessions.ssoSessionMaxLifespan",
             "--set", "realm.sessions.ssoSessionIdleTimeout=7200", "--set", "realm.sessions.ssoSessionMaxLifespan=3600")
     refused("a negative session value", "minimum", "--set", "realm.sessions.ssoSessionMaxLifespan=-1")
     refused("an unknown sessions key", "additional", "--set", "realm.sessions.nope=1")
@@ -174,7 +174,7 @@ try:
         shutil.rmtree(g, ignore_errors=True)
         shutil.copytree(dst, g)
         (g / "templates" / "zz-gate.yaml").write_text(
-            '{{- include "kr.requireRealmFields" (dict "crd" (fromJson `%s`) "keys" (list "passwordPolicy" "failureFactor") "group" "keycloak.ogen.krateo.io") -}}\n' % json.dumps(crd))
+            '{{- range $k := (include "kr.realmFieldsMissing" (dict "crd" (fromJson `%s`) "keys" (list "passwordPolicy" "failureFactor") "group" "keycloak.ogen.krateo.io") | default "[]" | fromJsonArray) -}}{{- fail (printf "the CRD does not declare spec.%%s: upgrade keycloak-config-kog" $k) -}}{{- end -}}\n' % json.dumps(crd))
         return helm(chart=g)
     rc, _, err = gate({"realm": {}, "failureFactor": {}})
     if rc == 0 or "spec.passwordPolicy" not in err or "keycloak-config-kog" not in err:
@@ -188,7 +188,7 @@ try:
     sg = work / "g3"
     shutil.copytree(dst, sg)
     (sg / "templates" / "zz-gate.yaml").write_text(
-        '{{- include "kr.requireRealmFields" (dict "crd" (fromJson `%s`) "keys" (list "ssoSessionIdleTimeout" "ssoSessionMaxLifespan") "group" "keycloak.ogen.krateo.io") -}}\n'
+        '{{- range $k := (include "kr.realmFieldsMissing" (dict "crd" (fromJson `%s`) "keys" (list "ssoSessionIdleTimeout" "ssoSessionMaxLifespan") "group" "keycloak.ogen.krateo.io") | default "[]" | fromJsonArray) -}}{{- fail (printf "the CRD does not declare spec.%%s: upgrade keycloak-config-kog" $k) -}}{{- end -}}\n'
         % json.dumps({"spec": {"versions": [{"name": "v1", "schema": {"openAPIV3Schema": {"properties": {"spec": {"properties": {"ssoSessionIdleTimeout": {}}}}}}}]}}))
     rc, _, err = helm(chart=sg)
     if rc == 0 or "spec.ssoSessionMaxLifespan" not in err:
@@ -201,7 +201,7 @@ try:
         shutil.rmtree(g4, ignore_errors=True)
         shutil.copytree(dst, g4)
         (g4 / "templates" / "zz-gate.yaml").write_text(
-            '{{- include "kr.requireRealmFields" (dict "crd" (fromJson `%s`) "keys" (fromJsonArray `%s`) "group" "keycloak.ogen.krateo.io") -}}\n' % (json.dumps(crd), json.dumps(keys)))
+            '{{- range $k := (include "kr.realmFieldsMissing" (dict "crd" (fromJson `%s`) "keys" (fromJsonArray `%s`) "group" "keycloak.ogen.krateo.io") | default "[]" | fromJsonArray) -}}{{- fail (printf "the CRD does not declare spec.%%s: upgrade keycloak-config-kog" $k) -}}{{- end -}}\n' % (json.dumps(crd), json.dumps(keys)))
         return helm(chart=g4)
     # the keys the chart really renders for each case come from the render itself
     sess_keys = sorted(k for k in realm("--set", "realm.sessions.ssoSessionIdleTimeout=60", "--set", "realm.sessions.ssoSessionMaxLifespan=120",
@@ -214,10 +214,22 @@ try:
         errors.append(f"control: passwordPolicy against the same CRD was not refused naming only it: rc={rc} {err.strip()[:300]}")
     g = work / "g2"
     shutil.copytree(dst, g)
-    (g / "templates" / "zz-gate.yaml").write_text('{{- include "kr.requireRealmFields" (dict "crd" (dict) "keys" (list "passwordPolicy") "group" "x") -}}\n')
+    (g / "templates" / "zz-gate.yaml").write_text('{{- range $k := (include "kr.realmFieldsMissing" (dict "crd" (dict) "keys" (list "passwordPolicy") "group" "x")' + ' | default "[]" | fromJsonArray) -}}{{- fail "missing" -}}{{- end -}}\n')
     rc, _, err = helm(chart=g)
     if rc != 0:
         errors.append(f"an empty lookup (offline) was refused: {err.strip()[:300]}")
+    # the names in the unknown-preset sentence are written by hand: they must be exactly the keys of $presets in the helper
+    import re
+    helpers = (CHART / "templates" / "_helpers.tpl").read_text()
+    pm = re.search(r'\$presets := dict ((?:"[A-Za-z0-9]+" \(dict [^)]*\) ?)+)-}}', helpers)
+    sm = re.search(r'realm\.bruteForce\.preset is not a known preset \(known: ([^)]*)\)', helpers)
+    if not pm or not sm:
+        errors.append("the preset table or the unknown-preset sentence was not found in _helpers.tpl")
+    else:
+        keys_ = re.findall(r'"([A-Za-z0-9]+)" \(dict', pm.group(1))
+        named = [x.strip() for x in sm.group(1).split(",")]
+        if sorted(keys_) != sorted(named) or not keys_:
+            errors.append(f"the unknown-preset sentence names {named} but $presets has {keys_}")
 finally:
     shutil.rmtree(work, ignore_errors=True)
 

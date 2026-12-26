@@ -68,7 +68,7 @@ a valid label value, and usernames.Bounded(username, 56) (krateo-platformops/plu
     when the annotation is needed.
 A username whose bounded form is still not a label value (one that starts with a character outside [a-z0-9], e.g. "_svc") has no
 valid label under this frozen contract: fail the render, naming it, instead of an apply error that wedges every later upgrade.
-`splitList ""` yields the UTF-8 characters and `len` of a string is its byte length. Input: the raw username. */ -}}
+`splitList ""` yields the UTF-8 characters and `len` of a string is its byte length. Input: the raw username. Renders "!invalid" instead when no valid label exists; kr.check then fails (the caller must not render it). */ -}}
 {{- define "kr.usernameLabel" -}}
 {{- $u := . -}}
 {{- if and (le (len $u) 63) (regexMatch "^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$" $u) -}}
@@ -85,9 +85,10 @@ valid label under this frozen contract: fail the render, naming it, instead of a
 {{- $b = printf "%s--%s" ($p | trunc 42) ($u | sha256sum | trunc 12) -}}
 {{- end -}}
 {{- if not (regexMatch "^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$" $b) -}}
-{{- fail (printf "users: username %q has no valid identity.krateo.io/user label value (its bounded form %q does not start with [a-z0-9]); identity-lifecycle's label contract is frozen, so use a username that starts with a letter or digit" $u $b) -}}
-{{- end -}}
+{{- print "!invalid" -}}
+{{- else -}}
 {{- $b -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -122,11 +123,13 @@ Input: dict realm, username. */ -}}
 {{- end -}}
 
 {{- /* The checks on an authn OIDCConfig spec.stepUp, for oidcConfig.stepUp and for publicClients[].oidcConfig.stepUp (one
-rule set, so the two cannot drift). Args: v (the effective values), path (the values key, named in every error), stepUp (the map). */ -}}
-{{- define "kr.checkStepUp" -}}
-{{- $v := .v -}}{{- $path := .path -}}{{- $s := .stepUp -}}
+rule set, so the two cannot drift). Args: v (the effective values), stepUp (the map). Renders the word for the first rule broken
+(acrValues, maxAge, ttl, notjson, notkey), or nothing; the caller fails with its own sentence, naming its key. */ -}}
+{{- define "kr.stepUpProblem" -}}
+{{- $v := .v -}}{{- $s := .stepUp -}}
+{{- $problem := "" -}}
 {{- if not $s.acrValues -}}
-{{- fail (printf "%s.acrValues is required and needs at least one value (remove %s to leave step-up off)" $path $path) -}}
+{{- $problem = $problem | default "acrValues" -}}
 {{- end -}}
 {{- /* authn's resolveStepUp/validate (stepup.go): maxAge must be positive and ttl at least MinStepUpTTL = 10m
 (the Kubernetes CSR API's minimum, stepup.go:45), else authn marks the config misconfigured and advertises
@@ -134,48 +137,51 @@ no step-up. The schema limits both to a simple duration (h, m, s); the seconds a
 {{- $maxAge := $s.maxAge | default "5m" -}}
 {{- $ttl := $s.ttl | default "15m" -}}
 {{- if le (include "kr.durationSeconds" $maxAge | int) 0 -}}
-{{- fail (printf "%s.maxAge %q must be greater than zero (authn refuses a step-up config with maxAge <= 0)" $path $maxAge) -}}
+{{- $problem = $problem | default "maxAge" -}}
 {{- end -}}
 {{- if lt (include "kr.durationSeconds" $ttl | int) 600 -}}
-{{- fail (printf "%s.ttl %q is under 10m: authn's MinStepUpTTL is 10m (the Kubernetes CSR API's minimum) and it refuses a shorter ttl, so no step-up would be advertised. Use 10m or more" $path $ttl) -}}
+{{- $problem = $problem | default "ttl" -}}
 {{- end -}}
 {{- $loa := index ($v.realm.attributes | default dict) "acr.loa.map" -}}
 {{- if $loa -}}
 {{- $map := $loa | fromJson -}}
 {{- if hasKey $map "Error" -}}
-{{- fail (printf "realm.attributes[\"acr.loa.map\"] is not a JSON object: %s" $map.Error) -}}
+{{- $problem = $problem | default "notjson" -}}
 {{- end -}}
 {{- range $s.acrValues -}}
 {{- if not (hasKey $map .) -}}
-{{- fail (printf "%s.acrValues: %q is not a key of realm.attributes[\"acr.loa.map\"] (%s); Keycloak would never issue that acr. Add it to the map or remove it from acrValues" $path . (keys $map | sortAlpha | join ", ")) -}}
+{{- $problem = $problem | default "notkey" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- $problem -}}
 {{- end -}}
 
 {{- /* With stepUpLadder.enabled the ladder asks for the OTP only at level 2, so a step-up acr of any other level would be
-satisfied by the password. Args: v, path, acrValues. */ -}}
-{{- define "kr.checkStepUpLevel2" -}}
+satisfied by the password. Args: v, acrValues. Renders "level2" when one does not map to level 2 (the caller fails with its own sentence), else nothing. */ -}}
+{{- define "kr.stepUpLevel2Problem" -}}
 {{- $lmap := index (.v.realm.attributes | default dict) "acr.loa.map" | fromJson -}}
-{{- $path := .path -}}
+{{- $problem := "" -}}
 {{- range .acrValues -}}
 {{- if ne (printf "%v" (index $lmap .)) "2" -}}
-{{- fail (printf "%s.acrValues: %q must map to level 2 in realm.attributes[\"acr.loa.map\"] when stepUpLadder.enabled (it maps to %v): the ladder asks for the OTP only at level 2, so a step-up for any other acr would be satisfied by the password" $path . (index $lmap .)) -}}
+{{- $problem = "level2" -}}
 {{- end -}}
 {{- end -}}
+{{- $problem -}}
 {{- end -}}
 
 {{- define "kr.check" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
 {{- /* users[].generatedPassword is for an account that signs in: refused first, so this is the message a leaver or a disabled account gets. */ -}}
+{{- $ug := 0 -}}
 {{- range $v.users -}}
+{{- $ug = add1 $ug -}}
 {{- if and .generatedPassword .generatedPassword.enabled -}}
-{{- $at := printf "users[%s].generatedPassword" .username -}}
 {{- if .deactivated -}}
-{{- fail (printf "%s.enabled with users[%s].deactivated: a deactivated account is switched off and signs in nowhere, so a password for it is never used. Remove one of the two" $at .username) -}}
+{{- fail (printf "users, entry number %d: generatedPassword.enabled with deactivated: a deactivated account is switched off and signs in nowhere, so a password for it is never used. Remove one of the two" $ug) -}}
 {{- end -}}
 {{- if and (hasKey . "enabled") (not .enabled) -}}
-{{- fail (printf "%s.enabled with users[%s].enabled: false: the account is created disabled and signs in nowhere, so a password for it is never used. Remove one of the two" $at .username) -}}
+{{- fail (printf "users, entry number %d: generatedPassword.enabled with enabled: false: the account is created disabled and signs in nowhere, so a password for it is never used. Remove one of the two" $ug) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -199,9 +205,11 @@ opt-out for a user whose membership is managed elsewhere (e.g. by identity-lifec
 {{- if not $admitted -}}{{- range $v.groups -}}{{- $admitted = append $admitted .name -}}{{- end -}}{{- end -}}
 {{- $restricts := and $v.oidcConfig.enabled $v.parentClient.enabled $admitted -}}
 {{- $withGroups := list -}}
+{{- $un := 0 -}}
 {{- range $v.users -}}
+{{- $un = add1 $un -}}
 {{- if and $restricts (not .deactivated) (not (hasKey . "groups")) -}}
-{{- fail (printf "users[%s] declares no groups, so it can't sign in to %s (admitted groups: %s). Fix: add one of the admitted groups (%s), or set groups: [] if its membership is managed elsewhere" .username $v.realm.name (join ", " $admitted) (join ", " $admitted)) -}}
+{{- fail (printf "users, entry number %d declares no groups, so it can't sign in to the realm. Fix: add one of the admitted groups (oidcConfig.allowedGroups, or every name in groups[] when that is empty), or set groups: [] if its membership is managed elsewhere" $un) -}}
 {{- end -}}
 {{- /* A non-empty list that holds no admitted group is as unable to sign in as a missing key. `groups: []` is exempt. */ -}}
 {{- if and $restricts (not .deactivated) .groups -}}
@@ -209,20 +217,22 @@ opt-out for a user whose membership is managed elsewhere (e.g. by identity-lifec
 {{- $admittedNames := list -}}{{- range $admitted -}}{{- $admittedNames = append $admittedNames (trimPrefix "/" .) -}}{{- end -}}
 {{- range .groups -}}{{- if has . $admittedNames -}}{{- $any = true -}}{{- end -}}{{- end -}}
 {{- if not $any -}}
-{{- fail (printf "users[%s].groups [%s] contains no group admitted to sign in to %s (admitted: %s). Add one of them, or set groups: [] if its membership is managed elsewhere" .username (join ", " .groups) $v.realm.name (join ", " $admitted)) -}}
+{{- fail (printf "users, entry number %d: groups contains no group admitted to sign in to the realm (oidcConfig.allowedGroups, or every name in groups[] when that is empty). Add one of them, or set groups: [] if its membership is managed elsewhere" $un) -}}
 {{- end -}}
 {{- end -}}
 {{- if and .groups (not .deactivated) -}}
 {{- $withGroups = append $withGroups . -}}
 {{- $u := . -}}
 {{- $seenG := dict -}}
+{{- $gj := 0 -}}
 {{- range .groups -}}
+{{- $gj = add1 $gj -}}
 {{- if hasKey $seenG . -}}
-{{- fail (printf "users[%s].groups: %q is listed twice (one membership per group; remove the duplicate). A render check rather than uniqueItems in values.schema.json, which a Kubernetes CRD refuses" $u.username .) -}}
+{{- fail (printf "users, entry number %d, groups entry number %d: the group is listed twice (one membership per group; remove the duplicate). A render check rather than uniqueItems in values.schema.json, which a Kubernetes CRD refuses" $un $gj) -}}
 {{- end -}}
 {{- $_ := set $seenG . true -}}
 {{- if not (hasKey $declared .) -}}
-{{- fail (printf "users[%s].groups: %q is not declared in groups[] (declared: %s); a membership of an undeclared group would wait forever. Add it to groups[] or remove it here" $u.username . (keys $declared | sortAlpha | join ", ")) -}}
+{{- fail (printf "users, entry number %d, groups entry number %d: the group is not declared in groups[]; a membership of an undeclared group would wait forever. Add it to groups[] or remove it here" $un $gj) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -240,10 +250,10 @@ touched (the KOG treats it as create-only; the UserLifecycle is the only thing t
 {{- end -}}
 {{- if $deact -}}
 {{- if not $v.identityLifecycle.enabled -}}
-{{- fail (printf "users[].deactivated (set on %s) needs identityLifecycle.enabled: the UserLifecycle authenticates with identity-lifecycle's client and Secret, which are rendered only then" (join ", " $deact)) -}}
+{{- fail "users[].deactivated needs identityLifecycle.enabled: the UserLifecycle authenticates with identity-lifecycle's client and Secret, which are rendered only then" -}}
 {{- end -}}
 {{- if not $v.identityLifecycle.baseURL -}}
-{{- fail (printf "users[].deactivated (set on %s) needs identityLifecycle.baseURL: the base URL of the Keycloak the UserLifecycle controller calls (the admin API, e.g. http://keycloak-service.keycloak-system.svc:8080 in cluster); this chart cannot derive it" (join ", " $deact)) -}}
+{{- fail "users[].deactivated needs identityLifecycle.baseURL: the base URL of the Keycloak the UserLifecycle controller calls (the admin API, e.g. http://keycloak-service.keycloak-system.svc:8080 in cluster); this chart cannot derive it" -}}
 {{- end -}}
 {{- $ulApi := "identity.krateo.io/v1alpha1/UserLifecycle" -}}
 {{- if not ($.Capabilities.APIVersions.Has $ulApi) -}}
@@ -253,13 +263,31 @@ touched (the KOG treats it as create-only; the UserLifecycle is the only thing t
 {{- /* users[].generatedPassword: a password made inside the cluster for an account a PROGRAM signs in with. Every refusal names the key.
 The plan helper checks the password against realm.passwordPolicy (length and character classes). */ -}}
 {{- $genSecrets := dict -}}
+{{- $uq := 0 -}}
 {{- range $v.users -}}
+{{- $uq = add1 $uq -}}
 {{- if and .generatedPassword .generatedPassword.enabled -}}
-{{- $at := printf "users[%s].generatedPassword" .username -}}
 {{- $obj := .name | default (include "kr.userObjName" (dict "realm" $v.realm.name "username" .username)) -}}
 {{- $plan := include "kr.generatedPasswordPlan" (dict "v" $v "user" . "obj" $obj) | fromYaml -}}
+{{- if eq $plan.problem "classes" -}}
+{{- fail (printf "users, entry number %d: realm.passwordPolicy asks for more characters (minLength, or the sum of lowerCase + upperCase + digits + specialChars, each counted at least 1, plus one free character, with at least one lower-case letter, one upper-case letter, one digit and one symbol in every generated password) than it allows (the maxLength(N) entry of realm.passwordPolicy.extra, or Keycloak's default of 64): no password can satisfy it. Fix: lower realm.passwordPolicy.minLength or the class counts, or raise the maxLength(N) entry of realm.passwordPolicy.extra" $uq) -}}
+{{- else if eq $plan.problem "below" -}}
+{{- fail (printf "users, entry number %d: generatedPassword.length is below realm.passwordPolicy.minLength: Keycloak would refuse the password. Raise length or leave it unset (0 derives it from the policy)" $uq) -}}
+{{- else if eq $plan.problem "exceed" -}}
+{{- fail (printf "users, entry number %d: generatedPassword.length must exceed the characters the policy's classes need (the sum of realm.passwordPolicy lowerCase + upperCase + digits + specialChars, each counted at least 1; every generated password carries at least one lower-case letter, one upper-case letter, one digit and one symbol, plus one free character). Raise length or leave it unset" $uq) -}}
+{{- else if eq $plan.problem "above" -}}
+{{- fail (printf "users, entry number %d: generatedPassword.length is above the longest password this realm accepts (Keycloak's default of 64, or the maxLength(N) entry of realm.passwordPolicy.extra). Lower length or leave it unset" $uq) -}}
+{{- else if eq $plan.problem "minute" -}}
+{{- fail (printf "users, entry number %d: generatedPassword.rotateEvery is below one minute" $uq) -}}
+{{- else if eq $plan.problem "thirds" -}}
+{{- fail (printf "users, entry number %d: generatedPassword.rotateEvery is more than two thirds of realm.passwordPolicy.expireDays: too little time left to notice a failed rotation. Use at most two thirds of expireDays" $uq) -}}
+{{- else if eq $plan.problem "generation" -}}
+{{- fail (printf "users, entry number %d: generatedPassword.generation must be 1 or more (it is raised to rotate the password, never lowered)" $uq) -}}
+{{- else if $plan.problem -}}
+{{- fail (printf "users, entry number %d: generatedPassword breaks a rule of this chart" $uq) -}}
+{{- end -}}
 {{- if hasKey $genSecrets $plan.secret -}}
-{{- fail (printf "%s.secretName %q is also the Secret of users[%s]: two accounts would write one Secret. Give each its own" $at $plan.secret (get $genSecrets $plan.secret)) -}}
+{{- fail (printf "users, entry number %d: generatedPassword.secretName is also the Secret of an earlier user: two accounts would write one Secret. Give each its own" $uq) -}}
 {{- end -}}
 {{- $_ := set $genSecrets $plan.secret .username -}}
 {{- end -}}
@@ -267,17 +295,17 @@ The plan helper checks the password against realm.passwordPolicy (length and cha
 {{- if $genSecrets -}}
 {{- range $api := list "external-secrets.io/v1/ExternalSecret" "generators.external-secrets.io/v1alpha1/Password" -}}
 {{- if not ($.Capabilities.APIVersions.Has $api) -}}
-{{- fail (printf "users[].generatedPassword (set on %s) needs the kind %s, which this cluster does not serve: install the External Secrets Operator (a release serving external-secrets.io/v1 and its Password generator) first. For an offline render (helm template) pass --api-versions %s" (values $genSecrets | sortAlpha | join ", ") $api $api) -}}
+{{- fail (printf "users[].generatedPassword needs the kind %s, which this cluster does not serve: install the External Secrets Operator (a release serving external-secrets.io/v1 and its Password generator) first. For an offline render (helm template) pass --api-versions %s" $api $api) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if $withGroups -}}
 {{- $names := list -}}{{- range $withGroups -}}{{- $names = append $names .username -}}{{- end -}}
 {{- if not $v.identityLifecycle.enabled -}}
-{{- fail (printf "users[].groups (set on %s) needs identityLifecycle.enabled: the GroupMemberships authenticate with identity-lifecycle's client and Secret, which are rendered only then" (join ", " $names)) -}}
+{{- fail "users[].groups needs identityLifecycle.enabled: the GroupMemberships authenticate with identity-lifecycle's client and Secret, which are rendered only then" -}}
 {{- end -}}
 {{- if not $v.identityLifecycle.baseURL -}}
-{{- fail (printf "users[].groups (set on %s) needs identityLifecycle.baseURL: the base URL of the Keycloak the GroupMembership controller calls (the admin API, e.g. http://keycloak-service.keycloak-system.svc:8080 in cluster); this chart cannot derive it" (join ", " $names)) -}}
+{{- fail "users[].groups needs identityLifecycle.baseURL: the base URL of the Keycloak the GroupMembership controller calls (the admin API, e.g. http://keycloak-service.keycloak-system.svc:8080 in cluster); this chart cannot derive it" -}}
 {{- end -}}
 {{- $gmApi := "identity.krateo.io/v1alpha1/GroupMembership" -}}
 {{- if not ($.Capabilities.APIVersions.Has $gmApi) -}}
@@ -288,11 +316,13 @@ The plan helper checks the password against realm.passwordPolicy (length and cha
 sets: a duplicate here never matches what Keycloak returns, so the realm would be re-PUT and never
 converge. Refuse it at render, naming the key and the value. A render check rather than uniqueItems
 in values.schema.json, which crdgen would turn into a CRD-level constraint on existing resources. */ -}}
-{{- range $key := list "types" "listeners" -}}
+{{- range $evKey := list "types" "listeners" -}}
 {{- $seen := dict -}}
-{{- range (index $v.realm.events $key | default list) -}}
+{{- $en := 0 -}}
+{{- range (index $v.realm.events $evKey | default list) -}}
+{{- $en = add1 $en -}}
 {{- if hasKey $seen (toString .) -}}
-{{- fail (printf "realm.events.%s: %q is listed twice (Keycloak keeps these as a set; remove the duplicate)" $key (toString .)) -}}
+{{- fail (printf "realm.events.%s, entry number %d: the value is listed twice (Keycloak keeps these as a set; remove the duplicate)" $evKey $en) -}}
 {{- end -}}
 {{- $_ := set $seen (toString .) true -}}
 {{- end -}}
@@ -306,7 +336,20 @@ acr.loa.map (the realm's acr -> level map), every acr value authn would accept m
 Keycloak would never issue that acr and no step-up could succeed. Without acr.loa.map nothing is checked:
 the acr may come from elsewhere (a flow's own acr, an identity provider). */ -}}
 {{- with $v.oidcConfig.stepUp -}}
-{{- include "kr.checkStepUp" (dict "v" $v "path" "oidcConfig.stepUp" "stepUp" .) -}}
+{{- $suProblem := include "kr.stepUpProblem" (dict "v" $v "stepUp" .) | trim -}}
+{{- if eq $suProblem "acrValues" -}}
+{{- fail "oidcConfig.stepUp.acrValues is required and needs at least one value (remove oidcConfig.stepUp to leave step-up off)" -}}
+{{- else if eq $suProblem "maxAge" -}}
+{{- fail "oidcConfig.stepUp.maxAge must be greater than zero (authn refuses a step-up config with maxAge <= 0)" -}}
+{{- else if eq $suProblem "ttl" -}}
+{{- fail "oidcConfig.stepUp.ttl is under 10m: authn's MinStepUpTTL is 10m (the Kubernetes CSR API's minimum) and it refuses a shorter ttl, so no step-up would be advertised. Use 10m or more" -}}
+{{- else if eq $suProblem "notjson" -}}
+{{- fail "realm.attributes[\"acr.loa.map\"] is not a JSON object" -}}
+{{- else if eq $suProblem "notkey" -}}
+{{- fail "oidcConfig.stepUp.acrValues: an acr value is not a key of realm.attributes[\"acr.loa.map\"]; Keycloak would never issue that acr. Add it to the map or remove it from acrValues" -}}
+{{- else if $suProblem -}}
+{{- fail "oidcConfig.stepUp breaks a rule of this chart (its acrValues, maxAge or ttl)" -}}
+{{- end -}}
 {{- end -}}
 {{- /* stepUpLadder: the ladder grants level 1 (password) and level 2 (OTP) and Keycloak turns a reached level into an acr
 through realm.attributes["acr.loa.map"], so the map must name both levels, and authn's step-up must ask for an acr that
@@ -320,7 +363,7 @@ rewrite a realm-wide flow. The aliases are DefaultAuthenticationFlows (26.6.3) :
 direct grant, reset credentials, forms, saml ecp, clients, first broker login) and :51 (docker auth).
 The schema's pattern already rejects those with spaces; the lowercase ones are refused here by name. */ -}}
 {{- if has $v.stepUpLadder.flowAlias (list "registration" "registration form" "browser" "direct grant" "reset credentials" "forms" "saml ecp" "clients" "first broker login" "docker auth") -}}
-{{- fail (printf "stepUpLadder.flowAlias %q is the alias of a Keycloak built-in flow: the chart would adopt and rewrite that realm-wide flow. Choose another (default krateo-portal-stepup)" $v.stepUpLadder.flowAlias) -}}
+{{- fail "stepUpLadder.flowAlias is the alias of a Keycloak built-in flow: the chart would adopt and rewrite that realm-wide flow. Choose another (default krateo-portal-stepup)" -}}
 {{- end -}}
 {{- $ladderMap := index ($v.realm.attributes | default dict) "acr.loa.map" -}}
 {{- if not $ladderMap -}}
@@ -328,7 +371,7 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- end -}}
 {{- $lmap := $ladderMap | fromJson -}}
 {{- if hasKey $lmap "Error" -}}
-{{- fail (printf "realm.attributes[\"acr.loa.map\"] is not a JSON object: %s" $lmap.Error) -}}
+{{- fail "realm.attributes[\"acr.loa.map\"] is not a JSON object" -}}
 {{- end -}}
 {{- $levels := dict -}}
 {{- range $acr, $lvl := $lmap -}}
@@ -336,106 +379,127 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- end -}}
 {{- range $want := list "1" "2" -}}
 {{- if not (hasKey $levels $want) -}}
-{{- fail (printf "stepUpLadder.enabled needs realm.attributes[\"acr.loa.map\"] to map an acr to level %s (the ladder's level %s step); it has %s" $want $want (toJson $lmap)) -}}
+{{- fail (printf "stepUpLadder.enabled needs realm.attributes[\"acr.loa.map\"] to map an acr to level %s (the ladder's level %s step)" $want $want) -}}
 {{- end -}}
 {{- end -}}
 {{- with $v.oidcConfig.stepUp -}}
-{{- include "kr.checkStepUpLevel2" (dict "v" $v "path" "oidcConfig.stepUp" "acrValues" .acrValues) -}}
+{{- $l2 := include "kr.stepUpLevel2Problem" (dict "v" $v "acrValues" .acrValues) | trim -}}
+{{- if eq $l2 "level2" -}}
+{{- fail "oidcConfig.stepUp.acrValues: an acr value must map to level 2 in realm.attributes[\"acr.loa.map\"] when stepUpLadder.enabled: the ladder asks for the OTP only at level 2, so a step-up for any other acr would be satisfied by the password" -}}
+{{- else if $l2 -}}
+{{- fail "oidcConfig.stepUp.acrValues breaks a rule of this chart" -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- /* clients[].stepUp: a client asks for a minimum sign-in level (the client attribute minimum.acr.value) and is bound to the ladder's flow. */ -}}
 {{- $bindNames := dict -}}
+{{- $cs := 0 -}}
 {{- range $c := $v.clients -}}
+{{- $cs = add1 $cs -}}
 {{- with $c.stepUp -}}
 {{- if not (hasKey . "acr") -}}
-{{- fail (printf "clients[%s].stepUp.acr is required: the name of a level of realm.attributes[\"acr.loa.map\"], or an empty string to take the minimum off" $c.clientId) -}}
+{{- fail (printf "clients, entry number %d: stepUp.acr is required: the name of a level of realm.attributes[\"acr.loa.map\"], or an empty string to take the minimum off" $cs) -}}
 {{- end -}}
 {{- if .acr -}}
 {{- $bn := include "kr.clientBindingName" (dict "v" $v "clientId" $c.clientId) -}}
 {{- if hasKey $bindNames $bn -}}
-{{- fail (printf "clients[%s].stepUp and clients[%s].stepUp would both be named %s: their clientIds are the same up to the length the object name allows; give one of them a clientId that differs earlier" (get $bindNames $bn) $c.clientId $bn) -}}
+{{- fail (printf "clients, entry number %d: stepUp would get the same object name as the stepUp of an earlier client: their clientIds are the same up to the length the object name allows; give one of them a clientId that differs earlier" $cs) -}}
 {{- end -}}
 {{- $_ := set $bindNames $bn $c.clientId -}}
 {{- if not $v.stepUpLadder.enabled -}}
-{{- fail (printf "clients[%s].stepUp needs stepUpLadder.enabled: a minimum sign-in level is asked for only by a sign-in flow that has levels" $c.clientId) -}}
+{{- fail (printf "clients, entry number %d: stepUp needs stepUpLadder.enabled: a minimum sign-in level is asked for only by a sign-in flow that has levels" $cs) -}}
 {{- end -}}
 {{- if and $v.identityProviders (not $v.stepUpLadder.realmFlow) -}}
-{{- fail (printf "clients[%s].stepUp together with identityProviders needs stepUpLadder.realmFlow" $c.clientId) -}}
+{{- fail (printf "clients, entry number %d: stepUp together with identityProviders needs stepUpLadder.realmFlow" $cs) -}}
 {{- end -}}
 {{- $lm := index $v.realm.attributes "acr.loa.map" | fromJson -}}
 {{- if not (hasKey $lm .acr) -}}
-{{- fail (printf "clients[%s].stepUp.acr: %q is not a key of realm.attributes[\"acr.loa.map\"] (%s)" $c.clientId .acr (keys $lm | sortAlpha | join ", ")) -}}
+{{- fail (printf "clients, entry number %d: stepUp.acr is not a key of realm.attributes[\"acr.loa.map\"]" $cs) -}}
 {{- end -}}
 {{- if ne (printf "%v" (index $lm .acr)) "2" -}}
-{{- fail (printf "clients[%s].stepUp.acr: %q must map to level 2 in realm.attributes[\"acr.loa.map\"] (it maps to %v): the second factor is asked for at level 2 only" $c.clientId .acr (index $lm .acr)) -}}
+{{- fail (printf "clients, entry number %d: stepUp.acr must map to level 2 in realm.attributes[\"acr.loa.map\"]: the second factor is asked for at level 2 only" $cs) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- $ids := dict -}}
 {{- if $v.parentClient.enabled -}}{{- $_ := set $ids $v.parentClient.clientId true -}}{{- end -}}
+{{- $cn := 0 -}}
 {{- range $v.clients -}}
+{{- $cn = add1 $cn -}}
 {{- if not .clientId -}}
-{{- fail "clients: every client needs a clientId" -}}
+{{- fail (printf "clients, entry number %d: every client needs a clientId" $cn) -}}
 {{- end -}}
 {{- if hasKey $ids .clientId -}}
-{{- fail (printf "clients: clientId %q is declared twice (or equals parentClient.clientId)" .clientId) -}}
+{{- fail (printf "clients, entry number %d: clientId is declared twice (or equals parentClient.clientId)" $cn) -}}
 {{- end -}}
 {{- $_ := set $ids .clientId true -}}
 {{- if not .redirectUris -}}
-{{- fail (printf "clients[%s].redirectUris is required: the relying party's exact redirect URI (e.g. Keystone's OIDCRedirectURI)" .clientId) -}}
+{{- fail (printf "clients, entry number %d: redirectUris is required: the relying party's exact redirect URI (e.g. Keystone's OIDCRedirectURI)" $cn) -}}
 {{- end -}}
 {{- end -}}
-{{- range $name, $c := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient "eventsReaderClient" $v.eventsReaderClient "ideClient" $v.ideClient "hermesClient" $v.hermesClient "emailActionsClient" $v.emailActionsClient -}}
-{{- if and $c.enabled (or (ne $name "emailActionsClient") (include "kr.emailActionsRedirects" $v | fromJsonArray)) -}}
+{{- $clientSet := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient "eventsReaderClient" $v.eventsReaderClient "ideClient" $v.ideClient "hermesClient" $v.hermesClient "emailActionsClient" $v.emailActionsClient -}}
+{{- range $cliName := list "emailActionsClient" "eventsReaderClient" "groupsClient" "hermesClient" "ideClient" "identityLifecycle" -}}
+{{- $c := get $clientSet $cliName -}}
+{{- if and $c.enabled (or (ne $cliName "emailActionsClient") (include "kr.emailActionsRedirects" $v | fromJsonArray)) -}}
 {{- if not $c.clientId -}}
-{{- fail (printf "%s.clientId is required when %s.enabled" $name $name) -}}
+{{- fail (printf "%s.clientId is required when %s.enabled" $cliName $cliName) -}}
 {{- end -}}
 {{- if hasKey $ids $c.clientId -}}
-{{- fail (printf "%s.clientId %q is already used by another client of this chart" $name $c.clientId) -}}
+{{- fail (printf "%s.clientId is already used by another client of this chart" $cliName) -}}
 {{- end -}}
 {{- $_ := set $ids $c.clientId true -}}
 {{- end -}}
 {{- end -}}
 {{- include "kr.checkPublicClients" (dict "v" $v "ids" $ids) -}}
 {{- $users := dict -}}
+{{- $ud := 0 -}}
 {{- range $v.users -}}
+{{- $ud = add1 $ud -}}
 {{- $k := lower .username -}}
 {{- if hasKey $users $k -}}
-{{- fail (printf "users: username %q is declared twice (Keycloak usernames are case-insensitive)" .username) -}}
+{{- fail (printf "users, entry number %d: the username is declared twice (Keycloak usernames are case-insensitive)" $ud) -}}
 {{- end -}}
 {{- $_ := set $users $k true -}}
 {{- end -}}
 {{- $objs := dict -}}
+{{- $uo := 0 -}}
 {{- range $v.users -}}
+{{- $uo = add1 $uo -}}
 {{- $o := .name | default (include "kr.userObjName" (dict "realm" $v.realm.name "username" .username)) -}}
 {{- if hasKey $objs $o -}}
-{{- fail (printf "users: two entries render the same KeycloakUser object name %q (set a distinct `name`)" $o) -}}
+{{- fail (printf "users, entry number %d: it renders the same KeycloakUser object name as an earlier entry (set a distinct `name`)" $uo) -}}
 {{- end -}}
 {{- $_ := set $objs $o true -}}
 {{- end -}}
-{{- range $name, $c := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient "eventsReaderClient" $v.eventsReaderClient -}}
+{{- $secretClients := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient "eventsReaderClient" $v.eventsReaderClient -}}
+{{- range $cliName := list "eventsReaderClient" "groupsClient" "identityLifecycle" -}}
+{{- $c := get $secretClients $cliName -}}
 {{- if $c.enabled -}}
 {{- if or (not $c.secret.name) (not $c.secret.key) -}}
-{{- fail (printf "%s.secret.name and .key are required when %s.enabled (the Secret its owner mounts)" $name $name) -}}
+{{- fail (printf "%s.secret.name and .key are required when %s.enabled (the Secret its owner mounts)" $cliName $cliName) -}}
 {{- end -}}
 {{- if or (not $c.roleClientId) (not $c.roles) -}}
-{{- fail (printf "%s.roleClientId and .roles are required when %s.enabled" $name $name) -}}
+{{- fail (printf "%s.roleClientId and .roles are required when %s.enabled" $cliName $cliName) -}}
 {{- end -}}
 {{- $seen := dict -}}
+{{- $rn := 0 -}}
 {{- range $c.roles -}}
+{{- $rn = add1 $rn -}}
 {{- if hasKey $seen (toString .) -}}
-{{- fail (printf "%s.roles: %q is listed twice (compared as a set; remove the duplicate)" $name (toString .)) -}}
+{{- fail (printf "%s.roles, entry number %d: the value is listed twice (compared as a set; remove the duplicate)" $cliName $rn) -}}
 {{- end -}}
 {{- $_ := set $seen (toString .) true -}}
 {{- end -}}
 {{- $seenScopes := dict -}}
+{{- $sn := 0 -}}
 {{- range $c.extraDefaultClientScopes -}}
+{{- $sn = add1 $sn -}}
 {{- if not (toString .) -}}
-{{- fail (printf "%s.extraDefaultClientScopes: an entry is empty" $name) -}}
+{{- fail (printf "%s.extraDefaultClientScopes, entry number %d is empty" $cliName $sn) -}}
 {{- end -}}
 {{- if hasKey $seenScopes (toString .) -}}
-{{- fail (printf "%s.extraDefaultClientScopes: %q is listed twice" $name (toString .)) -}}
+{{- fail (printf "%s.extraDefaultClientScopes, entry number %d: the value is listed twice" $cliName $sn) -}}
 {{- end -}}
 {{- $_ := set $seenScopes (toString .) true -}}
 {{- end -}}
@@ -446,23 +510,21 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 (identity-lifecycle's `events` docs: the types that get a record). */ -}}
 {{- with $v.eventsReaderClient -}}
 {{- if .enabled -}}
-{{- range $need := list "view-events" "view-users" -}}
-{{- if not (has $need $v.eventsReaderClient.roles) -}}
-{{- fail (printf "eventsReaderClient.roles must hold %s: the reader reads the stored events with view-events and looks a person up by id with view-users (query-users is not enough)" $need) -}}
+{{- range $needRole := list "view-events" "view-users" -}}
+{{- if not (has $needRole $v.eventsReaderClient.roles) -}}
+{{- fail (printf "eventsReaderClient.roles must hold %s: the reader reads the stored events with view-events and looks a person up by id with view-users (query-users is not enough)" $needRole) -}}
 {{- end -}}
 {{- end -}}
 {{- if not $v.realm.events.enabled -}}
 {{- fail "eventsReaderClient.enabled needs realm.events.enabled: with the realm's events off there is nothing to read" -}}
 {{- end -}}
 {{- $stored := $v.realm.events.types | default list -}}
-{{- $missing := list -}}
-{{- range $t := include "kr.eventsReaderTypes" . | fromJsonArray -}}
-{{- if not (has $t $stored) -}}
-{{- $missing = append $missing $t -}}
+{{- /* The event types the identity provider events reader writes a record for (the user events), as the list below: what the reader records in the version this chart is released with, which is what the render requires. A type missing from
+realm.events.types is not stored by Keycloak, so the reader never sees it. The list is written in two repositories (here, and WantedTypes() in identity-lifecycle's internal/idpevents/mapping.go, which a test pins to the same names): whoever changes the reader's table of event types changes both. hack/check-events-reader-client.py pins this copy only. */ -}}
+{{- range $evType := list "CODE_TO_TOKEN_ERROR" "IDENTITY_PROVIDER_FIRST_LOGIN_ERROR" "IDENTITY_PROVIDER_LOGIN_ERROR" "IDENTITY_PROVIDER_POST_LOGIN_ERROR" "IDENTITY_PROVIDER_RESPONSE_ERROR" "EXECUTE_ACTIONS_ERROR" "EXECUTE_ACTION_TOKEN_ERROR" "LOGIN" "LOGIN_ERROR" "LOGOUT" "LOGOUT_ERROR" "REMOVE_CREDENTIAL" "REMOVE_CREDENTIAL_ERROR" "RESET_PASSWORD_ERROR" "SEND_RESET_PASSWORD" "SEND_RESET_PASSWORD_ERROR" "UPDATE_CREDENTIAL" "UPDATE_CREDENTIAL_ERROR" "UPDATE_EMAIL" "UPDATE_EMAIL_ERROR" "UPDATE_PROFILE" "UPDATE_PROFILE_ERROR" "VERIFY_EMAIL" "VERIFY_EMAIL_ERROR" "FEDERATED_IDENTITY_LINK" "FEDERATED_IDENTITY_LINK_ERROR" "FEDERATED_IDENTITY_OVERRIDE_LINK" "REMOVE_FEDERATED_IDENTITY" "REGISTER" "REGISTER_ERROR" -}}
+{{- if not (has $evType $stored) -}}
+{{- fail (printf "eventsReaderClient.enabled needs the realm to store the event types the reader writes records for; add %s to realm.events.types" $evType) -}}
 {{- end -}}
-{{- end -}}
-{{- if $missing -}}
-{{- fail (printf "eventsReaderClient.enabled needs the realm to store the event types the reader writes records for; add to realm.events.types: %s" (join ", " $missing)) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -472,12 +534,12 @@ hold 0.6.x's values, its default groupsClaim `groups` included. So a value that 
 silently change tokens fails. */ -}}
 {{- with $v.ideClient.audience -}}
 {{- if ne (toString .) (toString $v.mcp.audience) -}}
-{{- fail (printf "ideClient.audience (%q) moved to mcp.audience in 0.7.0 (one value for the IDE, Hermes and registered agent clients): set mcp.audience to it, and remove ideClient.audience" (toString .)) -}}
+{{- fail "ideClient.audience moved to mcp.audience in 0.7.0 (one value for the IDE, Hermes and registered agent clients): set mcp.audience to it, and remove ideClient.audience" -}}
 {{- end -}}
 {{- end -}}
 {{- with $v.ideClient.groupsClaim -}}
 {{- if ne (toString .) "groups" -}}
-{{- fail (printf "ideClient.groupsClaim %q is gone in 0.7.0: authn reads the claim named groups and no other, so remove it" (toString .)) -}}
+{{- fail "ideClient.groupsClaim is gone in 0.7.0: authn reads the claim named groups and no other, so remove it" -}}
 {{- end -}}
 {{- end -}}
 {{- if and (or $v.ideClient.enabled $v.hermesClient.enabled $v.agentRegistration.enabled) (not $v.mcp.audience) -}}
@@ -505,33 +567,41 @@ disabled (an admin UPDATE on clients/<id>, measured on 26.6.3), which must never
 {{- fail "ideClient.redirectUris is required when ideClient.enabled (e.g. http://localhost:* and http://127.0.0.1:*)" -}}
 {{- end -}}
 {{- end -}}
+{{- $gn := 0 -}}
 {{- range $v.groups -}}
+{{- $gn = add1 $gn -}}
 {{- if or (hasPrefix "/" .name) (hasPrefix "system:" .name) (hasPrefix "krateo:" .name) -}}
-{{- fail (printf "group %q: a group name must not start with \"/\" (a group path), \"system:\" (reserved for Kubernetes) or \"krateo:\" (reserved for authn, e.g. krateo:loa:2)" .name) -}}
+{{- fail (printf "groups, entry number %d: a group name must not start with \"/\" (a group path), \"system:\" (reserved for Kubernetes) or \"krateo:\" (reserved for authn, e.g. krateo:loa:2)" $gn) -}}
 {{- end -}}
 {{- end -}}
 {{- /* oidcConfig.allowedGroups entries are matched by authn against the groups claim. authn issues the krateo:* families (loa, pam,
 delegation) itself and they stay BARE, never matchable from an IdP group; system:* is Kubernetes'. The same names are refused for groups[]
 above, and an entry "/krateo:x" (what groupsFullPath would render) is refused as well, so the check trims one leading "/" and holds in both modes. */ -}}
+{{- $ag := 0 -}}
 {{- range $v.oidcConfig.allowedGroups -}}
+{{- $ag = add1 $ag -}}
 {{- $bare := trimPrefix "/" (toString .) -}}
 {{- if or (hasPrefix "system:" $bare) (hasPrefix "krateo:" $bare) -}}
-{{- fail (printf "oidcConfig.allowedGroups entry %q: after one leading \"/\" it starts with \"system:\" (reserved for Kubernetes) or \"krateo:\" (reserved for authn, e.g. krateo:loa:2, which authn issues itself and never matches from an IdP group). Remove it" .) -}}
+{{- fail (printf "oidcConfig.allowedGroups, entry number %d: after one leading \"/\" it starts with \"system:\" (reserved for Kubernetes) or \"krateo:\" (reserved for authn, e.g. krateo:loa:2, which authn issues itself and never matches from an IdP group). Remove it" $ag) -}}
 {{- end -}}
 {{- end -}}
+{{- $er := 0 -}}
 {{- range $v.emailActionsClient.redirectUris -}}
+{{- $er = add1 $er -}}
 {{- if contains "*" . -}}
-{{- fail (printf "emailActionsClient.redirectUris: %q holds a wildcard; the client names the landing page, so each entry must be one exact URI" .) -}}
+{{- fail (printf "emailActionsClient.redirectUris, entry number %d: it holds a wildcard; the client names the landing page, so each entry must be one exact URI" $er) -}}
 {{- end -}}
 {{- end -}}
 {{- if $v.userProfile.enabled -}}
 {{- $seen := dict "username" true "email" true "firstName" true "lastName" true -}}
+{{- $pa := 0 -}}
 {{- range $v.userProfile.attributes -}}
+{{- $pa = add1 $pa -}}
 {{- if not .name -}}
-{{- fail "userProfile.attributes: every attribute needs a name" -}}
+{{- fail (printf "userProfile.attributes, entry number %d: every attribute needs a name" $pa) -}}
 {{- end -}}
 {{- if hasKey $seen .name -}}
-{{- fail (printf "userProfile.attributes: %q is declared twice, or redeclares a built-in (username, email, firstName and lastName come from Keycloak's default profile)" .name) -}}
+{{- fail (printf "userProfile.attributes, entry number %d: the name is declared twice, or redeclares a built-in (username, email, firstName and lastName come from Keycloak's default profile)" $pa) -}}
 {{- end -}}
 {{- $_ := set $seen .name true -}}
 {{- end -}}
@@ -558,36 +628,44 @@ above, and an entry "/krateo:x" (what groupsFullPath would render) is refused as
 {{- /* The optional ExternalSecret that produces the credentials Secret: every precondition fails the render, naming the key. */ -}}
 {{- $se := $v.realm.smtp.credentialsSecret.externalSecret | default dict -}}
 {{- if $se.enabled -}}
-{{- $sp := "realm.smtp.credentialsSecret.externalSecret" -}}
+{{- $smtpEs := "realm.smtp.credentialsSecret.externalSecret" -}}
 {{- if not $v.realm.smtp.enabled -}}
-{{- fail (printf "%s.enabled needs realm.smtp.enabled: there is no SMTP credentials Secret to produce" $sp) -}}
+{{- fail (printf "%s.enabled needs realm.smtp.enabled: there is no SMTP credentials Secret to produce" $smtpEs) -}}
 {{- end -}}
 {{- if ne ($v.realm.smtp.auth | toString) "true" -}}
-{{- fail (printf "%s.enabled needs realm.smtp.auth \"true\": with auth off no credentials Secret is used" $sp) -}}
+{{- fail (printf "%s.enabled needs realm.smtp.auth \"true\": with auth off no credentials Secret is used" $smtpEs) -}}
 {{- end -}}
 {{- if not (dig "secretStoreRef" "name" "" $se) -}}
-{{- fail (printf "%s.secretStoreRef.name is required when %s.enabled" $sp $sp) -}}
+{{- fail (printf "%s.secretStoreRef.name is required when %s.enabled" $smtpEs $smtpEs) -}}
 {{- end -}}
 {{- if not (has (dig "secretStoreRef" "kind" "ClusterSecretStore" $se) (list "ClusterSecretStore" "SecretStore")) -}}
-{{- fail (printf "%s.secretStoreRef.kind must be ClusterSecretStore or SecretStore" $sp) -}}
+{{- fail (printf "%s.secretStoreRef.kind must be ClusterSecretStore or SecretStore" $smtpEs) -}}
 {{- end -}}
 {{- $secretField := ternary "clientSecret" "password" (eq $v.realm.smtp.authType "token") -}}
-{{- range $f := list "username" $secretField -}}
-{{- if not (dig $f "key" "" $se) -}}
-{{- if eq $f "username" -}}
-{{- fail (printf "%s.username.key is required: the remote key of the SMTP user, written under credentialsSecret.userKey" $sp) -}}
+{{- range $smtpField := list "username" $secretField -}}
+{{- if not (dig $smtpField "key" "" $se) -}}
+{{- if eq $smtpField "username" -}}
+{{- fail (printf "%s.username.key is required: the remote key of the SMTP user, written under credentialsSecret.userKey" $smtpEs) -}}
 {{- end -}}
-{{- fail (printf "%s.%s.key is required when realm.smtp.authType is %s: the remote key of the %s" $sp $f $v.realm.smtp.authType (ternary "OAuth2 client secret" "SMTP password" (eq $f "clientSecret"))) -}}
+{{- fail (printf "%s.%s.key is required when realm.smtp.authType is %s: the remote key of the %s" $smtpEs $smtpField (ternary "token" "basic" (eq $smtpField "clientSecret")) (ternary "OAuth2 client secret" "SMTP password" (eq $smtpField "clientSecret"))) -}}
 {{- end -}}
 {{- end -}}
-{{- range $f := list "username" "password" "clientSecret" -}}
-{{- if and (dig $f "property" "" $se) (not (dig $f "key" "" $se)) -}}
-{{- fail (printf "%s.%s.property is set without %s.%s.key: a property alone names nothing" $sp $f $sp $f) -}}
+{{- range $smtpField := list "username" "password" "clientSecret" -}}
+{{- if and (dig $smtpField "property" "" $se) (not (dig $smtpField "key" "" $se)) -}}
+{{- fail (printf "%s.%s.property is set without %s.%s.key: a property alone names nothing" $smtpEs $smtpField $smtpEs $smtpField) -}}
 {{- end -}}
 {{- end -}}
 {{- $esApi := "external-secrets.io/v1/ExternalSecret" -}}
 {{- if not ($.Capabilities.APIVersions.Has $esApi) -}}
-{{- fail (printf "%s.enabled needs the kind ExternalSecret (%s), which this cluster does not serve: install the External Secrets Operator (a release serving external-secrets.io/v1) first. For an offline render (helm template) pass --api-versions %s" $sp $esApi $esApi) -}}
+{{- fail (printf "%s.enabled needs the kind ExternalSecret (%s), which this cluster does not serve: install the External Secrets Operator (a release serving external-secrets.io/v1) first. For an offline render (helm template) pass --api-versions %s" $smtpEs $esApi $esApi) -}}
+{{- end -}}
+{{- end -}}
+{{- /* users[]: a username with no valid identity.krateo.io/user label value (kr.usernameLabel) refuses the render, here, so the person is named by position. Only where users.yaml renders the label: a user with groups that is not deactivated. */ -}}
+{{- $ul := 0 -}}
+{{- range $v.users -}}
+{{- $ul = add1 $ul -}}
+{{- if and (not .deactivated) .groups (eq (include "kr.usernameLabel" .username | trim) "!invalid") -}}
+{{- fail (printf "users, entry number %d: the username has no valid identity.krateo.io/user label value (its bounded form does not start with [a-z0-9]); identity-lifecycle's label contract is frozen, so use a username that starts with a letter or digit" $ul) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -653,7 +731,7 @@ notEmail and history hold for a random password (a collision has a probability o
 {{- $v := .v -}}
 {{- $u := .user -}}
 {{- $gp := $u.generatedPassword -}}
-{{- $at := printf "users[%s].generatedPassword" $u.username -}}
+{{- $problem := "" -}}
 {{- $pp := $v.realm.passwordPolicy | default dict -}}
 {{- $minLen := int ($pp.minLength | default 0) -}}
 {{- $lower := max 1 (int ($pp.lowerCase | default 0)) -}}
@@ -669,32 +747,35 @@ notEmail and history hold for a random password (a collision has a probability o
 {{- $need := add $lower $upper $digits $symbols -}}
 {{- $floor := max $minLen (add $need 1) -}}
 {{- if gt $floor $maxLen -}}
-{{- fail (printf "%s: realm.passwordPolicy asks for at least %d characters (minLength %d; the character classes need %d plus one free character, with at least one lower-case letter, one upper-case letter, one digit and one symbol in every generated password) but allows at most %d: no password can satisfy it. Fix: lower realm.passwordPolicy.minLength or the class counts, or raise the maxLength(N) entry of realm.passwordPolicy.extra" $at $floor $minLen $need $maxLen) -}}
+{{- $problem = $problem | default "classes" -}}
 {{- end -}}
 {{- $length := int ($gp.length | default 0) -}}
 {{- if eq $length 0 -}}{{- $length = min (max 32 $floor) $maxLen -}}{{- end -}}
 {{- if lt $length $minLen -}}
-{{- fail (printf "%s.length (%d) is below realm.passwordPolicy.minLength (%d): Keycloak would refuse the password. Raise length or leave it unset (0 derives it from the policy)" $at $length $minLen) -}}
+{{- $problem = $problem | default "below" -}}
 {{- end -}}
 {{- if le $length $need -}}
-{{- fail (printf "%s.length (%d) must exceed %d, the characters the policy's classes need (lowerCase %d, upperCase %d, digits %d, specialChars %d; every generated password carries at least one lower-case letter, one upper-case letter, one digit and one symbol, plus one free character). Raise length or leave it unset" $at $length $need $lower $upper $digits $symbols) -}}
+{{- $problem = $problem | default "exceed" -}}
 {{- end -}}
 {{- if gt $length $maxLen -}}
-{{- fail (printf "%s.length (%d) is above the longest password this realm accepts (%d: Keycloak's default of 64, or the maxLength(N) entry of realm.passwordPolicy.extra). Lower length or leave it unset" $at $length $maxLen) -}}
+{{- $problem = $problem | default "above" -}}
 {{- end -}}
 {{- /* rotateEvery: ESO regenerates the password at that interval (refreshPolicy Periodic) and the KOG pushes the changed Secret to Keycloak at its next
 poll (3 minutes), so a password that expires is replaced before it does. At most two thirds of expireDays: the last third is the time to notice a failed rotation. */ -}}
 {{- $rot := 0 -}}
 {{- if $gp.rotateEvery -}}
 {{- $rot = int (include "kr.durationSeconds" $gp.rotateEvery) -}}
-{{- if lt $rot 60 -}}{{- fail (printf "%s.rotateEvery (%s) is below one minute" $at $gp.rotateEvery) -}}{{- end -}}
+{{- if lt $rot 60 -}}{{- $problem = $problem | default "minute" -}}{{- end -}}
 {{- $exp := mul (int ($pp.expireDays | default 0)) 86400 -}}
 {{- if and (gt $exp 0) (gt (mul $rot 3) (mul $exp 2)) -}}
-{{- fail (printf "%s.rotateEvery (%s) is more than two thirds of realm.passwordPolicy.expireDays (%d days): too little time left to notice a failed rotation. Use at most %s" $at $gp.rotateEvery (int $pp.expireDays) (printf "%dh" (div (mul (int $exp) 2) 10800))) -}}
+{{- $problem = $problem | default "thirds" -}}
 {{- end -}}
 {{- end -}}
 {{- $gen := int ($gp.generation | default 1) -}}
-{{- if lt $gen 1 -}}{{- fail (printf "%s.generation must be 1 or more (it is raised to rotate the password, never lowered)" $at) -}}{{- end -}}
+{{- if lt $gen 1 -}}{{- $problem = $problem | default "generation" -}}{{- end -}}
+{{- if $problem -}}
+problem: {{ $problem }}
+{{- else -}}
 length: {{ $length }}
 lower: {{ $lower }}
 upper: {{ $upper }}
@@ -707,6 +788,7 @@ rotateEvery: {{ $gp.rotateEvery | default "" | quote }}
 rotateSeconds: {{ $rot }}
 generation: {{ $gen }}
 secret: {{ $gp.secretName | default (printf "%s-password" .obj) | quote }}
+{{- end -}}
 {{- end -}}
 
 {{- /* A user's generated password, made INSIDE the cluster by External Secrets Operator and held by nobody: one Password generator per
@@ -820,14 +902,16 @@ caller-chosen client-scope id (measured on 26.6.3). Arg: the effective values. *
 {{- end -}}
 
 {{- /* The distinct origins (<scheme>://<host[:port]>, in order of first appearance) of a list of URIs, as a JSON list.
-Args: uris (the list), key (the values key the list came from, named in the error), fix (what to set instead). Never
+Args: uris (the list), kind (portal or email: which caller, so which fix the error gives). Never
 a wildcard: a URI whose origin cannot be derived (no scheme, or a wildcard in the host or port) fails the render. */ -}}
 {{- define "kr.originsOf" -}}
 {{- $origins := list -}}
+{{- $on := 0 -}}
 {{- range $u := .uris -}}
+{{- $on = add1 $on -}}
 {{- $origin := regexFind "^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]+" (toString $u) -}}
 {{- if or (not $origin) (contains "*" $origin) -}}
-{{- fail (printf "%s entry %q has no derivable origin (it needs a scheme and a host without a wildcard); %s" $.key $u $.fix) -}}
+{{- fail (printf "parentClient.redirectUris, entry number %d has no derivable origin (it needs a scheme and a host without a wildcard); %s" $on (ternary "set parentClient.postLogoutRedirectUris explicitly (\"+\" or a \"##\"-separated list)" "set emailActionsClient.redirectUris explicitly or disable emailActionsClient" (eq $.kind "portal"))) -}}
 {{- end -}}
 {{- if not (has $origin $origins) -}}
 {{- $origins = append $origins $origin -}}
@@ -851,7 +935,7 @@ origin of those entries (kr.originsOf): the portal's RP-initiated logout returns
 {{- $out = append $out $u -}}
 {{- end -}}
 {{- end -}}
-{{- range $o := include "kr.originsOf" (dict "uris" $c.redirectUris "key" "parentClient.redirectUris" "fix" "set parentClient.postLogoutRedirectUris explicitly (\"+\" or a \"##\"-separated list)") | fromJsonArray -}}
+{{- range $o := include "kr.originsOf" (dict "uris" $c.redirectUris "kind" "portal") | fromJsonArray -}}
 {{- $login := printf "%s/login" $o -}}
 {{- if not (has $login $out) -}}
 {{- $out = append $out $login -}}
@@ -872,7 +956,7 @@ parentClient.redirectUris (kr.originsOf), when the portal client is enabled. */ 
 {{- toJson $a.redirectUris -}}
 {{- else if .parentClient.enabled -}}
 {{- $out := list -}}
-{{- range $o := include "kr.originsOf" (dict "uris" .parentClient.redirectUris "key" "parentClient.redirectUris" "fix" "set emailActionsClient.redirectUris explicitly or disable emailActionsClient") | fromJsonArray -}}
+{{- range $o := include "kr.originsOf" (dict "uris" .parentClient.redirectUris "kind" "email") | fromJsonArray -}}
 {{- $out = append $out (printf "%s/login" $o) -}}
 {{- end -}}
 {{- toJson $out -}}
@@ -916,34 +1000,37 @@ union of the source values, generated from the same mapper list: one source, so 
 and fail closed, so a source removed from values drops its value from the ancestor too. Mappers naming the same group OR together
 (Keycloak 26: AbstractClaimToGroupMapper.updateBrokeredUser and AbstractAttributeToGroupMapper skip a group another mapper already
 assigned, context.hasMapperAssignedGroup), so a declared mapper on a generated ancestor would be a second, hidden path into it: refused.
-Input: dict "i" (provider index) "p" (the provider). Output: JSON list of mappers shaped like declared ones (name, type, syncMode,
-group, claims or attributes, regex), empty when no mapper sets includeAncestors. Every refusal fails the render naming the key. */ -}}
+Input: dict "p" (the provider). Output: JSON list of mappers shaped like declared ones (name, type, syncMode,
+group, claims or attributes, regex), empty when no mapper sets includeAncestors. When a rule is broken it renders instead a JSON object
+{"problem": a word, "mapper": the position of the mapper, counted from 1}, and kr.checkIdentityProviders fails with a sentence naming the key. */ -}}
 {{- define "kr.idpAncestors" -}}
 {{- $p := .p -}}
-{{- $i := .i -}}
 {{- $anc := dict -}}
 {{- $order := list -}}
+{{- $problem := "" -}}
+{{- $pos := 0 -}}
 {{- range $j, $m := ($p.mappers | default list) -}}
+{{- if not $problem -}}
 {{- if eq (toString $m.includeAncestors) "true" -}}
-{{- $at := printf "identityProviders[%d].mappers[%d].includeAncestors (provider %q, mapper %q)" $i $j $p.alias $m.name -}}
 {{- if not (has $m.type (list "oidc-advanced-group-idp-mapper" "saml-advanced-group-idp-mapper")) -}}
-{{- fail (printf "%s is only for type oidc-advanced-group-idp-mapper or saml-advanced-group-idp-mapper, not %q: only an advanced group mapper selects on a claim or attribute value that an ancestor mapper can union" $at $m.type) -}}
-{{- end -}}
+{{- $problem = "type" -}}{{- $pos = add1 $j -}}
+{{- else -}}
 {{- $segs := list -}}
 {{- if hasPrefix "/" ($m.group | default "") -}}{{- $segs = splitList "/" (trimPrefix "/" $m.group) -}}{{- end -}}
 {{- if lt (len $segs) 2 -}}
-{{- fail (printf "%s needs a mapper whose group is a full path of depth 2 or more (e.g. /tenants/test); group %q has no ancestor" $at ($m.group | default "")) -}}
-{{- end -}}
+{{- $problem = "depth" -}}{{- $pos = add1 $j -}}
+{{- else -}}
 {{- $pairs := ternary ($m.claims | default list) ($m.attributes | default list) (eq $m.type "oidc-advanced-group-idp-mapper") -}}
 {{- if ne (len $pairs) 1 -}}
-{{- fail (printf "%s needs exactly one %s pair, found %d: the ancestor's regex is the union of ONE source value per mapper" $at (ternary "claims" "attributes" (eq $m.type "oidc-advanced-group-idp-mapper")) (len $pairs)) -}}
-{{- end -}}
+{{- $problem = "pairs" -}}{{- $pos = add1 $j -}}
+{{- else -}}
 {{- if eq (toString $m.regex) "true" -}}
-{{- fail (printf "%s needs regex not true: the source value must be a literal, since the ancestor's regex quotes it" $at) -}}
-{{- end -}}
+{{- $problem = "regex" -}}{{- $pos = add1 $j -}}
+{{- else -}}
 {{- $pair := first $pairs -}}
 {{- $sync := $m.syncMode | default "" -}}
 {{- range $k := untilStep 1 (len $segs) 1 -}}
+{{- if not $problem -}}
 {{- $a := printf "/%s" (join "/" (slice $segs 0 $k)) -}}
 {{- if not (hasKey $anc $a) -}}
 {{- $_ := set $anc $a (dict "type" $m.type "key" $pair.key "sync" $sync "src" $m.name "values" (list)) -}}
@@ -951,24 +1038,34 @@ group, claims or attributes, regex), empty when no mapper sets includeAncestors.
 {{- end -}}
 {{- $e := get $anc $a -}}
 {{- if or (ne $e.type $m.type) (ne $e.key $pair.key) (ne $e.sync $sync) -}}
-{{- fail (printf "%s: mappers %q and %q share the ancestor %s but differ in type, claim/attribute key or syncMode (%s/%s/%s against %s/%s/%s); an ancestor is one mapper, so its sources must agree" $at $e.src $m.name $a $e.type $e.key $e.sync $m.type $pair.key $sync) -}}
-{{- end -}}
+{{- $problem = "share" -}}{{- $pos = add1 $j -}}
+{{- else -}}
 {{- $_ := set $e "values" (append $e.values $pair.value) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- $out := list -}}
 {{- range $a := ($order | sortAlpha) -}}
+{{- if not $problem -}}
 {{- $e := get $anc $a -}}
 {{- $name := printf "ancestor-%s" (include "groupName" $a) -}}
 {{- range $dj, $m := ($p.mappers | default list) -}}
+{{- if not $problem -}}
 {{- if eq $m.name $name -}}
-{{- fail (printf "identityProviders[%d].mappers: the generated ancestor mapper for %s is named %q (includeAncestors, sources: %s), which a declared mapper already uses; rename the declared mapper" $i $a $name $e.src) -}}
+{{- $problem = "named" -}}{{- $pos = add1 $dj -}}
+{{- else if and $m.group (eq (include "kr.idpGroupPath" $m.group) $a) -}}
+{{- $problem = "targets" -}}{{- $pos = add1 $dj -}}
 {{- end -}}
-{{- if and $m.group (eq (include "kr.idpGroupPath" $m.group) $a) -}}
-{{- fail (printf "identityProviders[%d].mappers[%d] (%q) targets %s, which includeAncestors already manages for provider %q (mapper %q). Mappers on the same group OR together, so this would be a second path into %s that the generated mapper does not show. Add the value as an includeAncestors mapper into a subgroup of %s instead" $i $dj $m.name $a $p.alias $e.src $a $a) -}}
 {{- end -}}
 {{- end -}}
+{{- if not $problem -}}
 {{- $vals := list -}}
 {{- range ($e.values | uniq | sortAlpha) -}}{{- $vals = append $vals (regexQuoteMeta .) -}}{{- end -}}
 {{- $gen := dict "name" $name "type" $e.type "group" $a "regex" true -}}
@@ -977,7 +1074,13 @@ group, claims or attributes, regex), empty when no mapper sets includeAncestors.
 {{- $_ := set $gen (ternary "claims" "attributes" (eq $e.type "oidc-advanced-group-idp-mapper")) $pair -}}
 {{- $out = append $out $gen -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $problem -}}
+{{- dict "problem" $problem "mapper" $pos | toJson -}}
+{{- else -}}
 {{- toJson $out -}}
+{{- end -}}
 {{- end -}}
 
 {{- /* identityProviders[]: every precondition fails the render, naming the key. Nothing runs for an empty list. */ -}}
@@ -986,72 +1089,103 @@ group, claims or attributes, regex), empty when no mapper sets includeAncestors.
 {{- $declared := dict -}}
 {{- range $v.groups -}}{{- $_ := set $declared .name true -}}{{- end -}}
 {{- $seen := dict -}}
+{{- $ip := 0 -}}
 {{- range $i, $p := $v.identityProviders -}}
+{{- $ip = add1 $ip -}}
 {{- if not $p.alias -}}
-{{- fail (printf "identityProviders[%d].alias is required" $i) -}}
+{{- fail (printf "identityProviders, entry number %d: alias is required" $ip) -}}
 {{- end -}}
 {{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $p.alias)) (gt (len $p.alias) 63) -}}
-{{- fail (printf "identityProviders[%d].alias %q is not DNS-safe: lowercase letters, digits and '-', starting and ending with a letter or digit, at most 63 characters" $i $p.alias) -}}
+{{- fail (printf "identityProviders, entry number %d: alias is not DNS-safe: lowercase letters, digits and '-', starting and ending with a letter or digit, at most 63 characters" $ip) -}}
 {{- end -}}
 {{- if hasKey $seen $p.alias -}}
-{{- fail (printf "identityProviders: alias %q is declared twice (an alias is the provider's identity in the realm; remove the duplicate)" $p.alias) -}}
+{{- fail (printf "identityProviders, entry number %d: the alias is declared twice (an alias is the provider's identity in the realm; remove the duplicate)" $ip) -}}
 {{- end -}}
 {{- $_ := set $seen $p.alias true -}}
 {{- if not (has ($p.providerId | default "") (list "oidc" "saml")) -}}
-{{- fail (printf "identityProviders[%s].providerId %q is not supported: use oidc or saml" $p.alias ($p.providerId | default "")) -}}
+{{- fail (printf "identityProviders, entry number %d: providerId is not supported: use oidc or saml" $ip) -}}
 {{- end -}}
 {{- if and $p.oidc (ne $p.providerId "oidc") -}}
-{{- fail (printf "identityProviders[%s].oidc is set but providerId is %s: oidc settings belong to an oidc provider" $p.alias $p.providerId) -}}
+{{- fail (printf "identityProviders, entry number %d: oidc is set but providerId is saml: oidc settings belong to an oidc provider" $ip) -}}
 {{- end -}}
 {{- if and $p.saml (ne $p.providerId "saml") -}}
-{{- fail (printf "identityProviders[%s].saml is set but providerId is %s: saml settings belong to a saml provider" $p.alias $p.providerId) -}}
+{{- fail (printf "identityProviders, entry number %d: saml is set but providerId is oidc: saml settings belong to a saml provider" $ip) -}}
 {{- end -}}
 {{- if and $p.clientSecretRef (ne $p.providerId "oidc") -}}
-{{- fail (printf "identityProviders[%s].clientSecretRef is set on a %s provider: only an oidc provider has a client secret" $p.alias $p.providerId) -}}
+{{- fail (printf "identityProviders, entry number %d: clientSecretRef is set on a saml provider: only an oidc provider has a client secret" $ip) -}}
 {{- end -}}
 {{- if $p.clientSecretRef -}}
 {{- if or (not $p.clientSecretRef.name) (not $p.clientSecretRef.key) -}}
-{{- fail (printf "identityProviders[%s].clientSecretRef needs both name and key" $p.alias) -}}
+{{- fail (printf "identityProviders, entry number %d: clientSecretRef needs both name and key" $ip) -}}
 {{- end -}}
 {{- end -}}
 {{- range $k, $_ := ($p.config | default dict) -}}
 {{- if eq (lower $k) "clientsecret" -}}
-{{- fail (printf "identityProviders[%s].config.%s: a client secret is never a value. Reference a Secret with clientSecretRef (name and key)" $p.alias $k) -}}
+{{- fail (printf "identityProviders, entry number %d: config holds a key clientSecret (in any letter case): a client secret is never a value. Reference a Secret with clientSecretRef (name and key)" $ip) -}}
 {{- end -}}
 {{- end -}}
 {{- $seenM := dict -}}
+{{- $mj := 0 -}}
 {{- range $j, $m := $p.mappers -}}
+{{- $mj = add1 $mj -}}
 {{- if not $m.name -}}
-{{- fail (printf "identityProviders[%s].mappers[%d].name is required" $p.alias $j) -}}
+{{- fail (printf "identityProviders, entry number %d, mappers entry number %d: name is required" $ip $mj) -}}
 {{- end -}}
 {{- if not $m.type -}}
-{{- fail (printf "identityProviders[%s].mappers[%s].type is required (the mapper id Keycloak registers, e.g. oidc-advanced-group-idp-mapper)" $p.alias $m.name) -}}
+{{- fail (printf "identityProviders, entry number %d, mappers entry number %d: type is required (the mapper id Keycloak registers, e.g. oidc-advanced-group-idp-mapper)" $ip $mj) -}}
 {{- end -}}
 {{- if hasKey $seenM $m.name -}}
-{{- fail (printf "identityProviders[%s].mappers: name %q is declared twice (a mapper name is unique within its provider)" $p.alias $m.name) -}}
+{{- fail (printf "identityProviders, entry number %d, mappers entry number %d: the name is declared twice (a mapper name is unique within its provider)" $ip $mj) -}}
 {{- end -}}
 {{- $_ := set $seenM $m.name true -}}
 {{- if and $m.claims (ne $p.providerId "oidc") -}}
-{{- fail (printf "identityProviders[%s].mappers[%s].claims is for an oidc provider; a saml provider's mapper selects by attributes" $p.alias $m.name) -}}
+{{- fail (printf "identityProviders, entry number %d, mappers entry number %d: claims is for an oidc provider; a saml provider's mapper selects by attributes" $ip $mj) -}}
 {{- end -}}
 {{- if and $m.attributes (ne $p.providerId "saml") -}}
-{{- fail (printf "identityProviders[%s].mappers[%s].attributes is for a saml provider; an oidc provider's mapper selects by claims" $p.alias $m.name) -}}
+{{- fail (printf "identityProviders, entry number %d, mappers entry number %d: attributes is for a saml provider; an oidc provider's mapper selects by claims" $ip $mj) -}}
 {{- end -}}
 {{- if $m.group -}}
 {{- $top := $m.group -}}
 {{- if hasPrefix "/" $m.group -}}
 {{- $segs := splitList "/" (trimPrefix "/" $m.group) -}}
 {{- if has "" $segs -}}
-{{- fail (printf "identityProviders[%s].mappers[%s].group %q is not a valid group path (empty segment)" $p.alias $m.name $m.group) -}}
+{{- fail (printf "identityProviders, entry number %d, mappers entry number %d: group is not a valid group path (empty segment)" $ip $mj) -}}
 {{- end -}}
 {{- $top = first $segs -}}
 {{- end -}}
 {{- if not (hasKey $declared $top) -}}
-{{- fail (printf "identityProviders[%s].mappers[%s].group %q is not declared in groups[] (declared: %s); a mapper into an undeclared group would send every sign-in to a group that does not exist. Add it to groups[], or name a full path under a declared group" $p.alias $m.name $m.group (keys $declared | sortAlpha | join ", ")) -}}
+{{- fail (printf "identityProviders, entry number %d, mappers entry number %d: group is not declared in groups[]; a mapper into an undeclared group would send every sign-in to a group that does not exist. Add it to groups[], or name a full path under a declared group" $ip $mj) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- $_ := include "kr.idpAncestors" (dict "i" $i "p" $p) -}}
+{{- $anc := include "kr.idpAncestors" (dict "p" $p) | trim -}}
+{{- if hasPrefix "{" $anc -}}
+{{- $res := $anc | fromJson -}}
+{{- $pm := 0 -}}
+{{- range $p.mappers -}}
+{{- $pm = add1 $pm -}}
+{{- if eq $pm (int $res.mapper) -}}
+{{- if eq $res.problem "type" -}}
+{{- fail (printf "identityProviders, entry number %d, mappers entry number %d: includeAncestors is only for type oidc-advanced-group-idp-mapper or saml-advanced-group-idp-mapper: only an advanced group mapper selects on a claim or attribute value that an ancestor mapper can union" $ip $pm) -}}
+{{- else if eq $res.problem "depth" -}}
+{{- fail (printf "identityProviders, entry number %d, mappers entry number %d: includeAncestors needs a mapper whose group is a full path of depth 2 or more (e.g. /tenants/test); a shorter group has no ancestor" $ip $pm) -}}
+{{- else if eq $res.problem "pairs" -}}
+{{- fail (printf "identityProviders, entry number %d, mappers entry number %d: includeAncestors needs exactly one %s pair: the ancestor's regex is the union of ONE source value per mapper" $ip $pm (ternary "claims" "attributes" (eq .type "oidc-advanced-group-idp-mapper"))) -}}
+{{- else if eq $res.problem "regex" -}}
+{{- fail (printf "identityProviders, entry number %d, mappers entry number %d: includeAncestors needs regex not true: the source value must be a literal, since the ancestor's regex quotes it" $ip $pm) -}}
+{{- else if eq $res.problem "share" -}}
+{{- fail (printf "identityProviders, entry number %d, mappers entry number %d: includeAncestors: this mapper and an earlier one share an ancestor but differ in type, claim/attribute key or syncMode; an ancestor is one mapper, so its sources must agree" $ip $pm) -}}
+{{- else if eq $res.problem "named" -}}
+{{- fail (printf "identityProviders, entry number %d, mappers entry number %d: a generated ancestor mapper (includeAncestors) is named like this declared mapper, which already uses the name; rename the declared mapper" $ip $pm) -}}
+{{- else if eq $res.problem "targets" -}}
+{{- fail (printf "identityProviders, entry number %d, mappers entry number %d targets a group that includeAncestors already manages. Mappers on the same group OR together, so this would be a second path into it that the generated mapper does not show. Add the value as an includeAncestors mapper into a subgroup of it instead" $ip $pm) -}}
+{{- else -}}
+{{- fail (printf "identityProviders, entry number %d, mappers entry number %d: includeAncestors breaks a rule of this chart" $ip $pm) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- fail (printf "identityProviders, entry number %d: includeAncestors breaks a rule of this chart (no mapper of the provider matches the one the check named)" $ip) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -1068,7 +1202,7 @@ realm.passwordPolicy, in a fixed order, and fails the render for a combination t
 {{- $preset := toString ($bf.preset | default "") -}}
 {{- if $preset -}}
 {{- $presets := dict "standard" (dict "enabled" true "failureFactor" 10 "waitIncrementSeconds" 300 "maxFailureWaitSeconds" 900 "permanentLockout" false) -}}
-{{- if not (hasKey $presets $preset) -}}{{- fail (printf "realm.bruteForce.preset: %q is not a known preset (known: %s)" $preset (keys $presets | sortAlpha | join ", ")) -}}{{- end -}}
+{{- if not (hasKey $presets $preset) -}}{{- fail "realm.bruteForce.preset is not a known preset (known: standard)" -}}{{- end -}}
 {{- $merged := dict -}}
 {{- if not (eq (toString (get $bf "enabled")) "false") -}}
 {{- range $k, $v := (get $presets $preset) -}}{{- $_ := set $merged $k $v -}}{{- end -}}
@@ -1102,13 +1236,18 @@ realm.passwordPolicy, in a fixed order, and fails the render for a combination t
 {{- end -}}
 {{- if hasKey $bf "permanentLockout" -}}{{- if not (kindIs "invalid" $bf.permanentLockout) -}}{{- $_ := set $details "permanentLockout" $bf.permanentLockout -}}{{- end -}}{{- end -}}
 {{- if and $details (not (eq (toString $enabled) "true")) -}}
-{{- fail (printf "realm.bruteForce.%s is set but realm.bruteForce.enabled is not true: the detail would be ignored or would apply to a realm whose protection is not declared. Set enabled: true, or remove it" (keys $details | sortAlpha | first)) -}}
+{{- range $detailKey := list "failureFactor" "maxDeltaTimeSeconds" "maxFailureWaitSeconds" "maxTemporaryLockouts" "minimumQuickLoginWaitSeconds" "permanentLockout" "quickLoginCheckMilliSeconds" "waitIncrementSeconds" -}}
+{{- if hasKey $details $detailKey -}}
+{{- fail (printf "realm.bruteForce.%s is set but realm.bruteForce.enabled is not true: the detail would be ignored or would apply to a realm whose protection is not declared. Set enabled: true, or remove it" $detailKey) -}}
+{{- end -}}
+{{- end -}}
+{{- fail "realm.bruteForce has a detail key set but realm.bruteForce.enabled is not true: the detail would be ignored or would apply to a realm whose protection is not declared. Set enabled: true, or remove the detail" -}}
 {{- end -}}
 {{- $ss := $r.sessions | default dict -}}
 {{- $idle := int64 ($ss.ssoSessionIdleTimeout | default 0) -}}
 {{- $max := int64 ($ss.ssoSessionMaxLifespan | default 0) -}}
 {{- if and (gt $idle 0) (gt $max 0) (gt $idle $max) -}}
-{{- fail (printf "realm.sessions.ssoSessionIdleTimeout (%d) is greater than realm.sessions.ssoSessionMaxLifespan (%d): a session can never idle longer than it may live, so the idle timeout would never apply. Lower the idle timeout or raise the maximum lifespan" $idle $max) -}}
+{{- fail "realm.sessions.ssoSessionIdleTimeout is greater than realm.sessions.ssoSessionMaxLifespan: a session can never idle longer than it may live, so the idle timeout would never apply. Lower the idle timeout or raise the maximum lifespan" -}}
 {{- end -}}
 {{- if gt $idle 0 -}}{{- $_ := set $out "ssoSessionIdleTimeout" $idle -}}{{- end -}}
 {{- if gt $max 0 -}}{{- $_ := set $out "ssoSessionMaxLifespan" $max -}}{{- end -}}
@@ -1117,17 +1256,25 @@ realm.passwordPolicy, in a fixed order, and fails the render for a combination t
 {{- if not (kindIs "invalid" $enabled) -}}{{- $_ := set $out "bruteForceProtected" $enabled -}}{{- end -}}
 {{- range $k, $x := $details -}}{{- $_ := set $out $k $x -}}{{- end -}}
 {{- if $out -}}
-{{- include "kr.requireRealmFields" (dict "crd" (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakrealms.%s" (include "kr.values" . | fromYaml).resourceGroup)) "keys" (keys $out | sortAlpha) "group" (include "kr.values" . | fromYaml).resourceGroup) -}}
+{{- $gone := include "kr.realmFieldsMissing" (dict "crd" (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakrealms.%s" (include "kr.values" . | fromYaml).resourceGroup)) "keys" (keys $out | sortAlpha)) | trim | default "[]" | fromJsonArray -}}
+{{- range $goneKey := list "accessTokenLifespan" "bruteForceProtected" "failureFactor" "maxDeltaTimeSeconds" "maxFailureWaitSeconds" "maxTemporaryLockouts" "minimumQuickLoginWaitSeconds" "passwordPolicy" "permanentLockout" "quickLoginCheckMilliSeconds" "ssoSessionIdleTimeout" "ssoSessionMaxLifespan" "waitIncrementSeconds" -}}
+{{- if has $goneKey $gone -}}
+{{- fail (printf "the KeycloakRealm CRD installed in this cluster does not declare spec.%s, which realm.passwordPolicy / realm.bruteForce / realm.sessions renders: it would prune it silently and the value would never reach Keycloak. Fix: upgrade keycloak-config-kog to a release whose KeycloakRealm declares them (the passwordPolicy and brute-force fields arrive with krateo-blueprints/keycloak-provider-kog#144), or unset those values" $goneKey) -}}
+{{- end -}}
+{{- end -}}
+{{- if $gone -}}
+{{- fail "the KeycloakRealm CRD installed in this cluster does not declare a spec key that realm.passwordPolicy / realm.bruteForce / realm.sessions renders: it would prune it silently and the value would never reach Keycloak. Fix: upgrade keycloak-config-kog to a release whose KeycloakRealm declares them (the passwordPolicy and brute-force fields arrive with krateo-blueprints/keycloak-provider-kog#144), or unset those values" -}}
+{{- end -}}
 {{- toYaml $out -}}
 {{- end -}}
 {{- end -}}
 
 {{- /*
-Fails the render when the installed KeycloakRealm CRD (ctx.crd, the result of `lookup`) does not declare a key the chart is about to render:
+Renders the list of the keys it does not declare, as JSON (the caller then fails with its own sentence), when the installed KeycloakRealm CRD (ctx.crd, the result of `lookup`) does not declare a key the chart is about to render:
 the CRD prunes an undeclared field silently, so the policy would never reach Keycloak while the resource stays Ready. An empty crd
 (helm template, or the KOG not installed yet) cannot be checked and passes; the apply then fails on the missing kind.
 */ -}}
-{{- define "kr.requireRealmFields" -}}
+{{- define "kr.realmFieldsMissing" -}}
 {{- if .crd -}}
 {{- range $ver := (dig "spec" "versions" list .crd) -}}
 {{- if eq $ver.name "v1" -}}
@@ -1135,7 +1282,7 @@ the CRD prunes an undeclared field silently, so the policy would never reach Key
 {{- $missing := list -}}
 {{- range $k := $.keys -}}{{- if not (hasKey $props $k) -}}{{- $missing = append $missing $k -}}{{- end -}}{{- end -}}
 {{- if $missing -}}
-{{- fail (printf "the KeycloakRealm CRD installed in this cluster (%s/v1) does not declare spec.%s, which %s renders: it would prune it silently and the value would never reach Keycloak. Fix: %s" $.group (join ", spec." $missing) ($.what | default "realm.passwordPolicy / realm.bruteForce / realm.sessions") ($.fix | default "upgrade keycloak-config-kog to a release whose KeycloakRealm declares them (the passwordPolicy and brute-force fields arrive with krateo-blueprints/keycloak-provider-kog#144), or unset those values")) -}}
+{{- toJson $missing -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -1258,12 +1405,6 @@ protocolMappers:
   {{- end }}
 {{- end -}}
 
-{{- /* The event types the identity provider events reader writes a record for (the user events), as a JSON list: what the reader records in the version this chart is released with, which is what the render requires. A type missing from
-realm.events.types is not stored by Keycloak, so the reader never sees it. The list is written in two repositories (here, and WantedTypes() in identity-lifecycle's internal/idpevents/mapping.go, which a test pins to the same names): whoever changes the reader's table of event types changes both. hack/check-events-reader-client.py pins this copy only. */ -}}
-{{- define "kr.eventsReaderTypes" -}}
-{{- list "CODE_TO_TOKEN_ERROR" "IDENTITY_PROVIDER_FIRST_LOGIN_ERROR" "IDENTITY_PROVIDER_LOGIN_ERROR" "IDENTITY_PROVIDER_POST_LOGIN_ERROR" "IDENTITY_PROVIDER_RESPONSE_ERROR" "EXECUTE_ACTIONS_ERROR" "EXECUTE_ACTION_TOKEN_ERROR" "LOGIN" "LOGIN_ERROR" "LOGOUT" "LOGOUT_ERROR" "REMOVE_CREDENTIAL" "REMOVE_CREDENTIAL_ERROR" "RESET_PASSWORD_ERROR" "SEND_RESET_PASSWORD" "SEND_RESET_PASSWORD_ERROR" "UPDATE_CREDENTIAL" "UPDATE_CREDENTIAL_ERROR" "UPDATE_EMAIL" "UPDATE_EMAIL_ERROR" "UPDATE_PROFILE" "UPDATE_PROFILE_ERROR" "VERIFY_EMAIL" "VERIFY_EMAIL_ERROR" "FEDERATED_IDENTITY_LINK" "FEDERATED_IDENTITY_LINK_ERROR" "FEDERATED_IDENTITY_OVERRIDE_LINK" "REMOVE_FEDERATED_IDENTITY" "REGISTER" "REGISTER_ERROR" | toJson -}}
-{{- end -}}
-
 {{- /* The KeycloakClient object name of a client of this chart. */ -}}
 {{- define "kr.clientObjName" -}}
 {{- printf "%s-%s" (include "kr.objName" .realm) (include "kr.objName" .clientId) | trunc 63 | trimSuffix "-" -}}
@@ -1278,59 +1419,63 @@ chart's other clients, as a dict; this adds the entries'). */ -}}
 {{- range $id, $unused := $ids -}}{{- $_ := set $objs (include "kr.clientObjName" (dict "realm" $v.realm.name "clientId" $id)) $id -}}{{- end -}}
 {{- $cfgNames := dict -}}
 {{- if $v.oidcConfig.name -}}{{- $_ := set $cfgNames $v.oidcConfig.name "oidcConfig.name" -}}{{- end -}}
-{{- range $i, $c := $v.publicClients -}}
-{{- $w := printf "publicClients[%d]" $i -}}
+{{- $pcn := 0 -}}
+{{- range $c := $v.publicClients -}}
+{{- $pcn = add1 $pcn -}}
 {{- if not $c.clientId -}}
-{{- fail (printf "%s.clientId is required" $w) -}}
+{{- fail (printf "publicClients, entry number %d: clientId is required" $pcn) -}}
 {{- end -}}
-{{- $w = printf "publicClients[%s]" $c.clientId -}}
 {{- if hasKey $ids $c.clientId -}}
-{{- fail (printf "%s: clientId %q is already used by another client of this chart (parentClient, clients[], identityLifecycle, ideClient, hermesClient, emailActionsClient or another publicClients entry)" $w $c.clientId) -}}
+{{- fail (printf "publicClients, entry number %d: clientId is already used by another client of this chart (parentClient, clients[], identityLifecycle, ideClient, hermesClient, emailActionsClient or another publicClients entry)" $pcn) -}}
 {{- end -}}
 {{- $obj := include "kr.clientObjName" (dict "realm" $v.realm.name "clientId" $c.clientId) -}}
 {{- if hasKey $objs $obj -}}
-{{- fail (printf "%s: clientId %q renders the KeycloakClient object name %q, which client %q already has (Kubernetes object names fold case, `_` and spaces); choose a clientId that differs by more than that" $w $c.clientId $obj (get $objs $obj)) -}}
+{{- fail (printf "publicClients, entry number %d: clientId renders the KeycloakClient object name that another client already has (Kubernetes object names fold case, `_` and spaces); choose a clientId that differs by more than that" $pcn) -}}
 {{- end -}}
 {{- $_ := set $ids $c.clientId true -}}
 {{- $_ := set $objs $obj $c.clientId -}}
 {{- if not $c.redirectUris -}}
-{{- fail (printf "%s.redirectUris is required: the native app's exact redirect URIs (e.g. http://127.0.0.1:8250/callback)" $w) -}}
+{{- fail (printf "publicClients, entry number %d: redirectUris is required: the native app's exact redirect URIs (e.g. http://127.0.0.1:8250/callback)" $pcn) -}}
 {{- end -}}
 {{- $seenUri := dict -}}
+{{- $pur := 0 -}}
 {{- range $c.redirectUris -}}
+{{- $pur = add1 $pur -}}
 {{- if or (not .) (regexMatch "\\s" .) -}}
-{{- fail (printf "%s.redirectUris: %q is empty or holds whitespace" $w .) -}}
+{{- fail (printf "publicClients, entry number %d, redirectUris entry number %d: it is empty or holds whitespace" $pcn $pur) -}}
 {{- end -}}
 {{- if contains "*" . -}}
-{{- fail (printf "%s.redirectUris: %q holds a wildcard. A public client has no secret, so a redirect URI is the only thing that keeps an authorization code from another page: list each exact URI. A loopback URI such as http://127.0.0.1:8250/callback needs no wildcard for its port (Keycloak matches the port of a 127.0.0.1 redirect loosely, RFC 8252 section 7.3)" $w .) -}}
+{{- fail (printf "publicClients, entry number %d, redirectUris entry number %d: it holds a wildcard. A public client has no secret, so a redirect URI is the only thing that keeps an authorization code from another page: list each exact URI. A loopback URI such as http://127.0.0.1:8250/callback needs no wildcard for its port (Keycloak matches the port of a 127.0.0.1 redirect loosely, RFC 8252 section 7.3)" $pcn $pur) -}}
 {{- end -}}
 {{- if hasKey $seenUri . -}}
-{{- fail (printf "%s.redirectUris: %q is listed twice" $w .) -}}
+{{- fail (printf "publicClients, entry number %d, redirectUris entry number %d: it is listed twice" $pcn $pur) -}}
 {{- end -}}
 {{- $_ := set $seenUri . true -}}
 {{- end -}}
+{{- $pwo := 0 -}}
 {{- range $c.webOrigins -}}
+{{- $pwo = add1 $pwo -}}
 {{- if contains "*" . -}}
-{{- fail (printf "%s.webOrigins: %q holds a wildcard; list each exact origin (or leave webOrigins empty, the default)" $w .) -}}
+{{- fail (printf "publicClients, entry number %d, webOrigins entry number %d: it holds a wildcard; list each exact origin (or leave webOrigins empty, the default)" $pcn $pwo) -}}
 {{- end -}}
 {{- end -}}
 {{- if and $c.stepUp (not $v.stepUpLadder.enabled) -}}
-{{- fail (printf "%s.stepUp needs stepUpLadder.enabled: the step-up browser flow it binds the client to is rendered only then" $w) -}}
+{{- fail (printf "publicClients, entry number %d: stepUp needs stepUpLadder.enabled: the step-up browser flow it binds the client to is rendered only then" $pcn) -}}
 {{- end -}}
 {{- $o := $c.oidcConfig | default dict -}}
 {{- if $o.enabled -}}
 {{- if not $o.name -}}
-{{- fail (printf "%s.oidcConfig.name is required when oidcConfig.enabled (the authn OIDCConfig object name; it must differ from oidcConfig.name %q)" $w $v.oidcConfig.name) -}}
+{{- fail (printf "publicClients, entry number %d: oidcConfig.name is required when oidcConfig.enabled (the authn OIDCConfig object name; it must differ from oidcConfig.name)" $pcn) -}}
 {{- end -}}
 {{- if hasKey $cfgNames $o.name -}}
-{{- fail (printf "%s.oidcConfig.name %q is already used by %s: every OIDCConfig of this chart needs its own name" $w $o.name (get $cfgNames $o.name)) -}}
+{{- fail (printf "publicClients, entry number %d: oidcConfig.name is already used by oidcConfig.name or by another publicClients entry: every OIDCConfig of this chart needs its own name" $pcn) -}}
 {{- end -}}
 {{- $_ := set $cfgNames $o.name (printf "another publicClients entry") -}}
 {{- /* `listed: false` (the default) is what keeps the entry's OIDCConfig out of authn's GET /strategies, i.e. off the portal's sign-in buttons. An
 OIDCConfig CRD older than authn-crds 0.63.0 has no `listed` field, so the API server would PRUNE it silently and authn (whose absent-`listed` default is
 "listed") would advertise a CLI client as a sign-in button. So where the cluster's CRD is readable and its served v1alpha1 schema lacks `listed`, the render
 fails. `lookup` returns nothing for `helm template` and `--dry-run=client` (no cluster), where nothing is applied, so the check skips there; every real
-install or upgrade renders against the cluster and is checked. This is the same CRD `lookup` pattern kr.requireRealmFields already uses (keycloakrealms), which runs
+install or upgrade renders against the cluster and is checked. This is the same CRD `lookup` pattern kr.realmFieldsMissing already uses (keycloakrealms), which runs
 in every render that sets passwordPolicy without error. */ -}}
 {{- if not (eq (toString $o.listed) "true") -}}
 {{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "oidcconfigs.oidc.authn.krateo.io" -}}
@@ -1339,34 +1484,54 @@ in every render that sets passwordPolicy without error. */ -}}
 {{- if and $ver.served (eq $ver.name "v1alpha1") -}}
 {{- $props := dig "schema" "openAPIV3Schema" "properties" "spec" "properties" (dict) $ver -}}
 {{- if not (hasKey $props "listed") -}}
-{{- fail (printf "publicClients[%d].oidcConfig.listed: the cluster's OIDCConfig CRD (oidcconfigs.oidc.authn.krateo.io) has no `listed` field, so the API server would prune listed: false and authn would advertise %q as a sign-in button. Install authn-crds >= 0.63.0 first, or remove publicClients[%d].oidcConfig" $i $c.clientId $i) -}}
+{{- fail (printf "publicClients, entry number %d: oidcConfig.listed: the cluster's OIDCConfig CRD (oidcconfigs.oidc.authn.krateo.io) has no `listed` field, so the API server would prune listed: false and authn would advertise the client as a sign-in button. Install authn-crds >= 0.63.0 first, or remove this entry's oidcConfig" $pcn) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if not $v.oidcConfig.keycloakUrl -}}
-{{- fail (printf "%s.oidcConfig.enabled needs oidcConfig.keycloakUrl: its issuer is the portal OIDCConfig's, <keycloakUrl>/realms/<realm.name>" $w) -}}
+{{- fail (printf "publicClients, entry number %d: oidcConfig.enabled needs oidcConfig.keycloakUrl: its issuer is the portal OIDCConfig's, <keycloakUrl>/realms/<realm.name>" $pcn) -}}
 {{- end -}}
 {{- if not $o.redirectURI -}}
-{{- fail (printf "%s.oidcConfig.redirectURI is required when oidcConfig.enabled: one of redirectUris (%s)" $w (join ", " $c.redirectUris)) -}}
+{{- fail (printf "publicClients, entry number %d: oidcConfig.redirectURI is required when oidcConfig.enabled: one of the client's redirectUris" $pcn) -}}
 {{- end -}}
 {{- if not (has $o.redirectURI $c.redirectUris) -}}
-{{- fail (printf "%s.oidcConfig.redirectURI %q is not one of the client's redirectUris (%s): Keycloak would refuse the sign-in" $w $o.redirectURI (join ", " $c.redirectUris)) -}}
+{{- fail (printf "publicClients, entry number %d: oidcConfig.redirectURI is not one of the client's redirectUris: Keycloak would refuse the sign-in" $pcn) -}}
 {{- end -}}
+{{- $pag := 0 -}}
 {{- range $o.allowedGroups -}}
+{{- $pag = add1 $pag -}}
 {{- $bare := trimPrefix "/" (toString .) -}}
 {{- if or (hasPrefix "system:" $bare) (hasPrefix "krateo:" $bare) -}}
-{{- fail (printf "%s.oidcConfig.allowedGroups entry %q: after one leading \"/\" it starts with \"system:\" (reserved for Kubernetes) or \"krateo:\" (reserved for authn). Remove it" $w .) -}}
+{{- fail (printf "publicClients, entry number %d, oidcConfig.allowedGroups entry number %d: after one leading \"/\" it starts with \"system:\" (reserved for Kubernetes) or \"krateo:\" (reserved for authn). Remove it" $pcn $pag) -}}
 {{- end -}}
 {{- end -}}
 {{- with $o.stepUp -}}
-{{- include "kr.checkStepUp" (dict "v" $v "path" (printf "%s.oidcConfig.stepUp" $w) "stepUp" .) -}}
+{{- $psProblem := include "kr.stepUpProblem" (dict "v" $v "stepUp" .) | trim -}}
+{{- if eq $psProblem "acrValues" -}}
+{{- fail (printf "publicClients, entry number %d: oidcConfig.stepUp.acrValues is required and needs at least one value (remove oidcConfig.stepUp to leave step-up off)" $pcn) -}}
+{{- else if eq $psProblem "maxAge" -}}
+{{- fail (printf "publicClients, entry number %d: oidcConfig.stepUp.maxAge must be greater than zero (authn refuses a step-up config with maxAge <= 0)" $pcn) -}}
+{{- else if eq $psProblem "ttl" -}}
+{{- fail (printf "publicClients, entry number %d: oidcConfig.stepUp.ttl is under 10m: authn's MinStepUpTTL is 10m (the Kubernetes CSR API's minimum) and it refuses a shorter ttl, so no step-up would be advertised. Use 10m or more" $pcn) -}}
+{{- else if eq $psProblem "notjson" -}}
+{{- fail "realm.attributes[\"acr.loa.map\"] is not a JSON object" -}}
+{{- else if eq $psProblem "notkey" -}}
+{{- fail (printf "publicClients, entry number %d: oidcConfig.stepUp.acrValues: an acr value is not a key of realm.attributes[\"acr.loa.map\"]; Keycloak would never issue that acr. Add it to the map or remove it from acrValues" $pcn) -}}
+{{- else if $psProblem -}}
+{{- fail (printf "publicClients, entry number %d: oidcConfig.stepUp breaks a rule of this chart (its acrValues, maxAge or ttl)" $pcn) -}}
+{{- end -}}
 {{- if $v.stepUpLadder.enabled -}}
 {{- if not $c.stepUp -}}
-{{- fail (printf "%s.oidcConfig.stepUp needs %s.stepUp: true while stepUpLadder.enabled, or the client is not bound to the ladder and Keycloak would never ask the second factor it advertises" $w $w) -}}
+{{- fail (printf "publicClients, entry number %d: oidcConfig.stepUp needs stepUp: true while stepUpLadder.enabled, or the client is not bound to the ladder and Keycloak would never ask the second factor it advertises" $pcn) -}}
 {{- end -}}
-{{- include "kr.checkStepUpLevel2" (dict "v" $v "path" (printf "%s.oidcConfig.stepUp" $w) "acrValues" .acrValues) -}}
+{{- $l2 := include "kr.stepUpLevel2Problem" (dict "v" $v "acrValues" .acrValues) | trim -}}
+{{- if eq $l2 "level2" -}}
+{{- fail (printf "publicClients, entry number %d: oidcConfig.stepUp.acrValues: an acr value must map to level 2 in realm.attributes[\"acr.loa.map\"] when stepUpLadder.enabled: the ladder asks for the OTP only at level 2, so a step-up for any other acr would be satisfied by the password" $pcn) -}}
+{{- else if $l2 -}}
+{{- fail (printf "publicClients, entry number %d: oidcConfig.stepUp.acrValues breaks a rule of this chart" $pcn) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -1385,48 +1550,65 @@ refuses an older KOG. */ -}}
 {{- if $any -}}
 {{- $sgApi := printf "%s/v1alpha1/KeycloakSubGroupConfiguration" $v.resourceGroup -}}
 {{- if not ($.Capabilities.APIVersions.Has $sgApi) -}}
-{{- fail (printf "groups[].children needs the kind %s, which this cluster does not serve: install keycloak-config-kog >= 0.27.0 first. For an offline render (helm template) pass --api-versions %s" $sgApi $sgApi) -}}
+{{- fail "groups[].children needs the kind KeycloakSubGroupConfiguration (version v1alpha1, in the API group set by resourceGroup), which this cluster does not serve: install keycloak-config-kog >= 0.27.0 first. For an offline render (helm template) pass --api-versions keycloak.ogen.krateo.io/v1alpha1/KeycloakSubGroupConfiguration (with another resourceGroup, use that group in place of keycloak.ogen.krateo.io)" -}}
 {{- end -}}
+{{- $gc := 0 -}}
 {{- range $i, $g := $v.groups -}}
+{{- $gc = add1 $gc -}}
 {{- if and $g.children (contains "/" $g.name) -}}
-{{- fail (printf "groups[%d].name %q contains \"/\" and has children: a subgroup's parent is addressed by the full path, so the name of a group that has children must not contain \"/\"" $i $g.name) -}}
+{{- fail (printf "groups, entry number %d: name contains \"/\" and has children: a subgroup's parent is addressed by the full path, so the name of a group that has children must not contain \"/\"" $gc) -}}
 {{- end -}}
 {{- if $g.children -}}
-{{- include "kr.checkGroupChildrenOf" (dict "key" (printf "groups[%d].children" $i) "path" (printf "/%s" $g.name) "children" $g.children) -}}
+{{- $cp := include "kr.checkGroupChildrenOf" (dict "path" (printf "/%s" $g.name) "children" $g.children) | trim -}}
+{{- if eq $cp "name" -}}
+{{- fail (printf "groups, entry number %d: one of its subgroups (children, at any depth) has no name: name is required" $gc) -}}
+{{- else if eq $cp "slash" -}}
+{{- fail (printf "groups, entry number %d: the name of one of its subgroups (children, at any depth) contains \"/\": a name is one path segment (nest it under children to make a deeper subgroup)" $gc) -}}
+{{- else if eq $cp "dots" -}}
+{{- fail (printf "groups, entry number %d: the name of one of its subgroups (children, at any depth) is not allowed (a path segment can't be \".\" or \"..\")" $gc) -}}
+{{- else if eq $cp "long" -}}
+{{- fail (printf "groups, entry number %d: the name of one of its subgroups (children, at any depth) is longer than 255 characters" $gc) -}}
+{{- else if eq $cp "twice" -}}
+{{- fail (printf "groups, entry number %d: a name of its subgroups (children, at any depth) is declared twice under the same parent (sibling names are unique; remove the duplicate)" $gc) -}}
+{{- else if eq $cp "path" -}}
+{{- fail (printf "groups, entry number %d: a subgroup (children, at any depth) has a parent path longer than 1024 characters" $gc) -}}
+{{- else if $cp -}}
+{{- fail (printf "groups, entry number %d: one of its subgroups (children, at any depth) breaks a rule of this chart" $gc) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 
-{{- /* Input: dict key (the values key path, for the message), path (the parent's full path), children. Recursive. */ -}}
+{{- /* Input: dict path (the parent's full path), children. Recursive. Renders the word of the first rule broken (name, slash, dots, long,
+twice, path), in the order the rules were checked, or nothing; kr.checkGroupChildren fails with a sentence naming the group at the top. */ -}}
 {{- define "kr.checkGroupChildrenOf" -}}
 {{- $seen := dict -}}
+{{- $problem := "" -}}
 {{- range $i, $c := .children -}}
-{{- $key := printf "%s[%d]" $.key $i -}}
+{{- if not $problem -}}
 {{- if not $c.name -}}
-{{- fail (printf "%s.name is required" $key) -}}
-{{- end -}}
-{{- if contains "/" $c.name -}}
-{{- fail (printf "%s.name %q contains \"/\": a name is one path segment (nest it under children to make a deeper subgroup)" $key $c.name) -}}
-{{- end -}}
-{{- if or (eq $c.name ".") (eq $c.name "..") -}}
-{{- fail (printf "%s.name %q is not allowed (a path segment can't be \".\" or \"..\")" $key $c.name) -}}
-{{- end -}}
-{{- if gt (len $c.name) 255 -}}
-{{- fail (printf "%s.name is longer than 255 characters" $key) -}}
-{{- end -}}
-{{- if hasKey $seen $c.name -}}
-{{- fail (printf "%s.name %q is declared twice under %s (sibling names are unique; remove the duplicate)" $key $c.name $.path) -}}
-{{- end -}}
+{{- $problem = "name" -}}
+{{- else if contains "/" $c.name -}}
+{{- $problem = "slash" -}}
+{{- else if or (eq $c.name ".") (eq $c.name "..") -}}
+{{- $problem = "dots" -}}
+{{- else if gt (len $c.name) 255 -}}
+{{- $problem = "long" -}}
+{{- else if hasKey $seen $c.name -}}
+{{- $problem = "twice" -}}
+{{- else -}}
 {{- $_ := set $seen $c.name true -}}
 {{- $full := printf "%s/%s" $.path $c.name -}}
 {{- if gt (len $.path) 1024 -}}
-{{- fail (printf "%s: the parent path %s is longer than 1024 characters" $key $.path) -}}
+{{- $problem = "path" -}}
+{{- else if $c.children -}}
+{{- $problem = include "kr.checkGroupChildrenOf" (dict "path" $full "children" $c.children) | trim -}}
 {{- end -}}
-{{- if $c.children -}}
-{{- include "kr.checkGroupChildrenOf" (dict "key" (printf "%s.children" $key) "path" $full "children" $c.children) -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+{{- $problem -}}
 {{- end -}}
 
 {{- /* groups[].children: one KeycloakSubGroup per child, depth first. Input: dict root (the chart context), values, path (the
@@ -1756,14 +1938,14 @@ spec:
   builtIn: false
 {{- end -}}
 
-{{- /* waitFor on a sub-flow: without the field the API server would drop it silently and the sub-flow would be on while it is half-built. One lookup for every setting that needs it. Args: v, key (the setting), why (what could happen). */ -}}
-{{- define "kr.checkExecutionWaitFor" -}}
+{{- /* waitFor on a sub-flow: without the field the API server would drop it silently and the sub-flow would be on while it is half-built. One lookup for every setting that needs it: it renders "missing" when the installed CRD lacks the field, and the caller fails with its own sentence. Args: v. */ -}}
+{{- define "kr.executionWaitForMissing" -}}
 {{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakauthenticationexecutions.%s" .v.resourceGroup) -}}
 {{- if $crd -}}
 {{- range $ver := $crd.spec.versions -}}
 {{- if and $ver.served (eq $ver.name "v1") -}}
 {{- if not (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" (dict) $ver) "waitFor") -}}
-{{- fail (printf "%s: the cluster's KeycloakAuthenticationExecution CRD has no `waitFor` field, so %s. Install keycloak-config-kog >= 0.31.0 first" $.key $.why) -}}
+missing
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -1790,7 +1972,9 @@ spec:
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- include "kr.checkExecutionWaitFor" (dict "v" $v "key" "stepUpLadder.realmFlow" "why" "a sub-flow of the levels could be on while it is half-built") -}}
+{{- if include "kr.executionWaitForMissing" (dict "v" $v) | trim -}}
+{{- fail "stepUpLadder.realmFlow: the cluster's KeycloakAuthenticationExecution CRD has no `waitFor` field, so a sub-flow of the levels could be on while it is half-built. Install keycloak-config-kog >= 0.31.0 first" -}}
+{{- end -}}
 {{- if $s.realmFlowSecurityKeys -}}
 {{- /* Clients bound to the old step-up flow by another chart (a binding object that this release does not own) keep that flow, which does not accept a key. */ -}}
 {{- $own := dict -}}
@@ -1801,7 +1985,7 @@ spec:
 {{- end -}}
 {{- end -}}{{- end -}}
 {{- if $own -}}
-{{- fail (printf "stepUpLadder.realmFlowSecurityKeys: these KeycloakClientFlowBinding objects still bind a client to the old step-up flow %q and it does not accept a key: %s. Bind them to %q first" $s.flowAlias (keys $own | sortAlpha | join ", ") (include "kr.ladderAlias" .)) -}}
+{{- fail "stepUpLadder.realmFlowSecurityKeys: some KeycloakClientFlowBinding objects still bind a client to the old step-up flow (stepUpLadder.flowAlias) and it does not accept a key. Bind them to the ladder's portal flow first. To find them, run kubectl get KeycloakClientFlowBinding --all-namespaces -o yaml (the check looks in every namespace, not only the release namespace) and look for objects whose spec.flowAlias equals the old flow's alias (stepUpLadder.flowAlias) and whose label app.kubernetes.io/instance is not this release's name; spec.clientId names the client of each" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -1917,7 +2101,7 @@ delete this define and its include in kr.checkSecondFactor to lift the refusal. 
 {{- if and $ver.served (eq $ver.name "v1alpha1") -}}
 {{- $spec := dig "schema" "openAPIV3Schema" "properties" "spec" "properties" (dict) $ver -}}
 {{- if and (hasKey $spec "secondFactor") $sf.oidcConfig.stepUp (not (hasKey (dig "secondFactor" "properties" (dict) $spec) "stepUp")) -}}
-{{- fail (printf "secondFactor.oidcConfig.stepUp %q: the cluster's OIDCConfig CRD (oidcconfigs.oidc.authn.krateo.io) has no `secondFactor.stepUp` field, so the API server would drop it and authn would refuse every step-up without a proving value. Install authn-crds >= 0.88.0 first" $sf.oidcConfig.stepUp) -}}
+{{- fail "secondFactor.oidcConfig.stepUp: the cluster's OIDCConfig CRD (oidcconfigs.oidc.authn.krateo.io) has no `secondFactor.stepUp` field, so the API server would drop it and authn would refuse every step-up without a proving value. Install authn-crds >= 0.88.0 first" -}}
 {{- end -}}
 {{- if not (hasKey $spec "secondFactor") -}}
 {{- fail "secondFactor.oidcConfig.enabled: the cluster's OIDCConfig CRD (oidcconfigs.oidc.authn.krateo.io) has no `secondFactor` field, so the API server would drop it and authn could not tell who proved a factor. Install authn-crds newer than 0.81.0 first" -}}
@@ -1927,29 +2111,35 @@ delete this define and its include in kr.checkSecondFactor to lift the refusal. 
 {{- end -}}
 {{- end -}}
 {{- if $sf.enabled -}}
-{{- include "kr.checkExecutionWaitFor" (dict "v" $v "key" "secondFactor.enabled" "why" "the members of the groups could be refused while the block is being written") -}}
+{{- if include "kr.executionWaitForMissing" (dict "v" $v) | trim -}}
+{{- fail "secondFactor.enabled: the cluster's KeycloakAuthenticationExecution CRD has no `waitFor` field, so the members of the groups could be refused while the block is being written. Install keycloak-config-kog >= 0.31.0 first" -}}
+{{- end -}}
 {{- if not (and $sf.amr.enabled $sf.oidcConfig.enabled) -}}{{- fail "secondFactor.enabled needs secondFactor.amr.enabled and secondFactor.oidcConfig.enabled first (roll them one after the other: references, then the block authn reads, then the second factor itself)" -}}{{- end -}}
 {{- if not $sf.groups -}}{{- fail "secondFactor.enabled needs secondFactor.groups: the names of the groups (declared in groups[]) whose members give a second factor at every sign-in" -}}{{- end -}}
 {{- if not (and (kindIs "bool" $v.resetCredentials.disableOtpReset) $v.resetCredentials.disableOtpReset (kindIs "bool" $v.resetCredentials.forceLogin) $v.resetCredentials.forceLogin) -}}
 {{- fail "secondFactor.enabled needs resetCredentials.disableOtpReset: true and resetCredentials.forceLogin: true: the \"Forgot password?\" mail then sets a password and nothing else, and the person signs in as usual" -}}
 {{- end -}}
 {{- $decl := dict -}}{{- range $v.groups -}}{{- $_ := set $decl .name . -}}{{- end -}}
+{{- $sfg := 0 -}}
 {{- range $sf.groups -}}
-{{- if not (hasKey $decl .) -}}{{- fail (printf "secondFactor.groups: %q is not declared in groups[] (declared: %s)" . (keys $decl | sortAlpha | join ", ")) -}}{{- end -}}
+{{- $sfg = add1 $sfg -}}
+{{- if not (hasKey $decl .) -}}{{- fail (printf "secondFactor.groups, entry number %d: the group is not declared in groups[]" $sfg) -}}{{- end -}}
 {{- $g := get $decl . -}}
 {{- if and $g.attributes (hasKey $g.attributes $sf.attribute.name) -}}
-{{- fail (printf "groups[%s].attributes declares %q: the chart sets that attribute itself on every group named in secondFactor.groups; remove it from the group" . $sf.attribute.name) -}}
+{{- fail (printf "secondFactor.groups, entry number %d: the group declares in groups[].attributes the attribute that the chart sets itself (secondFactor.attribute.name) on every group named in secondFactor.groups; remove it from the group" $sfg) -}}
 {{- end -}}
 {{- end -}}
 {{- if not $v.userProfile.enabled -}}{{- fail "secondFactor.enabled needs userProfile.enabled: the attribute a provider's mapper writes is declared admin-only in the user profile, so the chart needs the user profile" -}}{{- end -}}
 {{- $seen := dict -}}
 {{- $aliases := dict -}}{{- range $v.identityProviders -}}{{- $_ := set $aliases .alias . -}}{{- end -}}
+{{- $sfu := 0 -}}
 {{- range $i, $u := $sf.upstreams -}}
-{{- if not (hasKey $aliases $u.alias) -}}{{- fail (printf "secondFactor.upstreams[%d].alias %q is not the alias of an identityProviders[] entry (declared: %s)" $i $u.alias (keys $aliases | sortAlpha | join ", ")) -}}{{- end -}}
-{{- if hasKey $seen $u.alias -}}{{- fail (printf "secondFactor.upstreams: %q is listed twice" $u.alias) -}}{{- end -}}
+{{- $sfu = add1 $sfu -}}
+{{- if not (hasKey $aliases $u.alias) -}}{{- fail (printf "secondFactor.upstreams, entry number %d: alias is not the alias of an identityProviders[] entry" $sfu) -}}{{- end -}}
+{{- if hasKey $seen $u.alias -}}{{- fail (printf "secondFactor.upstreams, entry number %d: the alias is listed twice" $sfu) -}}{{- end -}}
 {{- $_ := set $seen $u.alias true -}}
-{{- if ne (get $aliases $u.alias).providerId "oidc" -}}{{- fail (printf "secondFactor.upstreams[%d]: %q is a %s provider; only OIDC providers can confirm a factor (a SAML provider is always asked for ours: leave it out of upstreams)" $i $u.alias (get $aliases $u.alias).providerId) -}}{{- end -}}
-{{- if not $u.acceptedValues -}}{{- fail (printf "secondFactor.upstreams[%d].acceptedValues needs at least one value" $i) -}}{{- end -}}
+{{- if ne (get $aliases $u.alias).providerId "oidc" -}}{{- fail (printf "secondFactor.upstreams, entry number %d: the alias is a saml provider; only OIDC providers can confirm a factor (a SAML provider is always asked for ours: leave it out of upstreams)" $sfu) -}}{{- end -}}
+{{- if not $u.acceptedValues -}}{{- fail (printf "secondFactor.upstreams, entry number %d: acceptedValues needs at least one value" $sfu) -}}{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -1998,20 +2188,22 @@ error message if the authenticator was required"). No step of this flow confirms
 {{- range $v.identityProviders -}}{{- $_ := set $taken (include "kr.sfPblAlias" (list $s.realmFlowAlias .alias)) "a post broker login flow of secondFactor" -}}{{- end -}}
 {{- end -}}
 {{- if hasKey $taken $A -}}
-{{- fail (printf "identityProviders[].existingAccounts renders the flow %q, which is already %s. Change that alias" $A (get $taken $A)) -}}
+{{- fail "identityProviders[].existingAccounts renders the first sign-in flow first-sign-in-new-account, which is already the alias of a built-in flow of Keycloak, of a flow of stepUpLadder or of secondFactor, or of the flow after a sign-in through a provider. Change that alias" -}}
 {{- end -}}
 {{- end -}}
+{{- $ea := 0 -}}
 {{- range $i, $p := $v.identityProviders -}}
+{{- $ea = add1 $ea -}}
 {{- /* A provider says what its first sign-in does: existingAccounts: refuse, or a flow of the installation's choosing (firstBrokerLoginFlowAlias; Keycloak's own is "first broker login"). */ -}}
 {{- if not (or $p.existingAccounts $p.firstBrokerLoginFlowAlias) -}}
-{{- fail (printf "identityProviders[%s] does not say what its first sign-in does. Choose one: existingAccounts: refuse (a name or address of an existing account is refused), or firstBrokerLoginFlowAlias: <flow> (a flow of your own choosing; Keycloak's own is \"first broker login\")" $p.alias) -}}
+{{- fail (printf "identityProviders, entry number %d does not say what its first sign-in does. Choose one: existingAccounts: refuse (a name or address of an existing account is refused), or firstBrokerLoginFlowAlias: <flow> (a flow of your own choosing; Keycloak's own is \"first broker login\")" $ea) -}}
 {{- end -}}
 {{- if $p.existingAccounts -}}
 {{- if ne (toString $p.existingAccounts) "refuse" -}}
-{{- fail (printf "identityProviders[%s].existingAccounts %q is not supported: the only value is refuse" $p.alias (toString $p.existingAccounts)) -}}
+{{- fail (printf "identityProviders, entry number %d: existingAccounts is not supported: the only value is refuse" $ea) -}}
 {{- end -}}
 {{- if $p.firstBrokerLoginFlowAlias -}}
-{{- fail (printf "identityProviders[%s]: existingAccounts and firstBrokerLoginFlowAlias are both set. existingAccounts: refuse names the provider's first sign-in flow itself; remove one of the two" $p.alias) -}}
+{{- fail (printf "identityProviders, entry number %d: existingAccounts and firstBrokerLoginFlowAlias are both set. existingAccounts: refuse names the provider's first sign-in flow itself; remove one of the two" $ea) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -2031,26 +2223,30 @@ name. Refused only where a provider USES such a template, so releases without on
 {{- end -}}
 {{- end -}}
 {{- if $prefixed -}}
+{{- $pa := 0 -}}
 {{- range $a := $v.identityProviders -}}
+{{- $pa = add1 $pa -}}
+{{- $pb := 0 -}}
 {{- range $b := $v.identityProviders -}}
+{{- $pb = add1 $pb -}}
 {{- if and (ne $a.alias $b.alias) (hasPrefix (printf "%s-" $a.alias) $b.alias) (or (has $a.alias $prefixed) (has $b.alias $prefixed)) -}}
-{{- fail (printf "identityProviders: the alias %q followed by a hyphen is the beginning of the alias %q, and one of the two uses a user name mapper with ${ALIAS} in its template, so a local name made for one of them could also be a name made for the other. Rename one of the aliases so that none is the beginning of another" $a.alias $b.alias) -}}
+{{- fail (printf "identityProviders, entry number %d: its alias followed by a hyphen is the beginning of the alias of entry number %d, and one of the two uses a user name mapper with ${ALIAS} in its template, so a local name made for one of them could also be a name made for the other. Rename one of the aliases so that none is the beginning of another" $pa $pb) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- $pu := 0 -}}
 {{- range $u := $v.users -}}
+{{- $pu = add1 $pu -}}
 {{- range $a := $prefixed -}}
 {{- if hasPrefix (printf "%s-" ($a | lower)) ($u.username | lower) -}}
-{{- fail (printf "users[%s]: the name starts with the alias %q and a hyphen, which is how a user name mapper of that provider names its people (${ALIAS} in its template). Rename the user" $u.username $a) -}}
+{{- fail (printf "users, entry number %d: the name starts with the alias of an identity provider and a hyphen, which is how a user name mapper of that provider names its people (${ALIAS} in its template). Rename the user" $pu) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 
-{{- /* The keycloak-config-kog release that declares KeycloakRealm.spec.supportedLocales. The number is set at release and is written ONLY here;
-the refusal below, which names it, is the one place the chart says it. */ -}}
-{{- define "kr.kogSupportedLocalesFloor" -}}0.32.0{{- end -}}
+{{- /* The keycloak-config-kog release that declares KeycloakRealm.spec.supportedLocales is set at release and is written ONLY in the sentence of realm.yaml that names it. */ -}}
 
 {{- /* realm.internationalization: the three keys must agree before anything is applied, in plain sentences. enabled true needs at least one
 supported locale; a defaultLocale, when there are supported locales, must be one of them; no locale twice. Unset renders nothing and is not checked. */ -}}
@@ -2059,9 +2255,11 @@ supported locale; a defaultLocale, when there are supported locales, must be one
 {{- $i := $v.realm.internationalization | default dict -}}
 {{- $locales := $i.supportedLocales | default list -}}
 {{- $seen := dict -}}
+{{- $sl := 0 -}}
 {{- range $l := $locales -}}
+{{- $sl = add1 $sl -}}
 {{- if hasKey $seen $l -}}
-{{- fail (printf "realm.internationalization.supportedLocales lists %q twice: each language is listed once" $l) -}}
+{{- fail (printf "realm.internationalization.supportedLocales lists a language twice (entry number %d repeats an earlier one): each language is listed once" $sl) -}}
 {{- end -}}
 {{- $_ := set $seen $l true -}}
 {{- end -}}
@@ -2069,20 +2267,20 @@ supported locale; a defaultLocale, when there are supported locales, must be one
 {{- fail "realm.internationalization.enabled is true but realm.internationalization.supportedLocales is empty: list at least one language (for example en and it), or leave enabled unset" -}}
 {{- end -}}
 {{- if and $i.defaultLocale $locales (not (has $i.defaultLocale $locales)) -}}
-{{- fail (printf "realm.internationalization.defaultLocale %q is not one of realm.internationalization.supportedLocales (%s): add it to the list or choose one of them" $i.defaultLocale (join ", " $locales)) -}}
+{{- fail "realm.internationalization.defaultLocale is not one of realm.internationalization.supportedLocales: add it to the list or choose one of them" -}}
 {{- end -}}
 {{- end -}}
 
 {{- /* An OIDCConfig whose CRD does not declare graphics.displayNameKey would have the API server drop it silently, so the button text would
-stay untranslated while everything looks applied. Where the cluster's CRD is readable and lacks it, the render fails (same lookup pattern as `listed`;
-`helm template` has no cluster and skips). ctx.crd is the result of that lookup, ctx.what names the value. */ -}}
-{{- define "kr.requireOidcGraphicsKey" -}}
+stay untranslated while everything looks applied. Where the cluster's CRD is readable and lacks it, this renders "missing" and the caller fails with its own sentence (same lookup pattern as `listed`;
+`helm template` has no cluster and skips). ctx.crd is the result of that lookup. */ -}}
+{{- define "kr.oidcGraphicsKeyMissing" -}}
 {{- if .crd -}}
 {{- range $ver := .crd.spec.versions -}}
 {{- if and $ver.served (eq $ver.name "v1alpha1") -}}
 {{- $g := dig "schema" "openAPIV3Schema" "properties" "spec" "properties" "graphics" "properties" (dict) $ver -}}
 {{- if not (hasKey $g "displayNameKey") -}}
-{{- fail (printf "%s is set, but the cluster's OIDCConfig CRD (oidcconfigs.oidc.authn.krateo.io) has no graphics.displayNameKey, so the API server would drop it and the sign-in button text would never be translated. Install an authn-crds release that declares it first, or leave %s unset" $.what $.what) -}}
+missing
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -2091,14 +2289,14 @@ stay untranslated while everything looks applied. Where the cluster's CRD is rea
 
 {{- /* An OIDCConfig whose CRD does not declare spec.providerSignOut would have the API server drop it silently, so a sign-out would never end the session at the provider
 while everything looks applied. Where the cluster's CRD is readable and lacks it, the render fails (same lookup pattern as displayNameKey; `helm template` has no cluster and
-skips). ctx.crd is the result of that lookup, ctx.what names the value. */ -}}
-{{- define "kr.requireOidcProviderSignOut" -}}
+skips). ctx.crd is the result of that lookup; it renders "missing" and the caller fails with its own sentence. */ -}}
+{{- define "kr.oidcProviderSignOutMissing" -}}
 {{- if .crd -}}
 {{- range $ver := .crd.spec.versions -}}
 {{- if and $ver.served (eq $ver.name "v1alpha1") -}}
 {{- $sp := dig "schema" "openAPIV3Schema" "properties" "spec" "properties" (dict) $ver -}}
 {{- if not (hasKey $sp "providerSignOut") -}}
-{{- fail (printf "%s is set, but the cluster's OIDCConfig CRD (oidcconfigs.oidc.authn.krateo.io) has no spec.providerSignOut, so the API server would drop it. Install authn-crds >= 0.94.0 first, or leave %s unset" $.what $.what) -}}
+missing
 {{- end -}}
 {{- end -}}
 {{- end -}}

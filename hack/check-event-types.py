@@ -74,7 +74,7 @@ if problems(["LOGIN", "UPDATE_CREDENTIAL"], valid):
 errors, checked = [], 0
 for key, dup in (("types", "LOGIN"), ("listeners", "jboss-logging")):
     p = render_raw(["--set", f"realm.events.{key}={{{dup},{dup}}}"])
-    want = f'realm.events.{key}: "{dup}" is listed twice'
+    want = f"realm.events.{key}, entry number 2: the value is listed twice"
     if p.returncode == 0 or want not in p.stderr:
         errors.append(f"a duplicate in realm.events.{key} must fail the render with `{want}`, got rc={p.returncode}: {p.stderr.strip()[:200]}")
 for extra in [()] + [("-f", str(f)) for f in sorted(Path("examples").glob("*/values.yaml"))]:

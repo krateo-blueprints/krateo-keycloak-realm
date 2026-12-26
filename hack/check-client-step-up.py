@@ -149,13 +149,13 @@ try:
     # refusals
     good = merge(LADDER, {"clients": [MARKED]})
     ok(helm(cur, good).returncode == 0, "refusals: the valid input does not render")
-    refused("stepUp without the ladder", {"realm": {"attributes": {"acr.loa.map": LOA}}, "clients": [MARKED]}, "clients[console-b].stepUp needs stepUpLadder.enabled")
+    refused("stepUp without the ladder", {"realm": {"attributes": {"acr.loa.map": LOA}}, "clients": [MARKED]}, "clients, entry number 1: stepUp needs stepUpLadder.enabled")
     prov = [{"alias": "up", "providerId": "oidc", "firstBrokerLoginFlowAlias": "first broker login"}]
     refused("stepUp with an outside provider and no realmFlow", merge(good, {"identityProviders": prov}), "stepUp together with identityProviders needs stepUpLadder.realmFlow")
     ok(helm(cur, merge(good, {"identityProviders": prov, "stepUpLadder": {"realmFlow": True}})).returncode == 0, "refusals: stepUp with an outside provider and realmFlow does not render")
     long_a = {"clientId": "console-with-a-very-long-identifier-a", "redirectUris": ["https://la.example.com/cb"], "stepUp": {"acr": "gold"}}
     long_b = {"clientId": "console-with-a-very-long-identifier-b", "redirectUris": ["https://lb.example.com/cb"], "stepUp": {"acr": "gold"}}
-    refused("two clientIds that give the same binding name", merge(LADDER, {"clients": [long_a, long_b]}), "would both be named")
+    refused("two clientIds that give the same binding name", merge(LADDER, {"clients": [long_a, long_b]}), "would get the same object name")
     # the way back: an empty acr renders the attribute with the empty value, no binding, and needs no ladder
     off = {"clientId": "console-b", "redirectUris": ["https://b.example.com/cb"], "stepUp": {"acr": ""}}
     for label, vals in (("with the ladder", merge(LADDER, {"clients": [off]})), ("without the ladder", {"clients": [off]})):
@@ -166,8 +166,8 @@ try:
             kc = [d for d in ds if d["kind"] == "KeycloakClient" and d["spec"]["clientId"] == "console-b"]
             ok(kc and kc[0]["spec"]["attributes"].get("minimum.acr.value") == "", f"off: the attribute is not rendered empty ({label})")
             ok(not [d for d in ds if d["kind"] == "KeycloakClientFlowBinding" and d["spec"]["clientId"] == "console-b"], f"off: a binding is rendered for an empty acr ({label})")
-    refused("an acr that is not in the map", merge(LADDER, {"clients": [dict(MARKED, stepUp={"acr": "platinum"})]}), "clients[console-b].stepUp.acr", '"platinum"', "not a key")
-    refused("an acr of level 1", merge(LADDER, {"clients": [dict(MARKED, stepUp={"acr": "silver"})]}), "clients[console-b].stepUp.acr", "must map to level 2")
+    refused("an acr that is not in the map", merge(LADDER, {"clients": [dict(MARKED, stepUp={"acr": "platinum"})]}), "clients, entry number 1: stepUp.acr is not a key")
+    refused("an acr of level 1", merge(LADDER, {"clients": [dict(MARKED, stepUp={"acr": "silver"})]}), "clients, entry number 1: stepUp.acr must map to level 2")
     refused("an acr of level 0", merge(LADDER, {"clients": [dict(MARKED, stepUp={"acr": "bronze"})]}), "must map to level 2")
     refused("an empty stepUp", merge(LADDER, {"clients": [dict(MARKED, stepUp={})]}), "acr")
     refused("a maximum age is not part of it", merge(LADDER, {"clients": [dict(MARKED, stepUp={"acr": "gold", "maxAge": "5m"})]}), "maxAge")

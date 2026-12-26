@@ -214,14 +214,14 @@ try:
     def g(children, top="tenants"):
         return [{"name": top, "children": children}]
     neg = [
-        ('"/" in a name', g([{"name": "a/b"}]), True, 'groups[0].children[0].name "a/b" contains "/"'),
-        ('"/" in a nested name', g([{"name": "a", "children": [{"name": "ok"}, {"name": "x/y"}]}]), True, 'groups[0].children[0].children[1].name "x/y" contains "/"'),
-        ('name "."', g([{"name": "."}]), True, 'groups[0].children[0].name "." is not allowed'),
-        ('name ".."', g([{"name": "a", "children": [{"name": ".."}]}]), True, 'groups[0].children[0].children[0].name ".." is not allowed'),
-        ("duplicate siblings", g([{"name": "a"}, {"name": "b"}, {"name": "a"}]), True, 'groups[0].children[2].name "a" is declared twice under /tenants'),
-        ("duplicate nested siblings", g([{"name": "a", "children": [{"name": "z"}, {"name": "z"}]}]), True, 'groups[0].children[0].children[1].name "z" is declared twice under /tenants/a'),
+        ('"/" in a name', g([{"name": "a/b"}]), True, "groups, entry number 1: the name of one of its subgroups (children, at any depth) contains \"/\""),
+        ('"/" in a nested name', g([{"name": "a", "children": [{"name": "ok"}, {"name": "x/y"}]}]), True, "groups, entry number 1: the name of one of its subgroups (children, at any depth) contains \"/\""),
+        ('name "."', g([{"name": "."}]), True, "groups, entry number 1: the name of one of its subgroups (children, at any depth) is not allowed"),
+        ('name ".."', g([{"name": "a", "children": [{"name": ".."}]}]), True, "groups, entry number 1: the name of one of its subgroups (children, at any depth) is not allowed"),
+        ("duplicate siblings", g([{"name": "a"}, {"name": "b"}, {"name": "a"}]), True, "groups, entry number 1: a name of its subgroups (children, at any depth) is declared twice under the same parent"),
+        ("duplicate nested siblings", g([{"name": "a", "children": [{"name": "z"}, {"name": "z"}]}]), True, "groups, entry number 1: a name of its subgroups (children, at any depth) is declared twice under the same parent"),
         ("no name", g([{"attributes": {"k": ["v"]}}]), True, "name"),
-        ('"/" in the name of a group with children', g([{"name": "a"}], top="a/b"), True, 'groups[0].name "a/b" contains "/" and has children'),
+        ('"/" in the name of a group with children', g([{"name": "a"}], top="a/b"), True, "groups, entry number 1: name contains \"/\" and has children"),
         ("kind not served", g([{"name": "a"}]), False, "keycloak-config-kog >= 0.27.0"),
         ("kind not served names the kind", g([{"name": "a"}]), False, "KeycloakSubGroupConfiguration"),
         ("unknown field", g([{"name": "a", "bogus": 1}]), True, "bogus"),

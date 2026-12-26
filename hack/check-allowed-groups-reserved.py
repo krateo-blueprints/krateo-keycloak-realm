@@ -39,7 +39,7 @@ MODES = [(), ("--set", "groupsFullPath=true"), ("--set", "groupsFullPath=true", 
 for bad in ("krateo:pam:x", "/krateo:pam:x", "system:masters", "/system:masters", "krateo:loa:2"):
     for m in MODES:
         p = allowed(["admins", bad], *m)
-        if p.returncode == 0 or bad not in p.stderr or "reserved" not in p.stderr:
+        if p.returncode == 0 or "oidcConfig.allowedGroups, entry number 2: after one leading" not in p.stderr or "reserved" not in p.stderr:
             fails.append(f"{bad!r} with {m or 'defaults'}: not refused with a precise message (rc {p.returncode}): {p.stderr.strip()[:160]}")
 for good in ("admins", "/org/team", "my-krateo:x", "systemx"):
     for m in MODES:
