@@ -10,6 +10,8 @@ on:
       - "hack/e2e/second-factor.sh"
       - "hack/e2e/realm-flow.py"
       - "hack/e2e/required-groups.sh"
+      - "hack/e2e/one-code.sh"
+      - "hack/e2e/one-code.py"
       - "hack/second-factor-count.sql"
       - "hack/step-settings*"
       - ".github/workflows/e2e-second-factor.yaml"
@@ -57,6 +59,12 @@ jobs:
           # authn's secondFactor.requiredGroups against this chart's levels (hack/e2e/required-groups.sh): secondFactor.enabled stays false
           - name: required groups
             leg: required-groups
+            base: ""
+            kog_base: ""
+            kog: "0.32.0"
+          # a person who gives the code in the same sign-in is asked for it once (hack/e2e/one-code.sh): secondFactor.enabled with the levels flow
+          - name: one code per sign-in
+            leg: one-code
             base: ""
             kog_base: ""
             kog: "0.32.0"

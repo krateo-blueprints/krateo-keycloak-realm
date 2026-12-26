@@ -80,6 +80,8 @@ jobs:
           # secondFactor (opt-in, three switches): all off renders nothing; switch 1 and 2 change configs and the OIDCConfig block only; switch 3 adds the block
           # to the one realm flow, one browser binding, waitFor on every binding; every refusal fires.
           python3 hack/check-second-factor.py
+          # secondFactor.enabled with the levels flow: a person who gives the code in the same sign-in is asked for it once; nothing of it renders without the switch.
+          python3 hack/check-one-code.py
           # publicClients[] (opt-in): an empty list renders the same as none (a difference from origin/main is shown as a notice); an entry renders a public PKCE client with the portal's flags,
           # scopes and mappers (one helper), an optional ladder binding and an authn OIDCConfig valid against authn-crds 0.63.0; every refusal fires.
           python3 hack/check-public-clients.py
