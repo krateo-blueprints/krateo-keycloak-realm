@@ -275,9 +275,9 @@ hm install pc-control $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/
 if hm install krateo-keycloak-realm $WK/pull/krateo-keycloak-realm-0.0.0-ci.tgz -n $NS -f $WK/realm-values.yaml > $WK/refuse.log 2>&1; then
   fail "the realm release with publicClients was ACCEPTED on authn-crds $AUTHN_OLD"
 else
-  grep -F 'publicClients[0].oidcConfig.listed' $WK/refuse.log | grep -F 'authn-crds >= 0.63.0' | head -1 | cut -c1-300 | sed 's/^/refusal: /'
-  grep -q 'publicClients\[0\].oidcConfig.listed' $WK/refuse.log && grep -q 'authn-crds >= 0.63.0' $WK/refuse.log \
-    && pass "helm install of the realm with publicClients is REFUSED on authn-crds $AUTHN_OLD, naming publicClients[0].oidcConfig.listed and authn-crds >= 0.63.0" \
+  grep -F 'publicClients, entry number 1: oidcConfig.listed' $WK/refuse.log | grep -F 'authn-crds >= 0.63.0' | head -1 | cut -c1-300 | sed 's/^/refusal: /'
+  grep -qF 'publicClients, entry number 1: oidcConfig.listed' $WK/refuse.log && grep -q 'authn-crds >= 0.63.0' $WK/refuse.log \
+    && pass "helm install of the realm with publicClients is REFUSED on authn-crds $AUTHN_OLD, naming the entry, oidcConfig.listed and authn-crds >= 0.63.0" \
     || { fail "refused, but not with the expected message"; tail -5 $WK/refuse.log; }
 fi
 hm status krateo-keycloak-realm -n $NS >/dev/null 2>&1 && fail "a release krateo-keycloak-realm exists after the refusal" || pass "no release exists after the refusal"
