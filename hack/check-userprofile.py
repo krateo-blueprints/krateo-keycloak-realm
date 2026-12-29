@@ -10,6 +10,7 @@ then had no validation at all. A key the CRD declares and this schema does not i
 
 Compared: property names, types, array items and enums; not descriptions. Self-test: five mutants must be refused."""
 import copy, json, shutil, subprocess, sys, tempfile
+import yaml
 from pathlib import Path
 
 CHART = Path("helm/krateo-keycloak-realm")
@@ -77,7 +78,7 @@ def render(v):
 
 
 p = render({"length": {"max": 36}, "pattern": {"pattern": "^a$", "error-message": "no"}})
-if p.returncode or "max: 36" not in p.stdout:
+if p.returncode or not any((x.get("validations") or {}).get("length") == {"max": 36} for d in yaml.safe_load_all(p.stdout) if d and d["kind"] == "KeycloakUserProfile" for x in d["spec"]["attributes"]):
     sys.exit("::error::a declared validator must render: " + p.stderr[:300])
 for v in ({"lenght": {"max": 36}}, {"length": {"maximum": 36}}, {"length": {"max": "36"}}, {"double": {"max": 0.5}}):
     p = render(v)

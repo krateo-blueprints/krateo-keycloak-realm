@@ -10,7 +10,7 @@
 apiVersion: oidc.authn.krateo.io/v1alpha1
 kind: OIDCConfig
 metadata:
-  name: {{ $o.name }}
+  name: {{ $o.name | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -23,13 +23,11 @@ spec:
   additionalScopes: {{ . | quote }}
   {{- end }}
   {{- with $groups }}
-  allowedGroups:
-    {{- toYaml . | nindent 4 }}
+  allowedGroups: {{ toJson . }}
   {{- end }}
   {{- with $o.stepUp }}
   stepUp:
-    acrValues:
-      {{- toYaml .acrValues | nindent 6 }}
+    acrValues: {{ toJson .acrValues }}
     {{- with .maxAge }}
     maxAge: {{ . | quote }}
     {{- end }}

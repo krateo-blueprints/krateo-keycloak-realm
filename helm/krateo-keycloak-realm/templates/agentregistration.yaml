@@ -17,10 +17,10 @@ name, so a kind that could create made duplicates on a fresh install (measured; 
             "config" (dict "max-clients" (list (toString $a.maxClients))))
       (dict "obj" "client-disabled" "name" "krateo client-disabled" "provider" "client-disabled" "adopt" false "config" dict) }}
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: {{ ternary "KeycloakDefaultClientRegistrationPolicy" "KeycloakClientRegistrationPolicy" $p.adopt }}
 metadata:
-  name: {{ $realmObj }}-anon-{{ $p.obj }}
+  name: {{ printf "%s-anon-%s" $realmObj $p.obj | quote }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
@@ -51,10 +51,10 @@ spec:
 # Executors enforced on anonymously registered clients (the policy below): PKCE S256, loopback-only http redirects,
 # exactly http://127.0.0.1/oauth/mcp/callback (any port; Keycloak matches the port-agnostic 127.0.0.1 form), no full
 # scope. The CR owns the realm's WHOLE (non-global) profile list.
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakClientProfiles
 metadata:
-  name: {{ $realmObj }}-client-profiles
+  name: {{ printf "%s-client-profiles" $realmObj | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -89,10 +89,10 @@ spec:
           configuration:
             auto-configure: true
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakClientPolicies
 metadata:
-  name: {{ $realmObj }}-client-policies
+  name: {{ printf "%s-client-policies" $realmObj | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}

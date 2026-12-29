@@ -121,10 +121,10 @@ Configuration by its kog.configurationRef. Rendered with identityLifecycle, so t
 ---
 # How the KOG's {{ trimSuffix "Configuration" . }} controller authenticates: the bearer token that
 # keycloak-config-kog keeps fresh in a Secret.
-apiVersion: {{ $v.resourceGroup }}/v1alpha1
+apiVersion: {{ printf "%s/v1alpha1" $v.resourceGroup | quote }}
 kind: {{ . }}
 metadata:
-  name: {{ $v.configuration.name }}
+  name: {{ $v.configuration.name | quote }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
@@ -138,9 +138,9 @@ spec:
   authentication:
     bearer:
       tokenRef:
-        name: {{ $v.configuration.tokenSecret.name }}
+        name: {{ $v.configuration.tokenSecret.name | quote }}
         namespace: {{ $.Release.Namespace }}
-        key: {{ $v.configuration.tokenSecret.key }}
+        key: {{ $v.configuration.tokenSecret.key | quote }}
   {{- if has . (list "KeycloakClientRegistrationPolicyConfiguration" "KeycloakDefaultClientRegistrationPolicyConfiguration") }}
   # The KOG's findby lists the realm's components of THIS type only (the `type` query parameter): a constant on the
   # Configuration, never a CR field, so a CR cannot list or adopt another kind of component.

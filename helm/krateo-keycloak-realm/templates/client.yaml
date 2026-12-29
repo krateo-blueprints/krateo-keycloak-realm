@@ -5,10 +5,10 @@
 # The portal's OIDC client: public (the browser holds no secret), authorization code with PKCE S256
 # only, and a `groups` claim whose shape is the realm-wide groupsFullPath: bare names by default (`tenants`, not `/tenants`),
 # full paths when it is true. That claim is what the portal's group-based authorization matches.
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakClient
 metadata:
-  name: {{ printf "%s-%s" (include "kr.objName" $v.realm.name) (include "kr.objName" $c.clientId) | trunc 63 | trimSuffix "-" }}
+  name: {{ printf "%s-%s" (include "kr.objName" $v.realm.name) (include "kr.objName" $c.clientId) | trunc 63 | trimSuffix "-" | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}

@@ -1,10 +1,10 @@
 {{- $v := include "kr.values" . | fromYaml }}
 {{- include "kr.check" . }}
 {{- $r := $v.realm }}
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakRealm
 metadata:
-  name: {{ include "kr.objName" $r.name }}
+  name: {{ include "kr.objName" $r.name | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -41,15 +41,16 @@ spec:
   {{- end }}
   {{- with $i.supportedLocales }}
   {{- if include "kr.realmFieldsMissing" (dict "crd" (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakrealms.%s" (include "kr.values" $ | fromYaml).resourceGroup)) "keys" (list "supportedLocales")) | trim }}{{- fail "the KeycloakRealm CRD installed in this cluster does not declare spec.supportedLocales, which realm.internationalization.supportedLocales renders: it would prune it silently and the value would never reach Keycloak. Fix: upgrade keycloak-config-kog to the first release that declares KeycloakRealm.spec.supportedLocales (>= 0.32.0), or leave realm.internationalization.supportedLocales empty" }}{{- end }}
-  supportedLocales:
-    {{- toYaml . | nindent 4 }}
+  supportedLocales: {{ toJson . }}
   {{- end }}
   {{- with $i.defaultLocale }}
   defaultLocale: {{ . | quote }}
   {{- end }}
   {{- /* Password policy and brute force: rendered only when set (nothing by default), so an unset value leaves what the realm holds. */}}
   {{- with (include "kr.realmSecurity" . | fromYaml) }}
-  {{- toYaml . | nindent 2 }}
+  {{- range $k, $x := . }}
+  {{ $k }}: {{ toJson $x }}
+  {{- end }}
   {{- end }}
   registrationAllowed: {{ $r.registrationAllowed }}
   resetPasswordAllowed: {{ $r.resetPasswordAllowed }}
@@ -77,11 +78,15 @@ spec:
   {{- end }}
   {{- with $types }}
   enabledEventTypes:
-    {{- toYaml . | nindent 4 }}
+    {{- range . }}
+    - {{ . | quote }}
+    {{- end }}
   {{- end }}
   {{- with $r.events.listeners }}
   eventsListeners:
-    {{- toYaml . | nindent 4 }}
+    {{- range . }}
+    - {{ . | quote }}
+    {{- end }}
   {{- end }}
   {{- with $r.events.expiration }}
   eventsExpiration: {{ int64 . }}
@@ -133,12 +138,12 @@ spec:
   # The SMTP credentials: read by the controller from this Secret, never stored in the CR. Only the
   # key the chosen authType needs is declared.
   smtpCredentialsRef:
-    name: {{ $r.smtp.credentialsSecret.name }}
-    userKey: {{ $r.smtp.credentialsSecret.userKey }}
+    name: {{ $r.smtp.credentialsSecret.name | quote }}
+    userKey: {{ $r.smtp.credentialsSecret.userKey | quote }}
     {{- if eq $r.smtp.authType "token" }}
-    clientSecretKey: {{ $r.smtp.credentialsSecret.clientSecretKey }}
+    clientSecretKey: {{ $r.smtp.credentialsSecret.clientSecretKey | quote }}
     {{- else }}
-    passwordKey: {{ $r.smtp.credentialsSecret.passwordKey }}
+    passwordKey: {{ $r.smtp.credentialsSecret.passwordKey | quote }}
     {{- end }}
   {{- end }}
   {{- end }}

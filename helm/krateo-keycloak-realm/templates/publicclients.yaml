@@ -5,10 +5,10 @@
 # A public native/CLI relying party (publicClients[]): signs users in exactly like the portal client (kr.signInClientSpec renders both):
 # public (no secret), authorization code with PKCE S256 only, the same `groups` mapper (groupsFullPath honoured) and the realm's default
 # client scopes (acr, profile, email, ...). No direct access grant, implicit, service account, device, CIBA or token exchange.
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakClient
 metadata:
-  name: {{ include "kr.clientObjName" (dict "realm" $v.realm.name "clientId" $c.clientId) }}
+  name: {{ include "kr.clientObjName" (dict "realm" $v.realm.name "clientId" $c.clientId) | quote }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}

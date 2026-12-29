@@ -9,10 +9,10 @@
 # `localhost` is refused, so Hermes must bind 127.0.0.1). The claims authn's /delegate reads live in the ACCESS token:
 # preferred_username (default `profile` scope), `groups` and the MCP resource in `aud`, from mcp.*. Lightweight access
 # tokens stay off: they would drop `sid`, which authn requires (authn#166).
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakClient
 metadata:
-  name: {{ $obj }}
+  name: {{ $obj | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}

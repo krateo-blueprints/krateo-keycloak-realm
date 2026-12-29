@@ -7,7 +7,37 @@ template and helper reads values through this. Explicit empty values (false, "",
 */ -}}
 {{- define "kr.values" -}}
 {{- $defaults := .Files.Get "files/values.defaults.yaml" | fromYaml | default dict -}}
-{{- toYaml (mergeOverwrite (deepCopy $defaults) (deepCopy .Values)) -}}
+{{- include "kr.yaml" (mergeOverwrite (deepCopy $defaults) (deepCopy .Values)) -}}
+{{- end -}}
+
+{{- /* The values as YAML, whole or not at all: a text that YAML would lose or change stops the render, naming its key. Every value a
+template writes comes through here, so a list or a map taken from it is whole too. A template writes such a list or map with toJson, on one line:
+YAML also ends a line at U+2028 and U+2029, which toYaml leaves as they are and nindent does not indent. Input: the map of the values. */ -}}
+{{- define "kr.yaml" -}}
+{{- $yaml := toYaml . -}}
+{{- if ne (toJson .) ($yaml | fromYaml | toJson) -}}
+{{- fail (printf "%s cannot be written as YAML: check its text for control characters" (include "kr.notWhole" (dict "path" "" "map" .))) -}}
+{{- end -}}
+{{- $yaml -}}
+{{- end -}}
+
+{{- /* The path of the first value that kr.yaml cannot write: through the maps to the key, and for a list its entry number. Input: dict path, map. */ -}}
+{{- define "kr.notWhole" -}}
+{{- $found := "" -}}
+{{- range $k, $x := .map -}}
+{{- if and (not $found) (ne (dict $k $x | toJson) (dict $k $x | toYaml | fromYaml | toJson)) -}}
+{{- $plain := regexMatch "^[A-Za-z0-9_./-]+$" $k -}}
+{{- $found = ternary (printf "%s%s" $.path $k) (printf "%sa key" $.path) $plain -}}
+{{- if and $plain (kindIs "map" $x) -}}
+{{- $found = include "kr.notWhole" (dict "path" (printf "%s." $found) "map" $x) -}}
+{{- else if and $plain (kindIs "slice" $x) -}}
+{{- $n := 0 -}}{{- $at := 0 -}}
+{{- range $x -}}{{- $n = add1 $n -}}{{- if and (not $at) (ne (dict "x" . | toJson) (dict "x" . | toYaml | fromYaml | toJson)) -}}{{- $at = $n -}}{{- end -}}{{- end -}}
+{{- $found = printf "%s, entry number %d," $found $at -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $found -}}
 {{- end -}}
 
 {{- define "kr.labels" -}}
@@ -19,13 +49,13 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
 
 {{- define "kr.deletionPolicy" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
-krateo.io/deletion-policy: {{ $v.deletionPolicy }}
+krateo.io/deletion-policy: {{ $v.deletionPolicy | quote }}
 {{- end -}}
 
 {{- /* The deletion-policy annotation of an object that may carry a policy of its own. Args: root, policy (a client block's own deletionPolicy; "" or absent = the chart's deletionPolicy). */ -}}
 {{- define "kr.ownDeletionPolicy" -}}
 {{- if .policy -}}
-krateo.io/deletion-policy: {{ .policy }}
+krateo.io/deletion-policy: {{ .policy | quote }}
 {{- else -}}
 {{- include "kr.deletionPolicy" .root -}}
 {{- end -}}
@@ -34,7 +64,7 @@ krateo.io/deletion-policy: {{ .policy }}
 {{- define "kr.configurationRef" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
 configurationRef:
-  name: {{ $v.configuration.name }}
+  name: {{ $v.configuration.name | quote }}
   namespace: {{ .Release.Namespace }}
 {{- end -}}
 
@@ -674,7 +704,7 @@ above, and an entry "/krateo:x" (what groupsFullPath would render) is refused as
 Args: obj (object-name prefix), name/key (target Secret), length, root (the top context). */ -}}
 {{- define "kr.generatedClientSecret" -}}
 ---
-# The client secret, generated once by External Secrets Operator into {{ .name }}. The KOG reads it
+# The client secret, generated once by External Secrets Operator into {{ .name | quote }}. The KOG reads it
 # into the client (clientSecretRef); the client's owner reads the same Secret (a relying party such as
 # Keystone syncs it into its own namespace; identity-lifecycle mounts it). refreshInterval "0" never
 # regenerates it, and `keep` lets it survive an uninstall: a new value is not re-pushed to Keycloak
@@ -683,7 +713,7 @@ Args: obj (object-name prefix), name/key (target Secret), length, root (the top 
 apiVersion: generators.external-secrets.io/v1alpha1
 kind: Password
 metadata:
-  name: {{ .obj }}-secret
+  name: {{ printf "%s-secret" .obj | quote }}
   namespace: {{ .root.Release.Namespace }}
   labels:
     {{- include "kr.labels" .root | nindent 4 }}
@@ -699,7 +729,7 @@ spec:
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
-  name: {{ .obj }}-secret
+  name: {{ printf "%s-secret" .obj | quote }}
   namespace: {{ .root.Release.Namespace }}
   labels:
     {{- include "kr.labels" .root | nindent 4 }}
@@ -708,17 +738,17 @@ metadata:
 spec:
   refreshInterval: "0"
   target:
-    name: {{ .name }}
+    name: {{ .name | quote }}
     creationPolicy: Owner
     template:
       data:
-        {{ .key }}: {{ "{{ .password }}" | quote }}
+        {{ .key | quote }}: {{ "{{ .password }}" | quote }}
   dataFrom:
     - sourceRef:
         generatorRef:
           apiVersion: generators.external-secrets.io/v1alpha1
           kind: Password
-          name: {{ .obj }}-secret
+          name: {{ printf "%s-secret" .obj | quote }}
 {{- end -}}
 
 {{- /* users[].generatedPassword: what the password must look like, derived from realm.passwordPolicy, as the YAML of a dict
@@ -807,6 +837,8 @@ Args: user, obj, plan (kr.generatedPasswordPlan, as a dict), root (the top conte
 {{- define "kr.generatedUserPassword" -}}
 {{- $p := .plan -}}
 {{- $g := printf "%s-pw-g%d" .obj (int $p.generation) -}}
+{{- /* the Secret's template is a template of its own: "{{" in a username is written so that it stays text there */ -}}
+{{- $username := replace "{{" "{{ `{{` }}" .user.username -}}
 {{- $pieces := list -}}
 {{- $pieces = append $pieces (dict "k" "body" "length" $p.body "digits" (div (int $p.body) 4) "symbols" 0 "noUpper" false) -}}
 {{- $pieces = append $pieces (dict "k" "lower" "length" $p.lower "digits" 0 "symbols" 0 "noUpper" true) -}}
@@ -817,11 +849,11 @@ Args: user, obj, plan (kr.generatedPasswordPlan, as a dict), root (the top conte
 {{- range $pc := $pieces -}}{{- $expr = printf "%s{{ .%s%s }}" $expr $pc.k (ternary " | upper" "" (eq $pc.k "upper")) -}}{{- end -}}
 {{- range $pc := $pieces }}
 ---
-# One piece of {{ $.user.username }}'s generated password (generation {{ $p.generation }}). It goes with the ExternalSecret below.
+# One piece of {{ $.user.username | quote }}'s generated password (generation {{ $p.generation }}). It goes with the ExternalSecret below.
 apiVersion: generators.external-secrets.io/v1alpha1
 kind: Password
 metadata:
-  name: {{ $g }}-{{ $pc.k }}
+  name: {{ printf "%s-%s" $g $pc.k | quote }}
   namespace: {{ $.root.Release.Namespace }}
   labels:
     {{- include "kr.labels" $.root | nindent 4 }}
@@ -836,10 +868,10 @@ spec:
   {{- end }}
 {{- end }}
 ---
-# The password of the account {{ .user.username }}, generated inside the cluster and written into the Secret {{ $p.secret }} (keys username and
+# The password of the account {{ .user.username | quote }}, generated inside the cluster and written into the Secret {{ $p.secret | quote }} (keys username and
 # password). Nobody sets or sees it. The KeycloakUser's credentials apply it to Keycloak when generation changes (and on create).
 {{- if gt (int $p.rotateSeconds) 0 }}
-# It is REGENERATED every {{ $p.rotateEvery }} (users[].generatedPassword.rotateEvery): the KOG pushes each new password to Keycloak at its next poll
+# It is REGENERATED every {{ $p.rotateEvery | quote }} (users[].generatedPassword.rotateEvery): the KOG pushes each new password to Keycloak at its next poll
 # (3 minutes). {{- if gt (int $p.expireDays) 0 }} realm.passwordPolicy.expireDays is {{ $p.expireDays }}, so it is always replaced long before it expires.{{- end }}
 {{- else if gt (int $p.expireDays) 0 }}
 # IT EXPIRES: realm.passwordPolicy.expireDays is {{ $p.expireDays }}, so Keycloak demands a new password {{ $p.expireDays }} days after the last one was set,
@@ -851,7 +883,7 @@ spec:
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
-  name: {{ .obj }}-pw
+  name: {{ printf "%s-pw" .obj | quote }}
   namespace: {{ .root.Release.Namespace }}
   labels:
     app.kubernetes.io/name: krateo-keycloak-realm
@@ -865,7 +897,7 @@ spec:
   refreshPolicy: OnChange
   {{- end }}
   target:
-    name: {{ $p.secret }}
+    name: {{ $p.secret | quote }}
     creationPolicy: Owner
     template:
       metadata:
@@ -874,10 +906,10 @@ spec:
           app.kubernetes.io/name: krateo-keycloak-realm
           app.kubernetes.io/instance: {{ .root.Release.Name | quote }}
         annotations:
-          krateo.io/generated-password-username: {{ .user.username | quote }}
+          krateo.io/generated-password-username: {{ $username | quote }}
           krateo.io/generated-password-generation: {{ $p.generation | quote }}
       data:
-        username: {{ .user.username | quote }}
+        username: {{ $username | quote }}
         password: {{ $expr | quote }}
   dataFrom:
     {{- range $pc := $pieces }}
@@ -885,7 +917,7 @@ spec:
         generatorRef:
           apiVersion: generators.external-secrets.io/v1alpha1
           kind: Password
-          name: {{ $g }}-{{ $pc.k }}
+          name: {{ printf "%s-%s" $g $pc.k | quote }}
       rewrite:
         - regexp:
             source: "^password$"
@@ -1385,11 +1417,9 @@ rootUrl: {{ . | quote }}
 {{- with .baseUrl }}
 baseUrl: {{ . | quote }}
 {{- end }}
-redirectUris:
-  {{- toYaml .redirectUris | nindent 2 }}
+redirectUris: {{ toJson .redirectUris }}
 {{- if .webOrigins }}
-webOrigins:
-  {{- toYaml .webOrigins | nindent 2 }}
+webOrigins: {{ toJson .webOrigins }}
 {{- else if hasKey . "noWebOrigins" }}
 webOrigins: []
 {{- end }}
@@ -1619,10 +1649,10 @@ parent's full path), children. Recursive. */ -}}
 {{- $path := .path -}}
 {{- range .children }}
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakSubGroup
 metadata:
-  name: {{ include "kr.idpObjName" (list $v.realm.name "subgroup" (printf "%s/%s" $path .name)) }}
+  name: {{ include "kr.idpObjName" (list $v.realm.name "subgroup" (printf "%s/%s" $path .name)) | quote }}
   namespace: {{ $root.Release.Namespace }}
   labels:
     {{- include "kr.labels" $root | nindent 4 }}
@@ -1635,8 +1665,7 @@ spec:
   parent: {{ $path | quote }}
   name: {{ .name | quote }}
   {{- with .attributes }}
-  attributes:
-    {{- toYaml . | nindent 4 }}
+  attributes: {{ toJson . }}
   {{- end }}
 {{- if .children }}
 {{- include "kr.subGroups" (dict "root" $root "values" $v "path" (printf "%s/%s" $path .name) "children" .children) }}
@@ -1660,10 +1689,10 @@ viewEvents (add view-events to the roles: identity-lifecycle's report of never-e
 ---
 # {{ .who }}'s own client: confidential, service account only (no browser flow, no password
 # grant). {{ .consumer }} authenticates with client_credentials using the Secret above, which it mounts.
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakClient
 metadata:
-  name: {{ $obj }}
+  name: {{ $obj | quote }}
   namespace: {{ $root.Release.Namespace }}
   labels:
     {{- include "kr.labels" $root | nindent 4 }}
@@ -1682,15 +1711,15 @@ spec:
   directAccessGrantsEnabled: false
   serviceAccountsEnabled: true
   clientSecretRef:
-    name: {{ $secret.name }}
-    key: {{ $secret.key }}
+    name: {{ $secret.name | quote }}
+    key: {{ $secret.key | quote }}
 ---
-# Exactly these roles of {{ $il.roleClientId }} on the client's service account: a role added by hand is
+# Exactly these roles of {{ $il.roleClientId | quote }} on the client's service account: a role added by hand is
 # removed, and deleting this CR removes them all (keycloak-config-kog >= 0.8.0).
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakServiceAccountRoleMapping
 metadata:
-  name: {{ $obj }}-roles
+  name: {{ printf "%s-roles" $obj | quote }}
   namespace: {{ $root.Release.Namespace }}
   labels:
     {{- include "kr.labels" $root | nindent 4 }}
@@ -1707,18 +1736,17 @@ spec:
   {{- if and .viewEvents (not (has "view-events" $roles)) }}
   {{- $roles = append $roles "view-events" }}
   {{- end }}
-  roles:
-    {{- toYaml $roles | nindent 4 }}
+  roles: {{ toJson $roles }}
 {{- /* extraDefaultClientScopes: one KeycloakClientDefaultClientScope per entry, assigned to the client as a DEFAULT scope so
 every token it obtains carries it. Keycloak ignores defaultClientScopes on a client update, so the client's own spec cannot
 carry it (and the CR works on a client that already exists). The scope must exist in the realm: a missing one keeps its CR not
 Ready, and nothing else. */ -}}
 {{- range $scope := $il.extraDefaultClientScopes }}
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakClientDefaultClientScope
 metadata:
-  name: {{ printf "%s-%s" $obj (include "kr.objName" $scope) | trunc 63 | trimSuffix "-" }}
+  name: {{ printf "%s-%s" $obj (include "kr.objName" $scope) | trunc 63 | trimSuffix "-" | quote }}
   namespace: {{ $root.Release.Namespace }}
   labels:
     {{- include "kr.labels" $root | nindent 4 }}
@@ -1873,10 +1901,10 @@ The first step always lets the person through: a flow of conditional steps alone
 {{- define "kr.lvExec" -}}
 {{- $st := .step -}}
 {{ "\n" }}---
-apiVersion: {{ .v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" .v.resourceGroup | quote }}
 kind: KeycloakAuthenticationExecution
 metadata:
-  name: {{ printf "%s-%s" .p $st.n | trunc 63 | trimSuffix "-" }}
+  name: {{ printf "%s-%s" .p $st.n | trunc 63 | trimSuffix "-" | quote }}
   namespace: {{ .root.Release.Namespace }}
   labels:
     {{- include "kr.labels" .root | nindent 4 }}
@@ -1907,18 +1935,17 @@ spec:
   {{- end }}
   {{- if $st.config }}
   configAlias: {{ printf "%s-%s" .p $st.n | quote }}
-  config:
-    {{- toYaml $st.config | nindent 4 }}
+  config: {{ toJson $st.config }}
   {{- end }}
 {{- end -}}
 
 {{- /* One authentication flow object. Args: root, v, p, name, alias, description, del (optional: deletion-policy delete whatever deletionPolicy says). */ -}}
 {{- define "kr.lvFlow" -}}
 {{ "\n" }}---
-apiVersion: {{ .v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" .v.resourceGroup | quote }}
 kind: KeycloakAuthenticationFlow
 metadata:
-  name: {{ printf "%s-%s" .p .name | trunc 63 | trimSuffix "-" }}
+  name: {{ printf "%s-%s" .p .name | trunc 63 | trimSuffix "-" | quote }}
   namespace: {{ .root.Release.Namespace }}
   labels:
     {{- include "kr.labels" .root | nindent 4 }}
@@ -2058,7 +2085,7 @@ Args: v, flow, t, prio, age, extra (a list of {n, provider, config}: more REQUIR
 secondFactor:
   claim: amr
   {{- with $v.secondFactor.oidcConfig.stepUp }}
-  stepUp: {{ . }}
+  stepUp: {{ . | quote }}
   {{- end }}
   methods:
     - value: pwd

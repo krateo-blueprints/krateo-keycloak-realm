@@ -13,14 +13,14 @@
 # realm, so no other client's sign-in changes), built from keycloak-config-kog custom resources. Needs
 # keycloak-config-kog >= 0.19.0 (KeycloakClientFlowBinding).
 #
-#   {{ $alias }}
+#   {{ $alias | quote }}
 #   +-- Cookie                                       ALTERNATIVE   (as Keycloak's default browser flow)
 #   +-- Identity Provider Redirector                 ALTERNATIVE   (as the default flow: a kc_idp_hint login)
-#   +-- {{ $formsAlias }} (subflow)    ALTERNATIVE
-#       +-- {{ $loa1Alias }} (subflow)     CONDITIONAL   level 1, password
+#   +-- {{ $formsAlias | quote }} (subflow)    ALTERNATIVE
+#       +-- {{ $loa1Alias | quote }} (subflow)     CONDITIONAL   level 1, password
 #       |   +-- Condition - Level of Authentication  REQUIRED   level 1, max age 36000
 #       |   +-- Username Password Form               REQUIRED
-#       +-- {{ $loa2Alias }} (subflow)     CONDITIONAL   level 2, OTP
+#       +-- {{ $loa2Alias | quote }} (subflow)     CONDITIONAL   level 2, OTP
 #           +-- Condition - Level of Authentication  REQUIRED   level 2, max age 0
 #           +-- OTP Form                             REQUIRED
 #
@@ -29,10 +29,10 @@
 # CONFIGURE_TOTP is what the OTP step sends a user without an authenticator to. Keycloak registers it by default and
 # this adopts it by alias; orphan always, because deleting the CR must never unregister a built-in action, and it is
 # NOT a default action (no user is forced to enroll an authenticator at sign-in).
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakRequiredAction
 metadata:
-  name: {{ $p }}-configure-totp
+  name: {{ printf "%s-configure-totp" $p | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -49,10 +49,10 @@ spec:
   priority: 10
 {{- if not $s.realmFlow }}
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakAuthenticationFlow
 metadata:
-  name: {{ $p }}
+  name: {{ $p | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -67,10 +67,10 @@ spec:
   topLevel: true
   builtIn: false
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakAuthenticationExecution
 metadata:
-  name: {{ $p }}-cookie
+  name: {{ printf "%s-cookie" $p | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -86,10 +86,10 @@ spec:
 ---
 {{- /* Priority 25 and ALTERNATIVE: where Keycloak 26.6.3's default `browser` flow has it (cookie 10, kerberos 20,
 identity-provider-redirector 25, forms 30; DefaultAuthenticationFlows.browserFlow and addIdentityProviderAuthenticator). */}}
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakAuthenticationExecution
 metadata:
-  name: {{ $p }}-idp-redirector
+  name: {{ printf "%s-idp-redirector" $p | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -103,10 +103,10 @@ spec:
   requirement: ALTERNATIVE
   priority: 25
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakAuthenticationExecution
 metadata:
-  name: {{ $p }}-forms
+  name: {{ printf "%s-forms" $p | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -122,10 +122,10 @@ spec:
   requirement: ALTERNATIVE
   priority: 30
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakAuthenticationExecution
 metadata:
-  name: {{ $p }}-loa1
+  name: {{ printf "%s-loa1" $p | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -141,10 +141,10 @@ spec:
   requirement: CONDITIONAL
   priority: 10
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakAuthenticationExecution
 metadata:
-  name: {{ $p }}-loa1-condition
+  name: {{ printf "%s-loa1-condition" $p | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -162,10 +162,10 @@ spec:
     loa-condition-level: "1"
     loa-max-age: "36000"
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakAuthenticationExecution
 metadata:
-  name: {{ $p }}-loa1-password
+  name: {{ printf "%s-loa1-password" $p | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -179,10 +179,10 @@ spec:
   requirement: REQUIRED
   priority: 20
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakAuthenticationExecution
 metadata:
-  name: {{ $p }}-loa2
+  name: {{ printf "%s-loa2" $p | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -198,10 +198,10 @@ spec:
   requirement: CONDITIONAL
   priority: 20
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakAuthenticationExecution
 metadata:
-  name: {{ $p }}-loa2-condition
+  name: {{ printf "%s-loa2-condition" $p | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -219,10 +219,10 @@ spec:
     loa-condition-level: "2"
     loa-max-age: "0"
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakAuthenticationExecution
 metadata:
-  name: {{ $p }}-loa2-otp
+  name: {{ printf "%s-loa2-otp" $p | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -240,10 +240,10 @@ spec:
 # Binds the flow to the portal client as its `browser` flow, by the flow's ALIAS (keycloak-config-kog >= 0.19.0): the
 # controller resolves flow and client at reconcile time and writes only that one override key, so a flow recreated with
 # a new id is re-bound. The portal's KeycloakClient declares no authenticationFlowBindingOverrides (one writer per key).
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakClientFlowBinding
 metadata:
-  name: {{ $p }}-portal
+  name: {{ printf "%s-portal" $p | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -262,12 +262,12 @@ spec:
 {{- range $c := $v.clients }}
 {{- if and $c.stepUp $c.stepUp.acr }}
 ---
-# The same flow bound to the client {{ $c.clientId }} (clients[].stepUp), so the minimum sign-in level it asks for is asked for at its own sign-in.
+# The same flow bound to the client {{ $c.clientId | quote }} (clients[].stepUp), so the minimum sign-in level it asks for is asked for at its own sign-in.
 # This client's KeycloakClient declares no authenticationFlowBindingOverrides (one writer per key).
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakClientFlowBinding
 metadata:
-  name: {{ include "kr.clientBindingName" (dict "v" $v "clientId" $c.clientId) }}
+  name: {{ include "kr.clientBindingName" (dict "v" $v "clientId" $c.clientId) | quote }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
@@ -288,12 +288,12 @@ spec:
 {{- range $c := $v.publicClients }}
 {{- if $c.stepUp }}
 ---
-# The same flow bound to the public client {{ $c.clientId }} (publicClients[].stepUp), so acr_values and max_age behave as for the portal.
+# The same flow bound to the public client {{ $c.clientId | quote }} (publicClients[].stepUp), so acr_values and max_age behave as for the portal.
 # This client's KeycloakClient declares no authenticationFlowBindingOverrides (one writer per key).
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakClientFlowBinding
 metadata:
-  name: {{ printf "%s-pc-%s" $p (include "kr.objName" $c.clientId) | trunc 63 | trimSuffix "-" }}
+  name: {{ printf "%s-pc-%s" $p (include "kr.objName" $c.clientId) | trunc 63 | trimSuffix "-" | quote }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}

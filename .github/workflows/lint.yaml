@@ -147,6 +147,8 @@ jobs:
           python3 hack/check-reset-credentials.py
           # users[] usernames: a GroupMembership label is the raw username when it is a label value, else usernames.Bounded + the username annotation; KeycloakUser default names valid; byte-identical to 0.18.0 for label-safe usernames
           python3 hack/check-username-labels.py
+          # text fields are checked by the schema and quoted by the templates; a text YAML cannot carry stops the render, naming its key
+          python3 hack/check-text-fields.py
           # the ordinary refusals no other gate provokes: each names its key and entry number
           python3 hack/check-refusals.py
           # NEGATIVE CONTROL: the same checks on the 0.18.0 chart must FAIL on the e-mail user's label, proving the gate catches the bug

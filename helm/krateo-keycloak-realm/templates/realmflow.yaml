@@ -29,10 +29,10 @@
 {{- end }}
 {{- end }}
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakRealmFlowBinding
 metadata:
-  name: {{ $p }}-bind-browser
+  name: {{ printf "%s-bind-browser" $p | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -48,10 +48,10 @@ spec:
 {{- /* Keycloak's own name and priority (26.8.3), so that only `enabled` changes. A key can be registered only where the flows ask for the existing factor first (realmFlowSecurityKeys). */ -}}
 {{- range $a := list (dict "alias" "webauthn-register" "name" "Webauthn Register" "priority" 80 "enabled" (toString $s.realmFlowSecurityKeys)) (dict "alias" "webauthn-register-passwordless" "name" "Webauthn Register Passwordless" "priority" 90 "enabled" "false") (dict "alias" "CONFIGURE_RECOVERY_AUTHN_CODES" "name" "Recovery Authentication Codes" "priority" 130 "enabled" "false") }}
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakRequiredAction
 metadata:
-  name: {{ printf "%s-action-%s" $p (include "kr.objName" $a.alias) | trunc 63 | trimSuffix "-" }}
+  name: {{ printf "%s-action-%s" $p (include "kr.objName" $a.alias) | trunc 63 | trimSuffix "-" | quote }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}

@@ -2,7 +2,7 @@
 """CI gate for identityProviders[].existingAccounts: a first sign-in through the provider always gets a new account; a name or an address
 that belongs to an existing account is refused, never linked.
 
-  default    a render without the key is byte-for-byte what the merge base with origin/main renders (a plain provider, a provider with
+  default    a render without the key has the same objects as the merge base with origin/main (a plain provider, a provider with
              firstBrokerLoginFlowAlias, with and without stepUpLadder.realmFlow and secondFactor); a render with the key differs (positive control).
   render     with `refuse` the chart renders ONE flow (also for two providers), one step (idp-create-user-if-unique REQUIRED), the delete policy on both, and the two Configurations; each provider that sets it names
              the flow, a provider that does not keeps what it had. No step of the flow confirms, verifies, asks for a password or links.
@@ -13,7 +13,7 @@ that belongs to an existing account is refused, never linked.
   names      object names are valid DNS-1123 labels, at most 63 characters, and unique.
 Usage: hack/check-existing-accounts.py   (from the repo root; needs helm, git and pyyaml)
 """
-from _norm import strip_new_events as _sn
+from _norm import objects, strip_new_events as _sn
 import copy, json, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 import yaml
@@ -117,7 +117,7 @@ def refused(label, chart, values, *needles, **kw):
 try:
     cur = stamp(CHART, "cur")
 
-    # default: byte for byte against the merge base
+    # default: the same objects as the merge base
     mb = subprocess.run(["git", "merge-base", "origin/main", "HEAD"], capture_output=True, text=True)
     if mb.returncode:
         errors.append("default: no merge base with origin/main here (the lint job checks out the whole history): cannot prove the render is unchanged")
@@ -139,17 +139,17 @@ try:
             if "realmFlow" in label:
                 # with the realm's flow on, the ladder's own flows and bindings are the subject of check-realm-flow and check-second-factor; here the rest of the render (providers, mappers, clients) must be as before
                 flows = ("kind: KeycloakAuthenticationFlow\n", "kind: KeycloakAuthenticationExecution\n", "kind: KeycloakRealmFlowBinding\n", "kind: KeycloakClientFlowBinding\n")
-                rest = lambda t: [x for x in t.split("\n---\n") if not any("\n" + f in x for f in flows)]
+                rest = lambda t: objects(t, without=[f.split()[1] for f in flows])
                 ok(rest(_sn(rc_o.stdout)) == rest(_sn(rc_n.stdout)), f"default ({label}): the render, apart from the ladder's flows and bindings, differs from the merge base")
                 # control: one changed line in a document that is not a flow or a binding must turn this comparison red
                 dn = _sn(rc_n.stdout).split("\n---\n"); k = next((i for i, x in enumerate(dn) if not any("\n" + f in x for f in flows) and "kind:" in x), None)
                 if k is None: errors.append(f"default ({label}): control: no document to change")
                 else:
-                    dn[k] += "\n# control"
+                    dn[k] += "\ncontrol: true"
                     ok(rest(_sn(rc_o.stdout)) != rest("\n---\n".join(dn)), f"default ({label}): control: a changed document did not turn the comparison red")
             else:
-                ok(_sn(rc_o.stdout) == _sn(rc_n.stdout), f"default ({label}): the render differs from the merge base")
-            print(f"default ({label}): {'byte-identical' if _sn(rc_o.stdout) == _sn(rc_n.stdout) else 'DIFFERENT'} to the merge base ({len(rc_n.stdout)} bytes)")
+                ok(objects(_sn(rc_o.stdout)) == objects(_sn(rc_n.stdout)), f"default ({label}): the render differs from the merge base")
+            print(f"default ({label}): {'the same objects as' if objects(_sn(rc_o.stdout)) == objects(_sn(rc_n.stdout)) else 'DIFFERENT from'} the merge base")
         # positive control: the comparison can fail
         ctl = merge(LADDER, {"identityProviders": providers(refuse=("up-oidc",))})
         ok(render(cur, ctl).stdout != render(cur, merge(LADDER, {"identityProviders": providers()})).stdout, "default: positive control failed: the key changes nothing")

@@ -2,7 +2,7 @@
 """CI gate for realm.internationalization and graphics.displayNameKey: the sign-in languages of the realm, and the key the portal translates a
 sign-in button with.
 
-  default    nothing set renders byte for byte what the merge base with origin/main renders (plain, and with the portal OIDCConfig and a listed
+  default    nothing set renders the same objects as the merge base with origin/main renders (plain, and with the portal OIDCConfig and a listed
              public client); a render with the keys set differs (positive control).
   render     enabled / supportedLocales / defaultLocale reach the KeycloakRealm spec only when set; enabled false is a declaration; the three
              alone do not drag the other keys in.
@@ -14,7 +14,7 @@ sign-in button with.
   schema     no if/then/anyOf/oneOf/not in the values schema; every string of the new keys has maxLength; values.yaml equals files/values.defaults.yaml.
 Usage: hack/check-internationalization.py   (from the repo root; needs helm, git and pyyaml)
 """
-from _norm import strip_new_events as _sn
+from _norm import objects, strip_new_events as _sn
 import copy, json, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 import yaml
@@ -96,7 +96,7 @@ try:
     cur = stamp(CHART, "cur")
     I = lambda **kw: {"realm": {"internationalization": kw}}
 
-    # default: byte for byte against the merge base
+    # default: the same objects as the merge base
     mb = subprocess.run(["git", "merge-base", "origin/main", "HEAD"], capture_output=True, text=True)
     if mb.returncode:
         errors.append("default: no merge base with origin/main here (the lint job checks out the whole history): cannot prove the render is unchanged")
@@ -111,8 +111,8 @@ try:
             if a.returncode or b.returncode:
                 errors.append(f"default ({label}): render failed: main {a.stderr[:200]}; current {b.stderr[:200]}")
                 continue
-            ok(_sn(a.stdout) == _sn(b.stdout), f"default ({label}): the render differs from the merge base")
-            print(f"default ({label}): {'byte-identical' if _sn(a.stdout) == _sn(b.stdout) else 'DIFFERENT'} to the merge base ({len(b.stdout)} bytes)")
+            ok(objects(_sn(a.stdout)) == objects(_sn(b.stdout)), f"default ({label}): the render differs from the merge base")
+            print(f"default ({label}): {'the same objects as' if objects(_sn(a.stdout)) == objects(_sn(b.stdout)) else 'DIFFERENT from'} the merge base")
         ok(render(cur, I(enabled=True, supportedLocales=["en", "it"])).stdout != render(cur, {}).stdout, "default: positive control failed: the keys change nothing")
 
     # render
