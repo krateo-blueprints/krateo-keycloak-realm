@@ -10,10 +10,10 @@
 # the same claims inline too; measured on 26.6.3 that a token then holds the audience and `groups` ONCE. A FIXED id (kr.mcpScopeId) so the mappers
 # below can name it: Keycloak ignores protocolMappers on a client-scope update (measured on 26.6.3), so each mapper
 # is its own KeycloakClientScopeProtocolMapper and follows mcp.audience when the cluster's host changes.
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakClientScope
 metadata:
-  name: {{ $realmObj }}-mcp
+  name: {{ printf "%s-mcp" $realmObj | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -35,10 +35,10 @@ spec:
       (dict "obj" "username" "name" "username" "mapper" "oidc-usermodel-property-mapper"
             "config" (dict "user.attribute" "username" "claim.name" "preferred_username" "jsonType.label" "String" "access.token.claim" "true" "id.token.claim" "true" "userinfo.token.claim" "true")) }}
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakClientScopeProtocolMapper
 metadata:
-  name: {{ $realmObj }}-mcp-{{ $m.obj }}
+  name: {{ printf "%s-mcp-%s" $realmObj $m.obj | quote }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
@@ -62,10 +62,10 @@ optionalClientScopes on a client update, so the assignment is its own CR (works 
 {{- range $c := list $v.ideClient $v.hermesClient }}
 {{- if $c.enabled }}
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakClientOptionalClientScope
 metadata:
-  name: {{ $realmObj }}-{{ include "kr.objName" $c.clientId }}-mcp
+  name: {{ printf "%s-%s-mcp" $realmObj (include "kr.objName" $c.clientId) | quote }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}

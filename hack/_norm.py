@@ -17,3 +17,9 @@ def strip_new_events(text):
             continue
         kept.append(line)
     return "".join(kept)
+
+
+def objects(text, only=None, without=()):
+    """The objects of a render, parsed: how a value is quoted in the text, or what a comment says, is not a difference. `only` keeps one kind, `without` drops kinds."""
+    import yaml
+    return [d for d in yaml.safe_load_all(text) if d and d.get("kind") not in without and only in (None, d.get("kind"))]

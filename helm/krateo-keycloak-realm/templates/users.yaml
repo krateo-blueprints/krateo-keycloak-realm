@@ -7,12 +7,12 @@
      chart's deletionPolicy (default orphan) means deleting the CR would not delete the person either. */}}
 {{- range $v.users }}
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakUser
 metadata:
   {{- /* `name` adopts an existing KeycloakUser in place (e.g. demo's hand-made persona-ada for username
        ada); without it the object is named <realm>-<username>. */}}
-  name: {{ .name | default (include "kr.userObjName" (dict "realm" $v.realm.name "username" .username)) }}
+  name: {{ .name | default (include "kr.userObjName" (dict "realm" $v.realm.name "username" .username)) | quote }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
@@ -75,7 +75,7 @@ spec:
 apiVersion: identity.krateo.io/v1alpha1
 kind: GroupMembership
 metadata:
-  name: {{ include "kr.membershipName" (dict "realm" $v.realm.name "username" $user.username "group" .) }}
+  name: {{ include "kr.membershipName" (dict "realm" $v.realm.name "username" $user.username "group" .) | quote }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
@@ -110,7 +110,7 @@ entry is dropped: the controller disabled the account and logged the sessions ou
 apiVersion: identity.krateo.io/v1alpha1
 kind: UserLifecycle
 metadata:
-  name: {{ include "kr.idpObjName" (list "userlifecycle" $v.realm.name .username) }}
+  name: {{ include "kr.idpObjName" (list "userlifecycle" $v.realm.name .username) | quote }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
 spec:

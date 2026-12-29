@@ -12,10 +12,10 @@
 # So this client can do nothing else: it is public (no secret), has no flow that returns a code or a token (no
 # authorization code, implicit, direct grant, service account, device or CIBA grant, no token exchange), keeps no client
 # scopes or mappers, and has no web origins and no post-logout redirect URIs.
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakClient
 metadata:
-  name: {{ $obj }}
+  name: {{ $obj | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -38,8 +38,7 @@ spec:
   fullScopeAllowed: false
   defaultClientScopes: []
   optionalClientScopes: []
-  redirectUris:
-    {{- toYaml $redirects | nindent 4 }}
+  redirectUris: {{ toJson $redirects }}
   webOrigins: []
   attributes:
     oauth2.device.authorization.grant.enabled: "false"

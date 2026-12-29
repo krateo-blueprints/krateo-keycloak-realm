@@ -10,10 +10,10 @@
 # the claims live there: preferred_username (default `profile` scope), `groups` exactly as the portal
 # client emits them, and the MCP resource in `aud` (RFC 8707). Lightweight access tokens would drop
 # those claims, so they are off. No hostname override: the issuer stays the realm's, as for the portal.
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakClient
 metadata:
-  name: {{ $obj }}
+  name: {{ $obj | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -31,8 +31,7 @@ spec:
   implicitFlowEnabled: false
   directAccessGrantsEnabled: false
   serviceAccountsEnabled: false
-  redirectUris:
-    {{- toYaml $ide.redirectUris | nindent 4 }}
+  redirectUris: {{ toJson $ide.redirectUris }}
   attributes:
     pkce.code.challenge.method: S256
     client.use.lightweight.access.token.enabled: "false"

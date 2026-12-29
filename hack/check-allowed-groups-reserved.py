@@ -8,6 +8,7 @@ chart already refuses these prefixes for groups[] names; allowedGroups gets the 
 WHAT. Refused, with the key and value in the message: krateo:pam:x, /krateo:pam:x, system:masters, /system:masters, in both modes and with the
 transition on. Accepted (control): admins, /org/team, and a name merely containing the prefix mid-string (my-krateo:x). The default render
 equals the 0.15.0 render (the pre-change helpers file, rendered side by side)."""
+from _norm import objects
 import shutil, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -58,7 +59,7 @@ if base.returncode != 0:
 else:
     for m in MODES:
         a, b = render(*m), render(*m, helpers=base.stdout)
-        if a.returncode != 0 or a.stdout != b.stdout or not a.stdout.strip():
+        if a.returncode != 0 or objects(a.stdout) != objects(b.stdout) or not a.stdout.strip():
             fails.append(f"the render with {m or 'defaults'} differs from the 0.15.0 render")
 # SELF-TEST: the 0.15.0 helpers must NOT refuse what the guard refuses (so the comparison above can tell them apart).
 if base.returncode == 0 and render("--set-json", 'oidcConfig.allowedGroups=["krateo:pam:x"]', helpers=base.stdout).returncode != 0:

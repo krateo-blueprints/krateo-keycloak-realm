@@ -10,6 +10,7 @@ grepping the rendered text for the mapper type, and by walking the objects. The 
 lists (CONTROL: a mapper added to a template without a site here fails it). Default values: every mapper has full.path "false" (and the
 render equals a render with groupsFullPath: false); true: every one has "true", and the OIDCConfig allowedGroups are full paths.
 SELF-TEST: a render with one mapper flipped back to the other value must fail the per-mapper check."""
+from _norm import objects
 import shutil, subprocess, sys, tempfile
 from pathlib import Path
 import yaml
@@ -140,7 +141,7 @@ if problems(tr, "true"):
 for allowed_ in (None, ["admins"], ["/admins"]):
     if not user_renders("true", ["admins"], allowed_, True) or user_renders("true", ["tenants"], allowed_, True):
         fails.append(f"transition, allowedGroups={allowed_}: users[].groups admission is not consistent")
-# CONTROL for byte identity: the OIDCConfig template of 0.14.0 (commit 47b7395) must render exactly what this one renders with the flag off.
+# CONTROL for byte identity: the OIDCConfig template of 0.14.0 (commit 47b7395) must render the same objects as this one with the flag off.
 base = subprocess.run(["git", "show", "47b7395:helm/krateo-keycloak-realm/templates/oidcconfig.yaml"], capture_output=True, text=True)
 if base.returncode != 0:
     fails.append("the 0.14.0 template (commit 47b7395) is not reachable: checkout with fetch-depth 0 is required for the byte-identity control")
@@ -154,7 +155,7 @@ else:
         cy.write_text(cy.read_text().replace("CHART_VERSION", "0.0.0-ci"))
         for a in ((), ("--set", "groupsFullPath=true")):
             o = subprocess.run(["helm", "template", "r", str(dst), *BASE, *a], capture_output=True, text=True).stdout
-            if not o.strip() or o != render(*a):
+            if not o.strip() or objects(o) != objects(render(*a)):
                 fails.append(f"the render with {a or 'defaults'} differs from the 0.14.0 OIDCConfig template's render")
     finally:
         shutil.rmtree(work, ignore_errors=True)

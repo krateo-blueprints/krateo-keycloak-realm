@@ -6,10 +6,10 @@
 # The realm's whole user profile: Keycloak's default (verbatim) followed by userProfile.attributes.
 # keycloak-config-kog >= 0.7.0 adopts the realm's profile and replaces it with this one; deleting
 # this resource leaves the realm's profile as it is.
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakUserProfile
 metadata:
-  name: {{ include "kr.objName" $v.realm.name }}-user-profile
+  name: {{ printf "%s-user-profile" (include "kr.objName" $v.realm.name) | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}
@@ -18,14 +18,13 @@ metadata:
 spec:
   {{- include "kr.configurationRef" . | nindent 2 }}
   realm: {{ $v.realm.name | quote }}
-  attributes:
-    {{- $extra := list }}
-    {{- if $v.secondFactor.enabled }}
-    {{- range $v.secondFactor.upstreams }}
-    {{- $extra = append $extra (dict "name" (include "kr.sfUpstreamAttr" .alias) "displayName" "-" "multivalued" true "permissions" (dict "view" (list "admin") "edit" (list "admin"))) }}
-    {{- end }}
-    {{- end }}
-    {{- toYaml (concat $default.attributes $v.userProfile.attributes $extra) | nindent 4 }}
+  {{- $extra := list }}
+  {{- if $v.secondFactor.enabled }}
+  {{- range $v.secondFactor.upstreams }}
+  {{- $extra = append $extra (dict "name" (include "kr.sfUpstreamAttr" .alias) "displayName" "-" "multivalued" true "permissions" (dict "view" (list "admin") "edit" (list "admin"))) }}
+  {{- end }}
+  {{- end }}
+  attributes: {{ toJson (concat $default.attributes $v.userProfile.attributes $extra) }}
   groups:
     {{- toYaml $default.groups | nindent 4 }}
 {{- end }}

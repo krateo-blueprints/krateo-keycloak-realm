@@ -13,13 +13,13 @@
 {{- $scopes := ternary $p.additionalScopes $o.additionalScopes (hasKey $p "additionalScopes") }}
 {{- $listed := eq (toString $p.listed) "true" }}
 ---
-# authn's sign-in strategy for the public client {{ $c.clientId }}: issuer and discoveryURL are the portal OIDCConfig's (derived from the same
+# authn's sign-in strategy for the public client {{ $c.clientId | quote }}: issuer and discoveryURL are the portal OIDCConfig's (derived from the same
 # top-level oidcConfig), clientID is the client's, no secret (authn then requires the caller's PKCE verifier), allowedGroups default to the portal's.
 # listed false (the default) keeps it out of GET /strategies (and so off the portal's sign-in buttons); /oidc/login and /oidc/stepup still serve it by name.
 apiVersion: oidc.authn.krateo.io/v1alpha1
 kind: OIDCConfig
 metadata:
-  name: {{ $p.name }}
+  name: {{ $p.name | quote }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
@@ -32,16 +32,14 @@ spec:
   additionalScopes: {{ . | quote }}
   {{- end }}
   {{- with $groups }}
-  allowedGroups:
-    {{- toYaml . | nindent 4 }}
+  allowedGroups: {{ toJson . }}
   {{- end }}
   {{- if $v.secondFactor.oidcConfig.enabled }}
   {{- include "kr.sfOidcConfig" $ | nindent 2 }}
   {{- end }}
   {{- with $p.stepUp }}
   stepUp:
-    acrValues:
-      {{- toYaml .acrValues | nindent 6 }}
+    acrValues: {{ toJson .acrValues }}
     {{- with .maxAge }}
     maxAge: {{ . | quote }}
     {{- end }}

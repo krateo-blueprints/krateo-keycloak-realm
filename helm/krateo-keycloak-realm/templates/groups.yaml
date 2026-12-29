@@ -2,10 +2,10 @@
 {{- include "kr.check" . }}
 {{- range $v.groups }}
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakGroup
 metadata:
-  name: {{ printf "%s-%s" (include "kr.objName" $v.realm.name) (include "kr.objName" .name) | trunc 63 | trimSuffix "-" }}
+  name: {{ printf "%s-%s" (include "kr.objName" $v.realm.name) (include "kr.objName" .name) | trunc 63 | trimSuffix "-" | quote }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
@@ -20,8 +20,7 @@ spec:
   {{- $_ := set $attrs $v.secondFactor.attribute.name (list $v.secondFactor.attribute.value) }}
   {{- end }}
   {{- with $attrs }}
-  attributes:
-    {{- toYaml . | nindent 4 }}
+  attributes: {{ toJson . }}
   {{- end }}
 {{- if .children }}
 {{- include "kr.subGroups" (dict "root" $ "values" $v "path" (printf "/%s" .name) "children" .children) }}

@@ -9,6 +9,10 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-29 — 0.34.2: text fields are checked and quoted
+
+Text fields are checked and quoted: names, Secret keys, client ids and URLs have a pattern and a maximum length in `values.schema.json`, and the templates quote every text or write its list as JSON. A text that YAML cannot carry (a control character) stops the render, naming its key. The rendered objects are unchanged. **tests**: `hack/check-text-fields.py`; the gates that compare a render with an earlier one compare the objects, not the text (`hack/_norm.py`).
+
 ## 2026-12-25 — 0.34.0: the code is asked once in a sign-in that gives it
 
 **secondFactor**: with `secondFactor.enabled` and the levels flow together (`stepUpLadder.realmFlow`), a person who gives the code or key in the same sign-in is asked for it once. Level 2 gets a third CONDITIONAL sub-flow `<level 2>-given`, placed before `have` (the condition "sub-flow executed" on the block's `have` sub-flow, then `allow-access-authenticator`; it waits for its two steps), and the level 2 `have` sub-flow gets the opposite condition on `<level 2>-given` (a flow that is missing, disabled or not successful counts as not executed, so `have` still asks while `given` is being written at an upgrade), `setup` a condition that no code or key was used in the sign-in. Nothing else changes: a sign-in that did not give the code is still asked at level 2, and every render without the block is the same as before. `hack/check-one-code.py` guards the shape and `hack/e2e/one-code.sh` is the end-to-end leg.

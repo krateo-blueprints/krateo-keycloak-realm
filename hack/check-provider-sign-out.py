@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """CI gate for oidcConfig.providerSignOut (and publicClients[].oidcConfig.providerSignOut).
 
-  default   unset: the render is byte-for-byte what the merge base renders.
+  default   unset: the render has the same objects as the merge base's.
   render    set: the OIDCConfig carries spec.providerSignOut.sessions "Current"; nothing else in it changes.
   crd       where the installed OIDCConfig CRD lacks spec.providerSignOut the render fails naming the key and authn-crds >= 0.94.0; where it declares it, it passes.
   schema    an unknown sessions value and an undeclared key are refused; values.yaml equals files/values.defaults.yaml.
 Usage: hack/check-provider-sign-out.py   (from the repo root; needs helm, git and pyyaml)
 """
+from _norm import objects
 import json, shutil, subprocess, sys, tempfile
 from pathlib import Path
 import yaml
@@ -57,7 +58,7 @@ try:
         b = base / CHART
         cy = b / "Chart.yaml"
         cy.write_text(cy.read_text().replace("CHART_VERSION", "0.0.0-ci"))
-        ok(helm(cur).stdout == helm(b).stdout, "default: the render without providerSignOut differs from the merge base")
+        ok(objects(helm(cur).stdout) == objects(helm(b).stdout), "default: the render without providerSignOut differs from the merge base")
     pc = [{"clientId": "example-cli", "redirectUris": ["http://127.0.0.1:8250/callback"],
            "oidcConfig": {"enabled": True, "name": "example-cli", "redirectURI": "http://127.0.0.1:8250/callback", "providerSignOut": {"sessions": "Current"}}}]
     on = helm(cur, {"oidcConfig": {"providerSignOut": {"sessions": "Current"}}})

@@ -54,11 +54,11 @@
 {{- end }}
 {{- if $u }}
 ---
-# The provider's claim ({{ $u.claim | default "amr" }}) is written at EVERY sign-in into an attribute of this provider's own (admin-only in the user profile); a missing claim empties it.
-apiVersion: {{ $v.resourceGroup }}/v1
+# The provider's claim ({{ $u.claim | default "amr" | quote }}) is written at EVERY sign-in into an attribute of this provider's own (admin-only in the user profile); a missing claim empties it.
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakIdentityProviderMapper
 metadata:
-  name: {{ include "kr.idpObjName" (list $v.realm.name "idpmapper" $ip.alias "second-factor") }}
+  name: {{ include "kr.idpObjName" (list $v.realm.name "idpmapper" $ip.alias "second-factor") | quote }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
@@ -79,10 +79,10 @@ spec:
 {{- end }}
 {{- /* the direct grant flow, bound to the realm (its own field: the browser binding is realmflow.yaml's); removing the binding puts Keycloak's own flow back */}}
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakRealmFlowBinding
 metadata:
-  name: {{ $p }}-bind-directgrant
+  name: {{ printf "%s-bind-directgrant" $p | quote }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}

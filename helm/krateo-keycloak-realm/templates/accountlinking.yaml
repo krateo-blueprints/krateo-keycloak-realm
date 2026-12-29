@@ -5,10 +5,10 @@
 # (kc_action=idp_link:<alias>) use to add a provider to the account of a person who is signed in. Keycloak's own name and priority (26.8.3), so that
 # only `enabled` changes. It adopts the existing action by alias. Orphan always: deleting this object, unsetting the key or an uninstall never
 # unregisters a built-in action and leaves it as it was last set (set true to enable it again).
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakRequiredAction
 metadata:
-  name: {{ printf "%s-action-idp-link" (include "kr.objName" $v.realm.name) | trunc 63 | trimSuffix "-" }}
+  name: {{ printf "%s-action-idp-link" (include "kr.objName" $v.realm.name) | trunc 63 | trimSuffix "-" | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "kr.labels" . | nindent 4 }}

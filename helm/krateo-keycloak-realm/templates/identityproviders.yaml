@@ -16,10 +16,10 @@
 {{- range $k, $val := ($p.config | default dict) }}{{- $_ := set $cfg $k ($val | toString) }}{{- end }}
 {{- with $p.syncMode }}{{- $_ := set $cfg "syncMode" . }}{{- end }}
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakIdentityProvider
 metadata:
-  name: {{ include "kr.idpObjName" (list $v.realm.name "idp" $p.alias) }}
+  name: {{ include "kr.idpObjName" (list $v.realm.name "idp" $p.alias) | quote }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
@@ -58,8 +58,7 @@ spec:
     key: {{ .key | quote }}
   {{- end }}
   {{- if $cfg }}
-  config:
-    {{- toYaml $cfg | nindent 4 }}
+  config: {{ toJson $cfg }}
   {{- end }}
 {{- /* includeAncestors: the generated ancestor mappers render exactly like declared ones (kr.idpAncestors) */}}
 {{- range $m := concat ($p.mappers | default list) (include "kr.idpAncestors" (dict "p" $p) | fromJsonArray) }}
@@ -76,10 +75,10 @@ spec:
 {{- $_ := set $mc "are.attribute.values.regex" (ternary "true" "false" (eq (toString $m.regex) "true")) }}
 {{- end }}
 ---
-apiVersion: {{ $v.resourceGroup }}/v1
+apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}
 kind: KeycloakIdentityProviderMapper
 metadata:
-  name: {{ include "kr.idpObjName" (list $v.realm.name "idpmapper" $p.alias $m.name) }}
+  name: {{ include "kr.idpObjName" (list $v.realm.name "idpmapper" $p.alias $m.name) | quote }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "kr.labels" $ | nindent 4 }}
@@ -93,8 +92,7 @@ spec:
   identityProviderAlias: {{ $p.alias | quote }}
   identityProviderMapper: {{ $m.type | quote }}
   {{- if $mc }}
-  config:
-    {{- toYaml $mc | nindent 4 }}
+  config: {{ toJson $mc }}
   {{- end }}
 {{- end }}
 {{- end }}
