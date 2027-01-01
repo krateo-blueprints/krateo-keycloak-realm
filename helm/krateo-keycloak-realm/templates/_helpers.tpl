@@ -548,8 +548,8 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- fail (printf "clients, entry number %d: redirectUris is required: the relying party's exact redirect URI (e.g. Keystone's OIDCRedirectURI)" $cn) -}}
 {{- end -}}
 {{- end -}}
-{{- $clientSet := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient "eventsReaderClient" $v.eventsReaderClient "ideClient" $v.ideClient "hermesClient" $v.hermesClient "emailActionsClient" $v.emailActionsClient -}}
-{{- range $cliName := list "emailActionsClient" "eventsReaderClient" "groupsClient" "hermesClient" "ideClient" "identityLifecycle" -}}
+{{- $clientSet := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient "eventsReaderClient" $v.eventsReaderClient "peopleClient" $v.peopleClient "ideClient" $v.ideClient "hermesClient" $v.hermesClient "emailActionsClient" $v.emailActionsClient -}}
+{{- range $cliName := list "emailActionsClient" "eventsReaderClient" "groupsClient" "hermesClient" "ideClient" "identityLifecycle" "peopleClient" -}}
 {{- $c := get $clientSet $cliName -}}
 {{- if and $c.enabled (or (ne $cliName "emailActionsClient") (include "kr.emailActionsRedirects" $v | fromJsonArray)) -}}
 {{- if not $c.clientId -}}
@@ -562,8 +562,8 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- end -}}
 {{- end -}}
 {{- include "kr.checkPublicClients" (dict "v" $v "ids" $ids) -}}
-{{- $secretClients := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient "eventsReaderClient" $v.eventsReaderClient -}}
-{{- range $cliName := list "eventsReaderClient" "groupsClient" "identityLifecycle" -}}
+{{- $secretClients := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient "eventsReaderClient" $v.eventsReaderClient "peopleClient" $v.peopleClient -}}
+{{- range $cliName := list "eventsReaderClient" "groupsClient" "identityLifecycle" "peopleClient" -}}
 {{- $c := get $secretClients $cliName -}}
 {{- if $c.enabled -}}
 {{- if or (not $c.secret.name) (not $c.secret.key) -}}
@@ -592,6 +592,21 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- fail (printf "%s.extraDefaultClientScopes, entry number %d: the value is listed twice" $cliName $sn) -}}
 {{- end -}}
 {{- $_ := set $seenScopes (toString .) true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /* peopleClient: this client only reads. Its roles can be fewer than the three, never others, and they are realm-management's. */ -}}
+{{- with $v.peopleClient -}}
+{{- if .enabled -}}
+{{- if ne (toString .roleClientId) "realm-management" -}}
+{{- fail "peopleClient.roleClientId must be realm-management: this client only reads" -}}
+{{- end -}}
+{{- $pn := 0 -}}
+{{- range .roles -}}
+{{- $pn = add1 $pn -}}
+{{- if not (has (toString .) (list "view-users" "view-identity-providers" "view-clients")) -}}
+{{- fail (printf "peopleClient.roles, entry number %d: only view-users, view-identity-providers and view-clients are accepted: this client only reads" $pn) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

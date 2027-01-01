@@ -1,10 +1,10 @@
 {{- $v := include "kr.values" . | fromYaml }}
 {{- include "kr.check" . }}
 {{- $kinds := list "KeycloakRealmConfiguration" "KeycloakGroupConfiguration" "KeycloakUserConfiguration" }}
-{{- if or $v.parentClient.enabled $v.clients $v.publicClients $v.identityLifecycle.enabled $v.groupsClient.enabled $v.eventsReaderClient.enabled $v.ideClient.enabled $v.hermesClient.enabled (and $v.emailActionsClient.enabled $v.emailActionsClient.redirectUris) }}
+{{- if or $v.parentClient.enabled $v.clients $v.publicClients $v.identityLifecycle.enabled $v.groupsClient.enabled $v.eventsReaderClient.enabled $v.peopleClient.enabled $v.ideClient.enabled $v.hermesClient.enabled (and $v.emailActionsClient.enabled $v.emailActionsClient.redirectUris) }}
 {{- $kinds = append $kinds "KeycloakClientConfiguration" }}
 {{- end }}
-{{- if or $v.identityLifecycle.enabled $v.groupsClient.enabled $v.eventsReaderClient.enabled }}
+{{- if or $v.identityLifecycle.enabled $v.groupsClient.enabled $v.eventsReaderClient.enabled $v.peopleClient.enabled }}
 {{- $kinds = append $kinds "KeycloakServiceAccountRoleMappingConfiguration" }}
 {{- end }}
 {{- if $v.identityLifecycle.enabled }}
@@ -17,10 +17,10 @@ Configuration by its kog.configurationRef. Rendered with identityLifecycle, so t
 {{- end }}
 {{- $kinds = append $kinds "KeycloakUserGroupMembershipConfiguration" }}
 {{- end }}
-{{- if or (and $v.identityLifecycle.enabled $v.identityLifecycle.extraDefaultClientScopes) (and $v.groupsClient.enabled $v.groupsClient.extraDefaultClientScopes) (and $v.eventsReaderClient.enabled $v.eventsReaderClient.extraDefaultClientScopes) }}
+{{- if or (and $v.identityLifecycle.enabled $v.identityLifecycle.extraDefaultClientScopes) (and $v.groupsClient.enabled $v.groupsClient.extraDefaultClientScopes) (and $v.eventsReaderClient.enabled $v.eventsReaderClient.extraDefaultClientScopes) (and $v.peopleClient.enabled $v.peopleClient.extraDefaultClientScopes) }}
 {{- $kdcApi := printf "%s/v1alpha1/KeycloakClientDefaultClientScopeConfiguration" $v.resourceGroup }}
 {{- if not ($.Capabilities.APIVersions.Has $kdcApi) }}
-{{- fail "identityLifecycle.extraDefaultClientScopes, groupsClient.extraDefaultClientScopes or eventsReaderClient.extraDefaultClientScopes needs the kind KeycloakClientDefaultClientScopeConfiguration (version v1alpha1, in the API group set by resourceGroup), which this cluster does not serve: install keycloak-config-kog >= 0.26.0 first, or set that list to [] if this Keycloak is older than 26.8.2 and needs none. For an offline render (helm template) pass --api-versions keycloak.ogen.krateo.io/v1alpha1/KeycloakClientDefaultClientScopeConfiguration (with another resourceGroup, use that group in place of keycloak.ogen.krateo.io)" }}
+{{- fail "identityLifecycle.extraDefaultClientScopes, groupsClient.extraDefaultClientScopes, eventsReaderClient.extraDefaultClientScopes or peopleClient.extraDefaultClientScopes needs the kind KeycloakClientDefaultClientScopeConfiguration (version v1alpha1, in the API group set by resourceGroup), which this cluster does not serve: install keycloak-config-kog >= 0.26.0 first, or set that list to [] if this Keycloak is older than 26.8.2 and needs none. For an offline render (helm template) pass --api-versions keycloak.ogen.krateo.io/v1alpha1/KeycloakClientDefaultClientScopeConfiguration (with another resourceGroup, use that group in place of keycloak.ogen.krateo.io)" }}
 {{- end }}
 {{- $kinds = append $kinds "KeycloakClientDefaultClientScopeConfiguration" }}
 {{- end }}

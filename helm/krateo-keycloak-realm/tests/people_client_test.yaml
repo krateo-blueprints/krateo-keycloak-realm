@@ -1,0 +1,209 @@
+suite: peopleClient
+templates:
+  - templates/peopleclient.yaml
+  - templates/configurations.yaml
+release:
+  name: realm
+  namespace: krateo-system
+capabilities:
+  apiVersions:
+    - keycloak.ogen.krateo.io/v1alpha1/KeycloakClientDefaultClientScopeConfiguration
+    - keycloak.ogen.krateo.io/v1alpha1/KeycloakUserGroupMembershipConfiguration
+set:
+  parentClient.redirectUris:
+    - https://cmp.example.com/auth?kind=oidc
+tests:
+  - it: is off by default and renders nothing
+    template: templates/peopleclient.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders the secret, one client, one role mapping and one default scope
+    template: templates/peopleclient.yaml
+    set:
+      peopleClient.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 5
+
+  - it: holds exactly the three roles of realm-management and no fourth
+    template: templates/peopleclient.yaml
+    set:
+      peopleClient.enabled: true
+    documentSelector:
+      path: kind
+      value: KeycloakServiceAccountRoleMapping
+    asserts:
+      - equal:
+          path: spec.clientId
+          value: identity-lifecycle-people
+      - equal:
+          path: spec.roleClientId
+          value: realm-management
+      - equal:
+          path: spec.roles
+          value:
+            - view-users
+            - view-identity-providers
+            - view-clients
+
+  - it: is confidential, with no redirect address and no sign-in by password or browser
+    template: templates/peopleclient.yaml
+    set:
+      peopleClient.enabled: true
+    documentSelector:
+      path: kind
+      value: KeycloakClient
+    asserts:
+      - equal:
+          path: spec.publicClient
+          value: false
+      - equal:
+          path: spec.serviceAccountsEnabled
+          value: true
+      - equal:
+          path: spec.standardFlowEnabled
+          value: false
+      - equal:
+          path: spec.implicitFlowEnabled
+          value: false
+      - equal:
+          path: spec.directAccessGrantsEnabled
+          value: false
+      - notExists:
+          path: spec.redirectUris
+      - notExists:
+          path: spec.webOrigins
+      - equal:
+          path: spec.attributes["oauth2.device.authorization.grant.enabled"]
+          value: "false"
+      - equal:
+          path: spec.attributes["oidc.ciba.grant.enabled"]
+          value: "false"
+      - equal:
+          path: spec.clientSecretRef
+          value:
+            name: identity-lifecycle-people-idp
+            key: clientSecret
+
+  - it: gets the default scope kc-admin-api
+    template: templates/peopleclient.yaml
+    set:
+      peopleClient.enabled: true
+    documentSelector:
+      path: kind
+      value: KeycloakClientDefaultClientScope
+    asserts:
+      - equal:
+          path: spec.clientId
+          value: identity-lifecycle-people
+      - equal:
+          path: spec.clientScope
+          value: kc-admin-api
+
+  - it: brings one Configuration each of the client, the role mapping and the default scope
+    template: templates/configurations.yaml
+    set:
+      peopleClient.enabled: true
+      parentClient.enabled: false
+    asserts:
+      - containsDocument:
+          kind: KeycloakClientConfiguration
+          apiVersion: keycloak.ogen.krateo.io/v1alpha1
+          any: true
+      - containsDocument:
+          kind: KeycloakServiceAccountRoleMappingConfiguration
+          apiVersion: keycloak.ogen.krateo.io/v1alpha1
+          any: true
+      - containsDocument:
+          kind: KeycloakClientDefaultClientScopeConfiguration
+          apiVersion: keycloak.ogen.krateo.io/v1alpha1
+          any: true
+
+  - it: takes a deletion policy of its own
+    template: templates/peopleclient.yaml
+    set:
+      peopleClient.enabled: true
+      peopleClient.deletionPolicy: delete
+    documentSelector:
+      path: kind
+      value: KeycloakClient
+    asserts:
+      - equal:
+          path: metadata.annotations["krateo.io/deletion-policy"]
+          value: delete
+
+  - it: refuses the clientId of the parent client
+    template: templates/peopleclient.yaml
+    set:
+      peopleClient.enabled: true
+      peopleClient.clientId: krateo-portal
+    asserts:
+      - failedTemplate:
+          errorPattern: "peopleClient.clientId is already used by another client of this chart"
+
+  - it: refuses the clientId of the groups client
+    template: templates/peopleclient.yaml
+    set:
+      peopleClient.enabled: true
+      groupsClient.enabled: true
+      peopleClient.clientId: identity-lifecycle-groups
+    asserts:
+      - failedTemplate:
+          errorPattern: "peopleClient.clientId is already used by another client of this chart"
+
+  - it: refuses a role listed twice
+    template: templates/peopleclient.yaml
+    set:
+      peopleClient.enabled: true
+      peopleClient.roles:
+        - view-users
+        - view-users
+    asserts:
+      - failedTemplate:
+          errorPattern: "peopleClient.roles, entry number 2"
+
+  - it: refuses an empty Secret name
+    template: templates/peopleclient.yaml
+    set:
+      peopleClient.enabled: true
+      peopleClient.secret.name: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "peopleClient.secret.name and .key are required"
+
+  - it: refuses a role outside the three, naming the entry and not the value
+    template: templates/peopleclient.yaml
+    set:
+      peopleClient.enabled: true
+      peopleClient.roles:
+        - view-users
+        - manage-users
+    asserts:
+      - failedTemplate:
+          errorPattern: "peopleClient.roles, entry number 2: only view-users, view-identity-providers and view-clients are accepted: this client only reads"
+
+  - it: refuses another owner of the roles
+    template: templates/peopleclient.yaml
+    set:
+      peopleClient.enabled: true
+      peopleClient.roleClientId: account
+    asserts:
+      - failedTemplate:
+          errorPattern: "peopleClient.roleClientId must be realm-management: this client only reads"
+
+  - it: accepts fewer than the three roles
+    template: templates/peopleclient.yaml
+    set:
+      peopleClient.enabled: true
+      peopleClient.roles:
+        - view-users
+    documentSelector:
+      path: kind
+      value: KeycloakServiceAccountRoleMapping
+    asserts:
+      - equal:
+          path: spec.roles
+          value:
+            - view-users

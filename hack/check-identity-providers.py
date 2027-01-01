@@ -91,7 +91,7 @@ try:
     # default: byte-identical to origin/main, with a positive control
     ref = subprocess.run(["git", "rev-parse", "--verify", "-q", "origin/main"], capture_output=True, text=True)
     if ref.returncode:
-        print("default: origin/main is not available here; comparing against the chart without the feature is not possible, SKIPPED")
+        errors.append("default: origin/main is not available here (the lint job checks out the whole history): cannot prove the render is unchanged")
     else:
         old = work / "old-src"
         subprocess.run(f"git archive origin/main {CHART} | tar -x -C {work}", shell=True, check=True)

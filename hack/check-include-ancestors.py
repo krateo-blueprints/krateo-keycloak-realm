@@ -80,7 +80,7 @@ try:
 
     # ---- default: byte-identical to origin/main, with a positive control
     if subprocess.run(["git", "rev-parse", "--verify", "-q", "origin/main"], capture_output=True).returncode:
-        print("default: origin/main is not available here, SKIPPED")
+        errors.append("default: origin/main is not available here (the lint job checks out the whole history): cannot prove the render is unchanged")
     else:
         subprocess.run(f"git archive origin/main {CHART} | tar -x -C {work}", shell=True, check=True)
         shutil.move(str(work / CHART), str(work / "old-src"))
