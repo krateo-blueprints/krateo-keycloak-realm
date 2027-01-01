@@ -12,11 +12,12 @@
              (no helm.sh/resource-policy), unlike its KeycloakUser.
   requirement (0.13.0) a users[] entry with no `groups` key fails the render while sign-in is group-restricted, with the message;
              `groups: []` passes and renders no GroupMembership; the key stays optional with oidcConfig off.
-  regression the render is byte-identical to 0.12.0 (git show 46cdcae) for values that set groups, and a user with groups renders the
-             same KeycloakUser as without.
+  regression for values that set groups, and for users without the key where sign-in is not restricted, the render equals 0.12.0's
+             (git show 46cdcae) apart from the realm, the added UserGroupMembership Configuration and the client fields named in
+             NEW_FIELDS, each with its value; a user with groups renders the same KeycloakUser as without.
 Usage: hack/check-user-groups.py   (from the repo root; needs helm, git and pyyaml)
 """
-import json, re, shutil, subprocess, sys, tempfile
+import copy, json, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 import yaml, jsonschema
 
@@ -31,6 +32,11 @@ BASE = ["--set", "parentClient.redirectUris[0]=https://x/auth", "--set", "oidcCo
 BASE0 = BASE  # the chart's own admitted list: oidcConfig.allowedGroups default admins, devs, sre
 # the tests that use tenants freely would be refused by that default (tenants is not admitted), so they admit all four
 BASE = BASE0 + ["--set-json", 'oidcConfig.allowedGroups=["admins","devs","sre","tenants"]']
+# The fields that are declared now and were absent in 0.12.0: (KeycloakClient object name, path under spec) -> the value. Nothing else
+# of any object may differ.
+OFF = ("oauth2.device.authorization.grant.enabled", "oidc.ciba.grant.enabled")
+NEW_FIELDS = {(client, ("attributes", key)): "false" for client in ("krateo-identity-lifecycle", "krateo-krateo-portal") for key in OFF}
+NEW_FIELDS[("krateo-krateo-email-actions", ("baseUrl",))] = "https://x/login"
 errors = []
 work = Path(tempfile.mkdtemp(prefix="usergroups-"))
 
@@ -49,6 +55,26 @@ def render(chart, users, extra=(), api=True, base=BASE):
         args += ["--api-versions", GM_API, "--api-versions", UGM_API, "--api-versions", KDC_API]
     p = subprocess.run(args, capture_output=True, text=True)
     return p.returncode, [d for d in yaml.safe_load_all(p.stdout) if d], p.stderr
+
+
+def beyond_new_fields(old_docs, new_docs):
+    """What differs between the two renders once every field of NEW_FIELDS (absent before, that value now) is taken out of the new one."""
+    old = {(d["kind"], d["metadata"]["name"]): d for d in old_docs}
+    new = {(d["kind"], d["metadata"]["name"]): copy.deepcopy(d) for d in new_docs}
+    out = []
+    for (client, path), value in NEW_FIELDS.items():
+        key = ("KeycloakClient", client)
+        was, now = old.get(key, {}).get("spec", {}), new.get(key, {}).get("spec", {})
+        had, has = was, now
+        for part in path[:-1]:
+            had, has = had.get(part, {}), has.get(part, {})
+        if path[-1] in had or has.get(path[-1]) != value:
+            out.append(f"{client} spec.{'.'.join(path)}: expected absent -> {value!r}, got {had.get(path[-1], 'absent')!r} -> {has.get(path[-1], 'absent')!r}")
+            continue
+        del has[path[-1]]
+        if len(path) > 1 and not has and path[0] not in was:
+            del now[path[0]]
+    return out + [f"{kind} {name} differs" for kind, name in sorted(set(old) | set(new)) if old.get((kind, name)) != new.get((kind, name))]
 
 
 def gms(docs):
@@ -211,8 +237,8 @@ try:
     if rc or gms(docs):
         errors.append(f"admission: groups: [] is exempt from the admission check: rc={rc} {err[:200]}")
 
-    # regression vs 0.12.0 (46cdcae, the release before the requirement): byte-identical renders for values that set groups, and
-    # for users without the key where sign-in is not restricted
+    # regression vs 0.12.0 (46cdcae, the release before the requirement): equal renders (see NEW_FIELDS) for values that set groups,
+    # and for users without the key where sign-in is not restricted
     base_sha = "46cdcae"
     old = work / "old-src"
     old.mkdir()
@@ -235,12 +261,21 @@ try:
         rc_n, new_docs, err_n = render(cur, users, [*extra, "--set-json", "identityLifecycle.extraDefaultClientScopes=[]"])  # the regression is about everything else
         if rc_o or rc_n:
             errors.append(f"regression ({label}): render failed: old rc={rc_o} {err_o[:200]}; new rc={rc_n} {err_n[:200]}")
-        elif (dump(not_realm(old_docs)) != dump(not_realm([d for d in new_docs if d["kind"] != UGM_KIND]))
-              or len(new_docs) - len(old_docs) != (1 if any(d["kind"] == "KeycloakUserConfiguration" for d in old_docs) else 0)):
-            # the one intended difference since 0.12.0 is the added KeycloakUserGroupMembershipConfiguration (identityLifecycle on)
-            errors.append(f"regression ({label}): the render differs from 0.12.0 by more than the added {UGM_KIND}")
         else:
-            print(f"regression ({label}): render identical to 0.12.0 apart from the realm and the added {UGM_KIND} ({len(new_docs)} objects)")
+            compared = not_realm([d for d in new_docs if d["kind"] != UGM_KIND])
+            more = beyond_new_fields(not_realm(old_docs), compared)
+            added = len(new_docs) - len(old_docs)
+            if added != (1 if any(d["kind"] == "KeycloakUserConfiguration" for d in old_docs) else 0):
+                more.append(f"{added} objects more than 0.12.0")
+            if more:
+                errors.append(f"regression ({label}): the render differs from 0.12.0 by more than the added {UGM_KIND} and NEW_FIELDS: {'; '.join(more)}")
+                continue
+            # the control: one more changed field has to be seen
+            changed = copy.deepcopy(compared)
+            next(d for d in changed if d["kind"] == "KeycloakClient")["spec"]["enabled"] = "changed"
+            if not beyond_new_fields(not_realm(old_docs), changed):
+                errors.append(f"regression ({label}): control: one more changed field was not seen")
+            print(f"regression ({label}): render equal to 0.12.0 apart from the realm, the added {UGM_KIND} and {len(NEW_FIELDS)} named client fields ({len(new_docs)} objects)")
     # a user's KeycloakUser does not change when it gains groups
     _, no_g, _ = render(cur, [dict(ada, groups=[]), dict(bob, groups=[])])
     rc, g_docs, err = render(cur, [dict(ada, groups=["tenants"]), dict(bob, groups=[])])

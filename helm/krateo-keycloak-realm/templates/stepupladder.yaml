@@ -46,7 +46,7 @@ spec:
   providerId: CONFIGURE_TOTP
   enabled: true
   defaultAction: false
-  priority: 10
+  priority: 58
 {{- if not $s.realmFlow }}
 ---
 apiVersion: {{ printf "%s/v1" $v.resourceGroup | quote }}

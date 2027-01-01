@@ -28,10 +28,14 @@ spec:
   {{- if include "kr.realmFieldsMissing" (dict "crd" (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakrealms.%s" (include "kr.values" $ | fromYaml).resourceGroup)) "keys" (list "accountTheme")) | trim }}{{- fail "the KeycloakRealm CRD installed in this cluster does not declare spec.accountTheme, which realm.accountTheme renders: it would prune it silently and the value would never reach Keycloak. Fix: upgrade keycloak-config-kog to >= 0.28.0, whose KeycloakRealm declares accountTheme, or unset realm.accountTheme" }}{{- end }}
   accountTheme: {{ . | quote }}
   {{- end }}
-  {{- /* realm.editUsernameAllowed: unset (null, the default) renders nothing, so Keycloak keeps its value and an installation on a provider without the field notices nothing. false is a declaration (users may not change their own username), true another; both need keycloak-config-kog >= 0.30.0, whose KeycloakRealm declares the field (an older CRD would prune it silently): the render fails where the installed CRD lacks it. */}}
-  {{- if not (kindIs "invalid" $r.editUsernameAllowed) }}
-  {{- if include "kr.realmFieldsMissing" (dict "crd" (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakrealms.%s" (include "kr.values" $ | fromYaml).resourceGroup)) "keys" (list "editUsernameAllowed")) | trim }}{{- fail "the KeycloakRealm CRD installed in this cluster does not declare spec.editUsernameAllowed, which realm.editUsernameAllowed renders: it would prune it silently and the value would never reach Keycloak. Fix: upgrade keycloak-config-kog to >= 0.30.0, whose KeycloakRealm declares editUsernameAllowed, or leave realm.editUsernameAllowed unset" }}{{- end }}
-  editUsernameAllowed: {{ $r.editUsernameAllowed }}
+  {{- /* realm.editUsernameAllowed: false (the default) and true are declarations; null as a Helm value leaves the field out, so Keycloak keeps its value. Read from
+  .Values, not from the merged defaults of kr.values: Helm removes a key set to null, and the merge would bring the default back. So an upgrade
+  with --reuse-values keeps what the earlier release had (nothing, for one made before the default was false). The field needs keycloak-config-kog
+  >= 0.30.0, whose KeycloakRealm declares it (an older CRD would prune it silently): the render fails where the installed CRD lacks it. */}}
+  {{- $eu := (.Values.realm | default dict).editUsernameAllowed }}
+  {{- if not (kindIs "invalid" $eu) }}
+  {{- if include "kr.realmFieldsMissing" (dict "crd" (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakrealms.%s" (include "kr.values" $ | fromYaml).resourceGroup)) "keys" (list "editUsernameAllowed")) | trim }}{{- fail "Upgrade keycloak-config-kog to >= 0.30.0 first: the KeycloakRealm CRD installed in this cluster does not declare spec.editUsernameAllowed, which realm.editUsernameAllowed renders (false by default), and would prune it silently. In a Helm values file, realm.editUsernameAllowed: null leaves the field out instead" }}{{- end }}
+  editUsernameAllowed: {{ $eu }}
   {{- end }}
   {{- /* realm.internationalization: unset renders nothing, so Keycloak keeps what the realm holds. kr.check has already refused the combinations
   that cannot work. supportedLocales is the one key an older KeycloakRealm CRD would prune silently, so the render fails where the installed CRD lacks it. */}}
@@ -100,6 +104,12 @@ spec:
   {{- if and $r.adminEvents.enabled $r.events.expiration }}
   {{- /* Keycloak 26 keeps admin-event retention as a realm attribute, separate from eventsExpiration. */}}
   {{- $_ := set $attrs "adminEventsExpiration" ($r.events.expiration | int64 | toString) }}
+  {{- end }}
+  {{- /* realm.privacyNotice, for the login theme: one attribute, so a language taken out goes with the next update. The provider keeps the realm's
+  attributes that are not rendered, so false is written as an empty notice, which takes the link away. */}}
+  {{- $p := $r.privacyNotice | default dict }}
+  {{- if not (kindIs "invalid" $p.enabled) }}
+  {{- $_ := set $attrs "krateoPrivacyNotice" (ternary (dict "default" $p.defaultLanguage "urls" $p.urls) dict (eq (toString $p.enabled) "true") | toRawJson) }}
   {{- end }}
   {{- if $attrs }}
   {{- if hasKey $attrs "adminEventsExpiration" }}

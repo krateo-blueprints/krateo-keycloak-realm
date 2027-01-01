@@ -570,9 +570,9 @@ def cmd_loop(stop, log, members=""):
                     u = fresh(who != "none")
                     if who == "member": api("PUT", "/users/%s/groups/%s" % (uid(u), gid))
                     br = Browser(p); t0 = time.time(); tr, tok = go(br, client, {}, u); br.close()
-                    lf.write("%s %s %s %s %s\n" % (time.strftime("%H:%M:%S", time.gmtime(t0)), client, who, "OK" if tok else "FAIL", ",".join(tr)[:80])); lf.flush()
+                    lf.write("%s %s %s %s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t0)), client, who, "OK" if tok else "FAIL", ",".join(tr)[:80])); lf.flush()
                 except Exception as e:
-                    lf.write("%s %s %s ERROR %s\n" % (time.strftime("%H:%M:%S", time.gmtime()), client, who, str(e)[:80])); lf.flush()
+                    lf.write("%s %s %s ERROR %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), client, who, str(e)[:80])); lf.flush()
 
 
 def cmd_session(what):

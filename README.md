@@ -10,9 +10,9 @@ controllers reconcile them against Keycloak and heal changes made in the Keycloa
 
 ## Install
 
-Requires keycloak-config-kog >= 0.9.2 (with oasgen-provider >= 0.67.0) installed and authenticated
-against the target Keycloak. 0.9.2 declares the Remember me timeouts this chart renders; an older KOG's
-CRD prunes them silently, so pin the two together. With `stepUpLadder.realmFlow` on it needs keycloak-config-kog >= 0.31.0 (the render says so where an older one is installed): update the provider first, and going back, this chart first.
+Requires keycloak-config-kog >= 0.30.0 (with oasgen-provider >= 0.67.0) installed and authenticated
+against the target Keycloak. 0.30.0 declares `editUsernameAllowed`, which this chart declares by default; an older KOG's
+CRD would prune it silently, so the render refuses it there. Pin the two together. With `agentRegistration.enabled` it needs keycloak-config-kog >= 0.36.0 (the render says so where an older one is installed): update the provider first, then this chart; going back, this chart first. With `stepUpLadder.realmFlow` on it needs keycloak-config-kog >= 0.31.0 (the render says so where an older one is installed): update the provider first, and going back, this chart first.
 Install in the KOG's namespace:
 
 ```console
@@ -50,6 +50,22 @@ How Keycloak chooses, read from the source of Keycloak 26.8.3 (not run here):
 So to send invitations in Italian, set `defaultLocale: it` or have whatever creates the account set its `locale` attribute to `it`; with `defaultLocale: en` they are English until the person picks Italian once.
 
 Changing it later: a language taken out of `supportedLocales` is gone from the realm at the next pass (the list is written as given). Taking `realm.internationalization` out of your values altogether writes nothing, so the realm keeps the languages it was last given. To switch the choice off, set `enabled: false` (the list may stay): every page is then English, also for a browser that asks for another language and with `defaultLocale` set. `supportedLocales: []` is the same as unset: it clears nothing. Going back to a chart release that does not know these keys leaves the realm as it is, languages on or off: **whoever goes back and does not want the languages any more sets `enabled: false` before going back.** Pages are run for each of these by `hack/e2e/languages.sh` (workflow `e2e-languages`); no mail is read there.
+
+## Privacy notice
+
+An installation can show a link to its privacy notice on every sign-in page, one https address per language. Off by default.
+
+```yaml
+realm:
+  privacyNotice:
+    enabled: true
+    defaultLanguage: en
+    urls:
+      en: https://www.example.com/privacy
+      it: https://www.example.com/it/privacy
+```
+
+The login theme `krateo` draws the link, in the page's language, from version 0.4.0 on. To take it away, set `enabled: false`; see [docs/configuration.md](docs/configuration.md).
 
 ## Step-up ladder
 
@@ -126,6 +142,9 @@ where it is not served, and an offline `helm template` passes
 The client credential is a reference, never a value: `clientSecretRef` names a key of a Secret in the release namespace, which
 you create yourself. A `clientSecret` entry in `config` is refused. A mapper's `group` is a `groups[]` name (or a full path under
 one); the render fails for any other.
+
+A provider's group mappers apply to every person who signs in through it, linked accounts included. Map only to groups meant
+for them.
 
 ```yaml
 groups:

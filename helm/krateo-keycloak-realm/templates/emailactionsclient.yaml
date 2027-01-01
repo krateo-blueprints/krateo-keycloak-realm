@@ -27,6 +27,11 @@ spec:
   clientId: {{ $a.clientId | quote }}
   name: {{ $a.name | default $a.clientId | quote }}
   enabled: true
+  {{- /* Base URL: the first redirect URI. Keycloak's error page (a link used twice, or an expired one) may link back to it. Only an absolute http or https
+  address is one a browser can follow; anything else is left out. A wildcard never gets here: kr.check refuses it. */}}
+  {{- if regexMatch "(?i)^https?://[^/?#]" (toString (first $redirects)) }}
+  baseUrl: {{ first $redirects | quote }}
+  {{- end }}
   protocol: openid-connect
   publicClient: true
   bearerOnly: false
@@ -41,7 +46,6 @@ spec:
   redirectUris: {{ toJson $redirects }}
   webOrigins: []
   attributes:
-    oauth2.device.authorization.grant.enabled: "false"
-    oidc.ciba.grant.enabled: "false"
+    {{- include "kr.noDeviceNoCiba" . | nindent 4 }}
     standard.token.exchange.enabled: "false"
 {{- end }}

@@ -1,7 +1,7 @@
 name: e2e-group-children
 
 # Kind end-to-end of groups[].children (KeycloakSubGroup): Keycloak 26.6.3 (blueprint chart 0.4.2) and 26.8.3 (0.10.0), the delegation stack,
-# the published keycloak-config-kog 0.27.0 and THIS chart from the working tree. tenants -> [pre, test -> [env]]: the subgroups exist
+# the published keycloak-config-kog 0.36.0 and THIS chart from the working tree. tenants -> [pre, test -> [env]]: the subgroups exist
 # once with their attributes, a hand-made /tenants/pre is adopted (same id), an undeclared sibling and top-level groups are untouched,
 # removing a child from values leaves its group, and a deletionPolicy delete control shows the annotation is what protects it.
 # See hack/e2e/group-children.sh. No secrets: Keycloak runs in the cluster and every credential is generated inside it.
@@ -15,7 +15,7 @@ on:
     inputs:
       kog_version:
         description: "keycloak-config-kog chart (a release serving KeycloakSubGroup, >= 0.27.0)"
-        default: "0.27.0"
+        default: "0.36.0"
 
 permissions:
   contents: read
@@ -55,7 +55,7 @@ jobs:
         env:
           OUT: ${{ runner.temp }}/out
           KC_CHART_VERSION: ${{ matrix.kc_chart }}
-          KOG_VERSION: ${{ inputs.kog_version || '0.27.0' }}
+          KOG_VERSION: ${{ inputs.kog_version || '0.36.0' }}
           OASGEN_VERSION: ${{ matrix.oasgen }}
           STAMP_EXPECT: ${{ matrix.stamp_expect }}
         run: hack/e2e/group-children.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"

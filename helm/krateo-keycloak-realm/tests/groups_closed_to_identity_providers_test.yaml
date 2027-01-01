@@ -1,0 +1,267 @@
+suite: groupsClosedToIdentityProviders
+templates:
+  - templates/identityproviders.yaml
+release:
+  name: realm
+  namespace: krateo-system
+capabilities:
+  apiVersions:
+    - keycloak.ogen.krateo.io/v1alpha1/KeycloakIdentityProvider
+    - keycloak.ogen.krateo.io/v1alpha1/KeycloakIdentityProviderConfiguration
+    - keycloak.ogen.krateo.io/v1alpha1/KeycloakIdentityProviderMapper
+    - keycloak.ogen.krateo.io/v1alpha1/KeycloakIdentityProviderMapperConfiguration
+    - keycloak.ogen.krateo.io/v1alpha1/KeycloakSubGroup
+    - keycloak.ogen.krateo.io/v1alpha1/KeycloakSubGroupConfiguration
+set:
+  parentClient.redirectUris:
+    - https://cmp.example.com/auth?kind=oidc
+  groups:
+    - name: admins
+      children:
+        - name: ops
+    - name: administrators
+    - name: tenants
+      children:
+        - name: east
+          children:
+            - name: ops
+tests:
+  - it: refuses the listed group itself, named by name
+    set:
+      groupsClosedToIdentityProviders:
+        - admins
+      identityProviders:
+        - alias: outside
+          providerId: oidc
+          firstBrokerLoginFlowAlias: first broker login
+          mappers:
+            - name: staff
+              type: oidc-advanced-group-idp-mapper
+              group: admins
+              claims:
+                - key: groups
+                  value: staff
+    asserts:
+      - failedTemplate:
+          errorPattern: "provider outside, mapper staff leads into the group admins, and groupsClosedToIdentityProviders lists /admins:"
+
+  - it: refuses a group below a listed one
+    set:
+      groupsClosedToIdentityProviders:
+        - admins
+      identityProviders:
+        - alias: outside
+          providerId: oidc
+          firstBrokerLoginFlowAlias: first broker login
+          mappers:
+            - name: staff
+              type: oidc-advanced-group-idp-mapper
+              group: /admins/ops
+              claims:
+                - key: groups
+                  value: staff
+    asserts:
+      - failedTemplate:
+          errorPattern: "provider outside, mapper staff leads into the group /admins/ops, and groupsClosedToIdentityProviders lists /admins:"
+
+  - it: refuses group written with extra slashes, as a group path that is not valid
+    set:
+      groupsClosedToIdentityProviders:
+        - admins
+      identityProviders:
+        - alias: outside
+          providerId: oidc
+          firstBrokerLoginFlowAlias: first broker login
+          mappers:
+            - name: staff
+              type: oidc-advanced-group-idp-mapper
+              group: //admins/
+              claims:
+                - key: groups
+                  value: staff
+    asserts:
+      - failedTemplate:
+          errorPattern: "group is not a valid group path"
+
+  - it: refuses a listed group written with extra slashes in config.group
+    set:
+      groupsClosedToIdentityProviders:
+        - admins
+      identityProviders:
+        - alias: outside
+          providerId: oidc
+          firstBrokerLoginFlowAlias: first broker login
+          mappers:
+            - name: staff
+              type: oidc-advanced-group-idp-mapper
+              config:
+                group: //admins/
+              claims:
+                - key: groups
+                  value: staff
+    asserts:
+      - failedTemplate:
+          errorPattern: "provider outside, mapper staff leads into the group //admins/, and groupsClosedToIdentityProviders lists /admins:"
+
+  - it: refuses through config.group
+    set:
+      groupsClosedToIdentityProviders:
+        - admins
+      identityProviders:
+        - alias: outside
+          providerId: oidc
+          firstBrokerLoginFlowAlias: first broker login
+          mappers:
+            - name: staff
+              type: oidc-advanced-group-idp-mapper
+              config:
+                group: /admins
+              claims:
+                - key: groups
+                  value: staff
+    asserts:
+      - failedTemplate:
+          errorPattern: "provider outside, mapper staff leads into the group /admins, and groupsClosedToIdentityProviders lists /admins:"
+
+  - it: refuses config.group written without its leading slash
+    set:
+      groupsClosedToIdentityProviders:
+        - /admins
+      identityProviders:
+        - alias: outside
+          providerId: oidc
+          firstBrokerLoginFlowAlias: first broker login
+          mappers:
+            - name: staff
+              type: oidc-hardcoded-group-idp-mapper
+              config:
+                group: admins/ops
+    asserts:
+      - failedTemplate:
+          errorPattern: "provider outside, mapper staff leads into the group admins/ops, and groupsClosedToIdentityProviders lists /admins:"
+
+  - it: refuses through a mapper with includeAncestors
+    set:
+      groupsClosedToIdentityProviders:
+        - tenants
+      identityProviders:
+        - alias: outside
+          providerId: oidc
+          firstBrokerLoginFlowAlias: first broker login
+          mappers:
+            - name: staff
+              type: oidc-advanced-group-idp-mapper
+              group: /tenants/east
+              includeAncestors: true
+              claims:
+                - key: groups
+                  value: staff
+    asserts:
+      - failedTemplate:
+          errorPattern: "provider outside, mapper staff leads into the group /tenants/east, and groupsClosedToIdentityProviders lists /tenants:"
+
+  - it: refuses below a listed subgroup
+    set:
+      groupsClosedToIdentityProviders:
+        - /tenants/east
+      identityProviders:
+        - alias: outside
+          providerId: oidc
+          firstBrokerLoginFlowAlias: first broker login
+          mappers:
+            - name: staff
+              type: oidc-advanced-group-idp-mapper
+              group: /tenants/east/ops
+              claims:
+                - key: groups
+                  value: staff
+    asserts:
+      - failedTemplate:
+          errorPattern: "provider outside, mapper staff leads into the group /tenants/east/ops, and groupsClosedToIdentityProviders lists /tenants/east:"
+
+  - it: passes a group whose name only begins like a listed one
+    set:
+      groupsClosedToIdentityProviders:
+        - admins
+      identityProviders:
+        - alias: outside
+          providerId: oidc
+          firstBrokerLoginFlowAlias: first broker login
+          mappers:
+            - name: staff
+              type: oidc-advanced-group-idp-mapper
+              group: administrators
+              claims:
+                - key: groups
+                  value: staff
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: passes a subgroup of the same name under another parent
+    set:
+      groupsClosedToIdentityProviders:
+        - admins
+      identityProviders:
+        - alias: outside
+          providerId: oidc
+          firstBrokerLoginFlowAlias: first broker login
+          mappers:
+            - name: staff
+              type: oidc-advanced-group-idp-mapper
+              group: /tenants/east/ops
+              claims:
+                - key: groups
+                  value: staff
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: passes the parent of a listed subgroup
+    set:
+      groupsClosedToIdentityProviders:
+        - /tenants/east
+      identityProviders:
+        - alias: outside
+          providerId: oidc
+          firstBrokerLoginFlowAlias: first broker login
+          mappers:
+            - name: staff
+              type: oidc-advanced-group-idp-mapper
+              group: /tenants
+              claims:
+                - key: groups
+                  value: staff
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: refuses nothing while the list is empty
+    set:
+      groupsClosedToIdentityProviders: []
+      identityProviders:
+        - alias: outside
+          providerId: oidc
+          firstBrokerLoginFlowAlias: first broker login
+          mappers:
+            - name: staff
+              type: oidc-advanced-group-idp-mapper
+              group: /admins
+              claims:
+                - key: groups
+                  value: staff
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: refuses a listed group that groups[] does not declare
+    set:
+      groupsClosedToIdentityProviders:
+        - admin
+    asserts:
+      - failedTemplate:
+          errorPattern: "admin is not declared in groups"
+
+  - it: refuses a listed subgroup path that is not declared
+    set:
+      groupsClosedToIdentityProviders:
+        - /tenants/west
+    asserts:
+      - failedTemplate:
+          errorPattern: "/tenants/west is not declared in groups"

@@ -3,14 +3,15 @@
 # working tree and a published keycloak-config-kog, against a Keycloak that ships the Krateo sign-in pages (the keycloak chart's own image). One release,
 # one realm, a real headless browser (hack/e2e/languages-page.py) that reads the sign-in page in a language and signs in.
 #
-#   OASGEN_VERSION=1.18.0 [KOG_VERSION=0.32.0] [KC_CHART_VERSION=0.17.0] hack/e2e/languages.sh
+#   OASGEN_VERSION=1.18.0 [KOG_VERSION=0.36.0] [KC_CHART_VERSION=0.17.0] hack/e2e/languages.sh
 #   KOG_CHART=<the chart's source folder, or a packaged .tgz> instead of KOG_VERSION: a keycloak-config-kog that is not published yet. A folder holds the
 #   placeholder CHART_VERSION, which is stamped with KOG_LOCAL_VERSION (default 0.32.0-rc.local) and packaged like the release does.
 #
 # Cases (PASS or FAIL; FACT lines print what was measured and is not a verdict):
 #   0  the published chart (PUBLISHED_VERSION, default 0.31.0) on this keycloak-config-kog, no languages: the page is English even for a browser asking for Italian
 #   1  the update to this chart with no languages: the KeycloakRealm object and Keycloak's own representation of the realm are identical before and after,
-#      apart from the ten event types this release adds to the default list (expected exactly, nothing removed)
+#      apart from what this release changes by default: ten event types added to the default list (expected exactly, nothing removed) and, in the object only,
+#      editUsernameAllowed false, a key the published chart does not set (Keycloak holds false before and after)
 #   2  enabled, supportedLocales [en, it], defaultLocale en: Keycloak holds exactly that; English by default, Italian with ui_locales=it and with
 #      Accept-Language it; one known sentence each, and the other language's sentence is not on the page (the counter-check)
 #   3  defaultLocale it: the page for a browser with no usable choice is Italian; a browser asking for English still gets English
@@ -26,7 +27,7 @@
 set -uo pipefail
 PUBV=${PUBLISHED_VERSION:-0.31.0}  # the last published realm chart: the start and the way back
 OLDKOGV=${OLD_KOG_VERSION:-0.31.0}  # the keycloak-config-kog release before the languages
-OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.89.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.17.0} KOGV=${KOG_VERSION:-0.32.0}
+OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.89.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.17.0} KOGV=${KOG_VERSION:-0.36.0}
 SETTLE=${SETTLE_SECONDS:-150}  # how long to wait for more passes of the realm controller where nothing is expected to change
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -488,7 +489,14 @@ else
 fi
 jq -S --arg k "${EK:-enabledEventTypes}" 'del(.[$k])' $WK/cr-before.json > $WK/cr-before-cmp.json
 jq -S --arg k "${EK:-enabledEventTypes}" 'del(.[$k])' $WK/cr-after.json > $WK/cr-after-cmp.json
-if diff -u $WK/cr-before-cmp.json $WK/cr-after-cmp.json > $WK/cr.diff; then pass "apart from those event types the KeycloakRealm object holds the same spec before and after the upgrade (no key about languages)"; else fail "the KeycloakRealm spec differs after the upgrade, apart from the event types"; head -30 $WK/cr.diff; fi
+# The one other addition expected: editUsernameAllowed, absent before and false after. It leaves the comparison only when exactly that holds.
+if jq -e 'has("editUsernameAllowed") | not' $WK/cr-before.json >/dev/null && jq -e '.editUsernameAllowed == false' $WK/cr-after.json >/dev/null; then
+  pass "the KeycloakRealm object gains editUsernameAllowed: false, which the published chart does not set"
+  jq -S 'del(.editUsernameAllowed)' $WK/cr-after-cmp.json > $WK/cr-after-cmp.tmp && mv $WK/cr-after-cmp.tmp $WK/cr-after-cmp.json
+else
+  fail "the KeycloakRealm object's editUsernameAllowed is not: absent before, false after"
+fi
+if diff -u $WK/cr-before-cmp.json $WK/cr-after-cmp.json > $WK/cr.diff; then pass "apart from those additions the KeycloakRealm object holds the same spec before and after the upgrade (no key about languages)"; else fail "the KeycloakRealm spec differs after the upgrade, apart from the expected additions"; head -30 $WK/cr.diff; fi
 jq -e 'has("supportedLocales") or has("internationalizationEnabled") or has("defaultLocale")' $WK/cr-after.json >/dev/null && fail "the KeycloakRealm object carries a key about languages" || pass "the KeycloakRealm object carries no key about languages"
 echo "waiting $SETTLE s for two more passes of the realm controller before Keycloak is read"
 sleep $SETTLE

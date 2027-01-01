@@ -27,7 +27,7 @@ on:
         default: "1.11.0"
       kog_version:
         description: "keycloak-config-kog chart"
-        default: "0.24.0"
+        default: "0.36.0"
       realm_version:
         description: "krateo-keycloak-realm release (its CompositionDefinition asset)"
         default: "0.18.0"
@@ -83,7 +83,7 @@ jobs:
           CORE_PROVIDER_CRDS_VERSION: ${{ inputs.core_provider_crds_version || '2.13.179' }}
           OASGEN_VERSION: ${{ inputs.oasgen_version || '1.11.0' }}
           OASGEN_CRDS_VERSION: ${{ inputs.oasgen_crds_version || '1.11.0' }}
-          KOG_VERSION: ${{ inputs.kog_version || '0.24.0' }}
+          KOG_VERSION: ${{ inputs.kog_version || '0.36.0' }}
           REALM_VERSION: ${{ inputs.realm_version || '0.18.0' }}
           IDENTITY_LIFECYCLE_CRDS_VERSION: ${{ inputs.identity_lifecycle_crds_version || '0.12.0' }}
           IDENTITY_LIFECYCLE_VERSION: ${{ inputs.identity_lifecycle_version || '0.12.0' }}

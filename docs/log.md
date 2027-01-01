@@ -9,6 +9,40 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-31 — 0.35.0: `realm.privacyNotice`
+
+`realm.privacyNotice` (`enabled`, `defaultLanguage`, `urls`; unset by default): an installation can show a link to its privacy notice on the sign-in pages, one https address per language. It renders the realm attribute `krateoPrivacyNotice`, which the login theme `krateo` reads from version 0.4.0 on; an older theme shows no link. `enabled: false` takes the link away again. Unset renders what it did before. **tests**: `hack/check-privacy-notice.py`.
+
+**going back**: set `enabled: false` and apply it before you go back to a version without this setting. Otherwise the link stays on the sign-in pages.
+
+## 2026-12-31 — 0.35.0: `groupsClosedToIdentityProviders`
+
+Groups that no outside provider's mapper may lead into can be listed (names or full paths of declared groups; empty by default, so nothing changes). A mapper of `identityProviders[].mappers` that leads into a listed group or below it, through `group` or `config.group`, makes the render fail, naming the provider, the mapper and the group. An entry that `groups[]` does not declare fails the render too. It looks at the mappers in the values only, not at mappers made by hand in Keycloak, and not at roles. Use it together with `groupsFullPath` `true`.
+
+## 2026-12-31 — 0.35.0: new defaults: usernames, device grant and CIBA, invitations
+
+**upgrade note.** Five things change for an existing installation that sets nothing new:
+
+1. `realm.editUsernameAllowed` is `false` by default: people cannot change their own username. To allow it set `true`. Where it was switched on by hand and is to stay on, write `true` before the upgrade. In a Helm values file, `null` keeps what the realm holds, as before; in a composition say `true` or `false`, whichever the realm is to have, because `kubectl apply` does not keep an empty value.
+2. The OAuth 2.0 device grant and CIBA are off on every client the chart makes. No client entry has a setting for them.
+3. The email-actions client has a base URL, its first redirect URI, when that is an absolute `http` or `https` address. No setting leaves it out.
+4. With `stepUpLadder.enabled`, the `CONFIGURE_TOTP` required action (the code app) has priority 58 instead of 10, after the password action: a person who has to do both is asked for the password first. No setting keeps the earlier order.
+5. With `agentRegistration.enabled`, keycloak-config-kog 0.36.0 or later is needed. With an older one the render is refused, naming that version, and nothing changes: update the provider first.
+
+**needs**: keycloak-config-kog 0.30.0 or later. Where the installed `KeycloakRealm` kind has no `editUsernameAllowed` the render says so and creates nothing: update the provider to 0.30.0 or later first (in a Helm values file, `realm.editUsernameAllowed: null` leaves the field out).
+
+## 2026-12-31 — 0.35.0: `agentRegistration.trustedClientHosts`
+
+Extra hosts a registering client may name as its website and logo, next to `127.0.0.1` (empty by default). A second executor in the client profile keeps every other address on `127.0.0.1`.
+
+**needs**: with `agentRegistration.enabled` this version needs keycloak-config-kog 0.36.0 or later, with or without extra hosts: the client profile names `frontChannelLogoutUrl`. Where the installed `KeycloakClientProfiles` kind does not accept it the render says so and creates nothing. Update the provider first, then this chart; going back, this chart first, then the provider.
+
+## 2026-12-31 — 0.35.0: `users[].lifecycle`
+
+`users[].lifecycle: Active | Deactivated` renders one identity-lifecycle `UserLifecycle` with that state; left out, none. `deactivated: true` stays as an alias for `Deactivated`, and is refused together with `lifecycle: Active`. After `Deactivated`, set `Active` first, then remove the line. Every wrong `users[]` entry is now named in one message.
+
+**tests**: helm-unittest in `helm/krateo-keycloak-realm/tests/` (not in the package).
+
 ## 2026-12-29 — 0.34.2: text fields are checked and quoted
 
 Text fields are checked and quoted: names, Secret keys, client ids and URLs have a pattern and a maximum length in `values.schema.json`, and the templates quote every text or write its list as JSON. A text that YAML cannot carry (a control character) stops the render, naming its key. The rendered objects are unchanged. **tests**: `hack/check-text-fields.py`; the gates that compare a render with an earlier one compare the objects, not the text (`hack/_norm.py`).
@@ -78,7 +112,7 @@ Nothing is removed from the list, and nothing else in the realm changes (`hack/e
 ### `realm.internationalization` and `graphics.displayNameKey`: sign-in pages and mails in more than one language
 
 `realm.internationalization` (`enabled`, `supportedLocales`, `defaultLocale`) renders `internationalizationEnabled`, `supportedLocales` and `defaultLocale` into the KeycloakRealm, each only when set; unset renders what it did (`hack/check-internationalization.py` compares byte for byte with the merge base). `oidcConfig.graphics.displayNameKey` and the same key of a listed public client's `oidcConfig.graphics` reach the OIDCConfig only when set.
-**Run end to end.** `hack/e2e/languages.sh` (workflow `e2e-languages`) sets the languages through this chart and keycloak-config-kog and reads the sign-in page in a real browser: the update from the published chart with no languages leaves the realm identical apart from the event types this release adds (exactly those), the languages arrive exactly as set, the page is Italian with `ui_locales`, with `Accept-Language` and as `defaultLocale`, a language taken out of the list goes, the keys taken out of the values leave the realm as it was, the refusal names the release where the installed KeycloakRealm lacks `supportedLocales`, and the way back to the published chart keeps what the realm held, languages on or off. Pages only; no mail is read.
+**Run end to end.** `hack/e2e/languages.sh` (workflow `e2e-languages`) sets the languages through this chart and keycloak-config-kog and reads the sign-in page in a real browser: the update from the published chart with no languages leaves the realm in Keycloak identical apart from the event types this release adds (exactly those), and the `KeycloakRealm` object gains only those and `editUsernameAllowed: false`, the languages arrive exactly as set, the page is Italian with `ui_locales`, with `Accept-Language` and as `defaultLocale`, a language taken out of the list goes, the keys taken out of the values leave the realm as it was, the refusal names the release where the installed KeycloakRealm lacks `supportedLocales`, and the way back to the published chart keeps what the realm held, languages on or off. Pages only; no mail is read.
 
 **Checks.** `enabled: true` without a locale, a `defaultLocale` that is not in the list, a locale listed twice and a malformed code each fail the render with a plain sentence. `supportedLocales` is refused where the installed KeycloakRealm CRD lacks it, `displayNameKey` where the OIDCConfig CRD lacks it (an older CRD would drop them silently). The keycloak-config-kog release that declares `supportedLocales` is written in one place, `kr.kogSupportedLocalesFloor`.
 **Needs.** A keycloak-config-kog whose KeycloakRealm declares `supportedLocales` (0.32.0); the texts of a second language come from the Keycloak theme, not from this chart.

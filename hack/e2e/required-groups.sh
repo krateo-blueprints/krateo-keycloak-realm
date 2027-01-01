@@ -85,6 +85,7 @@ authn_list() { # authn_list JSON-LIST: the list authn refuses without proof, rol
   hm upgrade authn ./authn-$AUTHNV.tgz -n $NS --reuse-values --set-json "secondFactor.requiredGroups=$1" > $WK/au.log 2>&1 || { fail "authn upgrade with requiredGroups $1"; tail -5 $WK/au.log; return 1; }
   kc -n $NS patch deploy authn --type json -p '[{"op":"add","path":"/spec/template/spec/containers/0/livenessProbe/initialDelaySeconds","value":90}]' >/dev/null 2>&1
   kc -n $NS rollout status deploy/authn --timeout=600s >/dev/null || { fail "authn not Ready with requiredGroups $1"; return 1; }
+  steady authn "$AUTHN_LOCAL/strategies" || { fail "authn is not steady behind the port-forward with requiredGroups $1"; return 1; }
   waitfor 36 bash -c "curl -fsS $AUTHN_LOCAL/strategies | jq -e '[.[]|select(.kind==\"oidc\" and .name==\"$OIDCNAME\")]|length==1'" || { fail "authn does not list the OIDCConfig"; return 1; }
   local env; env=$(rg_env)
   [ "$(authn_pods)" != "$pods0" ] && echo "INFO  authn restarted when its list changed to $1 (a new pod; the list is a setting of its Deployment)" || echo "INFO  authn did NOT restart when its list changed to $1"

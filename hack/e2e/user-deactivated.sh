@@ -2,8 +2,8 @@
 # Kind end-to-end of users[].deactivated (the leaver): THIS chart, from the working tree, installed with plain helm next to Keycloak, authn,
 # snowplow, oasgen-provider, the published keycloak-config-kog chart and identity-lifecycle (its released CRDs and controller).
 #
-#   KC_CHART_VERSION=0.4.2  EXPECT_KC=26.6.3 OASGEN_VERSION=1.15.0 KOG_VERSION=0.26.0 hack/e2e/user-deactivated.sh
-#   KC_CHART_VERSION=0.10.0 EXPECT_KC=26.8.3 OASGEN_VERSION=1.15.0 KOG_VERSION=0.26.0 hack/e2e/user-deactivated.sh
+#   KC_CHART_VERSION=0.4.2  EXPECT_KC=26.6.3 OASGEN_VERSION=1.15.0 KOG_VERSION=0.36.0 hack/e2e/user-deactivated.sh
+#   KC_CHART_VERSION=0.10.0 EXPECT_KC=26.8.3 OASGEN_VERSION=1.15.0 KOG_VERSION=0.36.0 hack/e2e/user-deactivated.sh
 #
 # Scenario (hack/e2e/user-deactivated.py has the checks s1, k1-k6, r1-r3): two users with passwords are created by test fixtures (KeycloakUser
 # CRs with credentials, deleted with the orphan policy so the Keycloak users stay) and the chart's users[] then adopts them by username

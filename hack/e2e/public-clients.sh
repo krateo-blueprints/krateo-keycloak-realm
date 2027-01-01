@@ -4,8 +4,8 @@
 #   example-cli     stepUp true, an OIDCConfig (listed false) with stepUp {gold, 5m, 15m}
 #   example-listed  an OIDCConfig with listed true (the control that proves /strategies is read)
 #
-#   KC_CHART_VERSION=0.10.0 EXPECT_KC=26.8.3 OASGEN_VERSION=1.15.0 KOG_VERSION=0.26.0 hack/e2e/public-clients.sh   # Keycloak 26.8.3
-#   KC_CHART_VERSION=0.4.2  EXPECT_KC=26.6.3 OASGEN_VERSION=1.15.0 KOG_VERSION=0.26.0 hack/e2e/public-clients.sh   # Keycloak 26.6.3
+#   KC_CHART_VERSION=0.10.0 EXPECT_KC=26.8.3 OASGEN_VERSION=1.15.0 KOG_VERSION=0.36.0 hack/e2e/public-clients.sh   # Keycloak 26.8.3
+#   KC_CHART_VERSION=0.4.2  EXPECT_KC=26.6.3 OASGEN_VERSION=1.15.0 KOG_VERSION=0.36.0 hack/e2e/public-clients.sh   # Keycloak 26.6.3
 #
 # It also carries three confidential clients (console-a and console-b with clients[].stepUp gold, console-plain with no stepUp, the control): the
 # cases g0 to g6 and g9 of public-clients.py.

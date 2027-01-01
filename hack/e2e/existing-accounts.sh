@@ -10,6 +10,7 @@
 # Arms, run one after the other on the same realm by helm upgrade:
 #   K  Keycloak's own "first broker login", trustEmail true            F  the same, trustEmail false
 #   R  identityProviders[].existingAccounts: refuse, trustEmail false, provider syncMode IMPORT, group mappers FORCE
+# After the rows of R, one provider is paused (enabled: false) and enabled again: a person who signed in through it is refused in between and comes back as the same account.
 # Rows (docs in hack/e2e/existing-accounts.py): a a new person; b the same address; c the same name (and capital letters); d a name that is an address and the reverse;
 #   x (R, P) the same person through the OIDC and the SAML provider with one address, both directions: the second sign-in is refused, the first account stays;
 #   e (K, F) level 2 after a link; f the provider changes name, first name and address, and groups; g the switch K -> R and back by helm upgrade, with sign-ins while it
@@ -17,7 +18,7 @@
 # LADDER=1 (default) runs the realm with stepUpLadder.realmFlow (the flow after every sign-in through a provider is then in use); LADDER=0 without it.
 # Every credential is generated inside this script and never printed.
 set -uo pipefail
-OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.89.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.10.0} KOGV=${KOG_VERSION:-0.32.0} ESOV=${ESO_VERSION:-2.15.0}
+OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.89.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.10.0} KOGV=${KOG_VERSION:-0.36.0} ESOV=${ESO_VERSION:-2.15.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CHART=$ROOT/helm/krateo-keycloak-realm
@@ -527,6 +528,12 @@ run_py mail-refused mail-refused
 step "arm R: existingAccounts refuse, trustEmail false, provider syncMode IMPORT, group mappers FORCE"
 run_py g-switched g-switched
 run_py rows-R rows R
+step "a provider paused with enabled: false, then enabled again: the person's link stays, and they are in again as the same account"
+run_py pause-before pause-before
+OFF=up-oidc arm Rpause R
+run_py pause-off pause-off
+arm Runpause R
+run_py pause-on pause-on
 step "what the first sign-in does when the provider leaves out a detail"
 run_py left-out-R left-out R
 step "arm P: R plus a user name mapper that gives each person the name <alias>-<name at the provider>"

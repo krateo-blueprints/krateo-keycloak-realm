@@ -38,6 +38,15 @@ jobs:
         with:
           version: v4.3.3 # fixed: without a version the action looks up the newest and falls back to an old one when the lookup fails
 
+      - name: Unit tests (helm-unittest)
+        run: |
+          set -euo pipefail
+          helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.3.0 --verify=false
+          # Chart.yaml carries the version placeholder that the release replaces: test a stamped copy.
+          cp -r helm/krateo-keycloak-realm "$RUNNER_TEMP/unit"
+          sed -i 's/CHART_VERSION/0.0.0-ci/' "$RUNNER_TEMP/unit/Chart.yaml"
+          helm unittest "$RUNNER_TEMP/unit"
+
       - name: Chart gates
         run: |
           set -euo pipefail
@@ -63,6 +72,8 @@ jobs:
           python3 hack/check-users.py
           # The counting and the exit status of existing-accounts.py's row report (offline, no Keycloak).
           python3 -I hack/e2e/test-existing-accounts-report.py
+          # Which sign-ins fell before, inside and after a switch, also across midnight (offline, no Keycloak).
+          bash hack/e2e/test-signin-window.sh
           # Deleting the realm resource must never delete the realm (and every user) by default.
           python3 hack/check-deletion-policy.py
           # The authn OIDCConfig: valid against authn-crds' schema (no field pruned), derived from the
@@ -98,6 +109,8 @@ jobs:
           # Keycloak stores any event type name and records nothing for an unknown one (0.2.0/0.3.0
           # shipped two). Every enabled type must be in the pinned Keycloak EventType list.
           python3 hack/check-event-types.py
+          # KeycloakClientProfiles is valid against keycloak-config-kog's own schema, enums included; an unknown value is refused.
+          python3 hack/check-client-profiles.py
           # `helm upgrade --reuse-values` upgrades with the previous release's values and skips this
           # chart's defaults: 0.3.0-0.3.2 failed it from 0.1.0/0.2.0/0.3.0 with a nil pointer.
           python3 hack/check-reuse-values.py
@@ -113,6 +126,8 @@ jobs:
           python3 hack/check-realm-themes.py
           # realm.internationalization (sign-in languages) and graphics.displayNameKey: nothing rendered by default (byte for byte against the merge base), plain refusals, the CRD gates, schema rules
           python3 hack/check-internationalization.py
+          # realm.privacyNotice: nothing when unset (the same objects as the merge base), one realm attribute when set, https addresses only
+          python3 hack/check-privacy-notice.py
           # realm.passwordPolicy / realm.bruteForce: nothing rendered by default, the expression and brute-force keys when set, refusals, the CRD gate
           python3 hack/check-realm-security.py
           # users[].groups: one GroupMembership per (user, group), every precondition fails the render, names unique, update path

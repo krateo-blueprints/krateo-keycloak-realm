@@ -1274,6 +1274,51 @@ def g_window(secs):
              bool(done) and all(k == "error" and c_ == 409 for k, c_ in done))
 
 
+# ---- a paused provider (enabled: false) ------------------------------------------------------------------------------------------
+PAUSEFILE = os.path.join(STATE, "paused.json")
+PAUSED = "paused-person"
+
+
+def pause_before():
+    """a new person signs in through the provider and gets an account"""
+    up_user(PAUSED, "%s@example.com" % PAUSED, "Paused", "Person", groups=[UP_GROUP_A])
+    br, res = first_signin("up-oidc", PAUSED)
+    if res.kind == "verify-email":
+        res, _ = through_mail(br, res, "%s@example.com" % PAUSED, PAUSED)
+    snap = snapshot(REALM, PAUSED)
+    passfail("R", "pause before: a new person signs in through up-oidc and has an account linked to it (%s)" % res.kind,
+             res.kind == "callback" and bool(snap) and snap["links"] == ["up-oidc"])
+    json.dump(uid(REALM, PAUSED), open(PAUSEFILE, "w"))
+    remember_linked("up-oidc", PAUSED)
+
+
+def pause_off():
+    """enabled false: the sign-in through the provider is refused, the account and its link stay"""
+    i, n0, s0 = json.load(open(PAUSEFILE)), user_count(REALM), sessions(REALM, PAUSED)
+    passfail("R", "pause off: Keycloak holds up-oidc disabled", idps()["up-oidc"].get("enabled") is False)
+    _, res = first_signin("up-oidc", PAUSED)
+    fact("pause off: the sign-in through the disabled provider ends at", res.brief())
+    passfail("R", "pause off: the person does not get in (%s), and no session is added" % res.kind, res.kind != "callback" and sessions(REALM, PAUSED) == s0)
+    # the reason, not only the outcome: a provider that is merely unreachable ends somewhere else
+    page = res.brief()
+    passfail("R", "pause off: it ends at this realm's own sign-in page, which offers the other providers and not up-oidc",
+             res.kind == "login-down" and "up-saml" in page and "up-oidc" not in page)
+    snap = snapshot(REALM, PAUSED)
+    passfail("R", "pause off: the same account with its link to up-oidc stays", uid(REALM, PAUSED) == i and bool(snap) and snap["links"] == ["up-oidc"])
+    passfail("R", "pause off: no account was added (%d to %d)" % (n0, user_count(REALM)), user_count(REALM) == n0)
+
+
+def pause_on():
+    """enabled again: the person is in again, as the same account"""
+    i, n0 = json.load(open(PAUSEFILE)), user_count(REALM)
+    passfail("R", "pause on: Keycloak holds up-oidc enabled", idps()["up-oidc"].get("enabled") is True)
+    _, res = first_signin("up-oidc", PAUSED)
+    snap = snapshot(REALM, PAUSED)
+    passfail("R", "pause on: the person gets in again (%s), as the same account id, still linked" % res.kind,
+             res.kind == "callback" and uid(REALM, PAUSED) == i and bool(snap) and snap["links"] == ["up-oidc"])
+    passfail("R", "pause on: no account was added (%d to %d)" % (n0, user_count(REALM)), user_count(REALM) == n0)
+
+
 # ---- a confirmation mail sent before the switch ----------------------------------------------------------------------------------
 MAILFILE = os.path.join(STATE, "mail-before.json")
 LIFE = 60     # the realm's lifespan of the mails a person asks for, in seconds, while the mail is sent
@@ -1571,6 +1616,9 @@ def main():
         guarded("mail", lambda c: mail_before(), Ctx("F", "up-saml", "saml"))
     elif cmd == "mail-refused":
         guarded("mail", lambda c: mail_refused(), Ctx("R", "up-saml", "saml"))
+    elif cmd in ("pause-before", "pause-off", "pause-on"):
+        step = {"pause-before": pause_before, "pause-off": pause_off, "pause-on": pause_on}[cmd]
+        guarded("pause", lambda c: step(), Ctx("R", "up-oidc", "oidc"))
     elif cmd == "events-held":
         events_stay()
     elif cmd == "g-switched":

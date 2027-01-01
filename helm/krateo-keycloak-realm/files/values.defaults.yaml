@@ -52,10 +52,11 @@ realm:
   # keycloak-config-kog >= 0.28.0, whose KeycloakRealm declares accountTheme; the
   # render fails, naming it, where the installed CRD does not.
   accountTheme: ""
-  # Whether users of the realm may change their own username. null (default) renders nothing, so Keycloak keeps its own value; false and true
-  # are declarations and are put back at the next poll if changed in the console. Needs keycloak-config-kog >= 0.30.0 (the render fails
-  # where the installed KeycloakRealm CRD does not declare the field).
-  editUsernameAllowed: null
+  # Whether users of the realm may change their own username. false (default) and true are declarations and are put back at the next poll if
+  # changed in the console; they need keycloak-config-kog >= 0.30.0 (the render fails where the installed KeycloakRealm CRD does not declare
+  # the field). In a Helm values file, null leaves the field out, so Keycloak keeps the value the realm holds. In a composition, say true or
+  # false, whichever the realm is to have: kubectl apply does not keep an empty value.
+  editUsernameAllowed: false
   # The languages of the sign-in pages, the account console and the mails. NOTHING is set by default: unset renders nothing, so the
   # realm keeps what it holds (English only on a new one). `enabled` null renders nothing; true switches the language choice on, and
   # then needs at least one entry in supportedLocales; false switches it off. supportedLocales are locale codes (en, it, pt-BR);
@@ -66,6 +67,20 @@ realm:
     enabled: null
     supportedLocales: []
     defaultLocale: ""
+  # A link to the installation's privacy notice on every sign-in page, one address per language. NOTHING is set by default: `enabled` null
+  # renders nothing. true shows the link and needs `urls` (a locale code to an https address) and a `defaultLanguage` that is one of them, for a
+  # page in a language without an address. false takes a link away that was shown before. Rendered as the realm attribute krateoPrivacyNotice; the
+  # login theme `krateo` draws the link (0.4.0 or later), any other theme ignores it.
+  #  privacyNotice:
+  #    enabled: true
+  #    defaultLanguage: en
+  #    urls:
+  #      en: https://www.example.com/privacy
+  #      it: https://www.example.com/it/privacy
+  privacyNotice:
+    enabled: null
+    defaultLanguage: ""
+    urls: {}
   enabled: true
   # Accounts are created only through an administrator-approved joiner flow, never by self-registration.
   registrationAllowed: false
@@ -318,17 +333,23 @@ users: []
 #                                 # Keycloak then trusts it without asking. Without it, "Forgot password?" first asks the person to confirm the
 #                                 # address and sends a second mail. A person declared without an email address cannot use "Forgot password?" at all.
 #    enabled: true                # optional, default true
-#    deactivated: false           # optional, default false. true = the leaver: NO GroupMembership is rendered (groups, if listed, are
-#                                 # ignored) and one identity-lifecycle UserLifecycle (state Deactivated; baseURL, realm, client and Secret
-#                                 # derived from identityLifecycle) disables the account, fires the back-channel logout and revokes the
-#                                 # user's grants. The KeycloakUser spec is NOT changed: the KOG treats `enabled` as create-only (another
-#                                 # owner may change it, and that owner is the UserLifecycle), so a flipped enabled on an existing user would
-#                                 # only report Ready=False SpecChangeOutsideCompareScope. A user meant to be CREATED disabled sets
-#                                 # enabled: false. Removing deactivated (or the entry) removes the UserLifecycle and does NOT re-enable the
-#                                 # account (an account identity-lifecycle disabled is enabled again only when its UserLifecycle is set to state
-#                                 # Active, since identity-lifecycle 0.18.0, condition AccountEnabled); re-enabling is outside this chart. Needs identityLifecycle.enabled, baseURL and identity-lifecycle's CRDs.
+#    lifecycle: Active            # optional: Active or Deactivated. Left out = no UserLifecycle. With a value the chart renders one
+#                                 # identity-lifecycle UserLifecycle with that state (baseURL, realm, client and Secret derived from
+#                                 # identityLifecycle). Deactivated: NO GroupMembership is rendered (groups, if listed, are ignored), the account
+#                                 # is disabled, its sessions are ended and the user's grants revoked. Active: the memberships of `groups` are
+#                                 # rendered and an account that the UserLifecycle disabled is enabled again. Removing the line removes the
+#                                 # UserLifecycle and changes nothing in Keycloak: after Deactivated, set Active first, then remove the line.
+#                                 # The KeycloakUser spec is not changed in either state; a user meant to be CREATED disabled sets
+#                                 # enabled: false. Needs identityLifecycle.enabled, baseURL and identity-lifecycle's CRDs.
+#    deactivated: false           # optional. true is an alias for lifecycle: Deactivated (refused together with lifecycle: Active).
 #    groups:                      # required while sign-in is group-restricted; [] opts out (see above)
 #      - tenants
+
+# Groups that no outside provider's mapper may lead into: group names, or full paths (/tenants/ops) of declared subgroups. A mapper
+# of identityProviders[].mappers that leads into a listed group or below it (through group or config.group, of any mapper type) makes
+# the render fail, naming the provider, the mapper and the group. Every entry must be declared in groups[]. It looks at the mappers in
+# these values only: not at mappers made by hand in Keycloak, and not at roles. Use it together with groupsFullPath true.
+groupsClosedToIdentityProviders: []
 
 # Upstream identity providers this realm brokers sign-in from (OIDC or SAML), declared as keycloak-config-kog
 # KeycloakIdentityProvider and KeycloakIdentityProviderMapper custom resources. Empty (the default) renders nothing, and
@@ -350,7 +371,10 @@ identityProviders: []
 #  - alias: upstream-oidc          # required, unique, lowercase DNS-safe; immutable after create
 #    providerId: oidc              # required: oidc | saml
 #    displayName: Upstream (OIDC)
-#    enabled: true                 # optional, default true
+#    enabled: true                 # optional, default true. false pauses the provider: nobody signs in through it, and people's links to it stay.
+#                                  # Removing the entry (or changing its alias) deletes the provider and the links. A person who had signed in through
+#                                  # it is then refused by a provider with existingAccounts: refuse (added again, or under the new alias), because the
+#                                  # account is still there
 #    trustEmail: false             # optional, Keycloak's own default when unset. true counts every address the provider sends as confirmed: set it
 #                                  # only when the provider confirms the addresses of its people. With false, Keycloak asks the person to confirm the
 #                                  # address by mail at the first sign-in (realm.verifyEmail)
@@ -655,8 +679,8 @@ emailActionsClient:
 #         acr: gold      # a name of realm.attributes["acr.loa.map"] that maps to level 2
 # The client gets the attribute minimum.acr.value, so Keycloak raises every request for it to that level (a lower level in the address, or none, asks the
 # same), also for a person who is signed in already; and it is bound to the ladder's flow (one more KeycloakClientFlowBinding, as for publicClients[].stepUp),
-# which is what asks for the second factor. The same render switches the device and CIBA sign-ins of that client off (the attributes
-# oauth2.device.authorization.grant.enabled and oidc.ciba.grant.enabled; password grant, implicit flow and service account are off for every clients[] entry).
+# which is what asks for the second factor. The device grant and CIBA are off on every client of this chart (the attributes
+# oauth2.device.authorization.grant.enabled and oidc.ciba.grant.enabled); password grant, implicit flow and service account are off for every clients[] entry.
 # Taking it off again is two steps, because the client keeps an attribute that a later update leaves out: first set `stepUp: {acr: ""}` and apply
 # (the minimum is removed, the binding goes), then leave stepUp out.
 # Refused at render: stepUp without stepUpLadder.enabled, an acr that is not in the map, an acr that is not level 2, an empty stepUp. Needs
@@ -844,6 +868,10 @@ agentRegistration:
   enabled: false
   # The realm's cap on registered clients (Keycloak's Max Clients Limit policy).
   maxClients: 200
+  # Extra hosts a registering client may name as its own website and logo, next to 127.0.0.1: exact host names, no
+  # scheme, port, path or wildcard. Empty = only 127.0.0.1. Its redirects and every other address stay on 127.0.0.1.
+  # A client states these about itself: an entry here says nothing about who registers.
+  trustedClientHosts: []
 
 # The authn OIDCConfig that puts "sign in with Keycloak" on the portal, derived from the same values
 # as the client above so the two cannot drift: clientID = parentClient.clientId, redirectURI =

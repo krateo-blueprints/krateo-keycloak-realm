@@ -21,7 +21,7 @@ WHAT.
   negative     the same checks run against the 0.18.0 chart MUST FAIL on the e-mail user's label: proof the gate catches the bug.
 Usage: hack/check-username-labels.py   (from the repo root; needs helm, git and pyyaml; the 0.18.0 tag in the clone)
 """
-from _norm import objects
+from _norm import objects, strip_new_defaults
 import hashlib, json, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 import yaml
@@ -287,7 +287,7 @@ try:
     # regression: every object but the realm is identical to the last tag's, wherever the old chart could render at all (the realm itself
     # gets new defaults over the releases, e.g. recorded event types, and carries no username label)
     def not_realm(text):
-        return objects(text, without=("KeycloakRealm",))
+        return objects(strip_new_defaults(text), without=("KeycloakRealm",))
 
     if not [d for d in not_realm(render(cur, [U("ada")])[1]) if d["kind"] == "KeycloakUser"]:
         errors.append("self-test: the comparison without the realm holds no KeycloakUser, so it proves nothing")

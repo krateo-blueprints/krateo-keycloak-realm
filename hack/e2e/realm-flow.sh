@@ -10,7 +10,7 @@
 # through the portal client and a plain client run -> rows -> sessions of before the switch still refresh -> a second client bound to the old flow by its own
 # binding object -> realmFlowSecurityKeys refused, then allowed after rebinding -> realmFlow off again (Keycloak's own flow, the old portal flow) -> on again.
 set -uo pipefail
-OASGENV=${OASGEN_VERSION:-1.17.0} AUTHNV=${AUTHN_VERSION:-0.74.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.12.0} KOGV=${KOG_VERSION:-0.27.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
+OASGENV=${OASGEN_VERSION:-1.17.0} AUTHNV=${AUTHN_VERSION:-0.74.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.12.0} KOGV=${KOG_VERSION:-0.36.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CHART=$ROOT/helm/krateo-keycloak-realm
@@ -352,13 +352,14 @@ if [ -n "$KOG_BASE" ]; then
   waitfor 60 kc -n $NS wait --for=condition=Ready restdefinition --all --timeout=5s && pass "every RestDefinition Ready after the KOG upgrade" || { fail "RDs not Ready after the KOG upgrade"; kc -n $NS get restdefinitions; exit 1; }
   want_state "realm_browser_flow=browser portal_flow=krateo-portal-stepup" && pass "the KOG upgrade alone changes no flow: $(state)" || fail "the KOG upgrade changed a flow: $(state)"
 fi
-T0=$(date -u +%H:%M:%S)
+. "$HERE/signin-window.sh"
+T0=$(stamp)
 rel upgrade "$CHARTTGZ" true false && pass "upgrade with realmFlow" || { fail "upgrade with realmFlow"; tail -20 $WK/rel.log; exit 1; }
 want_state "realm_browser_flow=krateo-realm-levels portal_flow=krateo-portal-stepup-levels" && pass "switched: $(state)" || fail "state after the switch: $(state)"
-T1=$(date -u +%H:%M:%S); sleep 40; touch $WK/stop; wait $LOOP 2>/dev/null
+T1=$(stamp); sleep 40; touch $WK/stop; wait $LOOP 2>/dev/null
 echo "switch window $T0 .. $T1 (UTC)"
-awk -v a=$T0 -v b=$T1 '{w=($1>=a && $1<=b)?"in-window":"outside"; r=($4=="OK")?"ok":"fail"; n[w" "r]++; if(r=="fail") print w, $0} END{for(k in n) print "count", k, n[k]+0}' $OUT/loop.log | tee $OUT/loop-summary.txt
-OUTF=$(awk -v a=$T0 -v b=$T1 '!($1>=a && $1<=b) && $4!="OK"' $OUT/loop.log | wc -l | tr -d ' ')
+LIST=1 sw_count $T0 $T1 $OUT/loop.log | tee $OUT/loop-summary.txt
+OUTF=$(sw_bad_outside $T0 $T1 $OUT/loop.log)
 [ "$OUTF" = 0 ] && pass "sign-ins outside the switch window: 0 failures" || fail "sign-ins outside the switch window: $OUTF failures"
 py dump krateo-portal-stepup-levels > $OUT/new-portal-flow.txt 2>&1; py dump krateo-realm-levels > $OUT/new-realm-flow.txt 2>&1
 rows on

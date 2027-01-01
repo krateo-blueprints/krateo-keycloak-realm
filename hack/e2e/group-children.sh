@@ -2,8 +2,8 @@
 # Kind end-to-end of groups[].children (KeycloakSubGroup) against a real Keycloak: THIS chart, from the working tree, installed with
 # plain helm next to the full delegation stack and the published keycloak-config-kog chart that serves KeycloakSubGroup.
 #
-#   KC_CHART_VERSION=0.4.2  KOG_VERSION=0.27.0 hack/e2e/group-children.sh   # Keycloak 26.6.3
-#   KC_CHART_VERSION=0.10.0 KOG_VERSION=0.27.0 hack/e2e/group-children.sh   # Keycloak 26.8.3
+#   KC_CHART_VERSION=0.4.2  KOG_VERSION=0.36.0 hack/e2e/group-children.sh   # Keycloak 26.6.3
+#   KC_CHART_VERSION=0.10.0 KOG_VERSION=0.36.0 hack/e2e/group-children.sh   # Keycloak 26.8.3
 #
 # Acceptance lines (PASS/FAIL), each positive with a control:
 #   declare    tenants -> children [pre, test -> children [env]]: /tenants/test and /tenants/test/env exist exactly once with their attributes

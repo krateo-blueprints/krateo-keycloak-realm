@@ -1,0 +1,91 @@
+suite: agentRegistration needs a provider that accepts every client-uri-fields value
+templates:
+  - templates/agentregistration.yaml
+release:
+  name: realm
+  namespace: krateo-system
+set:
+  parentClient.redirectUris:
+    - https://cmp.example.com/auth?kind=oidc
+  agentRegistration.enabled: true
+  mcp.audience: https://mcp.example.com/mcp
+kubernetesProvider:
+  scheme:
+    apiextensions.k8s.io/v1/CustomResourceDefinition:
+      gvr:
+        group: apiextensions.k8s.io
+        version: v1
+        resource: customresourcedefinitions
+      namespaced: false
+tests:
+  - it: refuses a CRD without the value
+    kubernetesProvider:
+      objects:
+        - apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata:
+            name: keycloakclientprofiles.keycloak.ogen.krateo.io
+          spec:
+            versions:
+              - name: v1
+                schema:
+                  openAPIV3Schema:
+                    properties:
+                      spec:
+                        properties:
+                          profiles:
+                            items:
+                              properties:
+                                executors:
+                                  items:
+                                    properties:
+                                      configuration:
+                                        properties:
+                                          client-uri-fields:
+                                            items:
+                                              enum:
+                                                - redirectUris
+    asserts:
+      - failedTemplate:
+          errorPattern: 'Upgrade keycloak-config-kog to >= 0\.36\.0 first: .*does not accept the client-uri-fields value frontChannelLogoutUrl'
+
+  - it: renders where the CRD has the value
+    kubernetesProvider:
+      objects:
+        - apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata:
+            name: keycloakclientprofiles.keycloak.ogen.krateo.io
+          spec:
+            versions:
+              - name: v1
+                schema:
+                  openAPIV3Schema:
+                    properties:
+                      spec:
+                        properties:
+                          profiles:
+                            items:
+                              properties:
+                                executors:
+                                  items:
+                                    properties:
+                                      configuration:
+                                        properties:
+                                          client-uri-fields:
+                                            items:
+                                              enum:
+                                                - redirectUris
+                                                - frontChannelLogoutUrl
+    asserts:
+      - containsDocument:
+          kind: KeycloakClientProfiles
+          apiVersion: keycloak.ogen.krateo.io/v1
+          any: true
+
+  - it: renders where the CRD cannot be read
+    asserts:
+      - containsDocument:
+          kind: KeycloakClientProfiles
+          apiVersion: keycloak.ogen.krateo.io/v1
+          any: true

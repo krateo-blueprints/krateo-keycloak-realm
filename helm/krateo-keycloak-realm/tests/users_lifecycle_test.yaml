@@ -1,0 +1,204 @@
+suite: users[].lifecycle
+templates:
+  - templates/users.yaml
+release:
+  name: realm
+  namespace: krateo-system
+capabilities:
+  apiVersions:
+    - identity.krateo.io/v1alpha1/GroupMembership
+    - identity.krateo.io/v1alpha1/UserLifecycle
+set:
+  parentClient.redirectUris:
+    - https://cmp.example.com/auth?kind=oidc
+  identityLifecycle.enabled: true
+  identityLifecycle.baseURL: http://keycloak-service.keycloak-system.svc:8080
+tests:
+  - it: renders no UserLifecycle without lifecycle or deactivated
+    set:
+      users:
+        - username: ada
+          groups: [admins]
+        - username: bob
+          groups: [admins]
+          deactivated: false
+    asserts:
+      - hasDocuments:
+          count: 4
+      - containsDocument:
+          kind: GroupMembership
+          apiVersion: identity.krateo.io/v1alpha1
+          any: true
+      - containsDocument:
+          kind: UserLifecycle
+          apiVersion: identity.krateo.io/v1alpha1
+          any: true
+        not: true
+
+  - it: Active renders the memberships and a UserLifecycle in state Active
+    set:
+      users:
+        - username: ada
+          groups: [admins]
+          lifecycle: Active
+    asserts:
+      - hasDocuments:
+          count: 3
+      - equal:
+          path: spec.state
+          value: Active
+        documentSelector:
+          path: kind
+          value: UserLifecycle
+      - equal:
+          path: spec.group
+          value: admins
+        documentSelector:
+          path: kind
+          value: GroupMembership
+
+  - it: Deactivated renders no membership and a UserLifecycle in state Deactivated
+    set:
+      users:
+        - username: ada
+          groups: [admins]
+          lifecycle: Deactivated
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: spec.state
+          value: Deactivated
+        documentSelector:
+          path: kind
+          value: UserLifecycle
+      - containsDocument:
+          kind: GroupMembership
+          apiVersion: identity.krateo.io/v1alpha1
+          any: true
+        not: true
+
+  - it: deactivated true is an alias for Deactivated, with or without the same lifecycle
+    set:
+      users:
+        - username: ada
+          groups: [admins]
+          deactivated: true
+        - username: bob
+          groups: [admins]
+          deactivated: true
+          lifecycle: Deactivated
+    asserts:
+      - hasDocuments:
+          count: 4
+      - containsDocument:
+          kind: GroupMembership
+          apiVersion: identity.krateo.io/v1alpha1
+          any: true
+        not: true
+
+  - it: deactivated false says nothing beside lifecycle Deactivated
+    set:
+      users:
+        - username: ada
+          deactivated: false
+          lifecycle: Deactivated
+    asserts:
+      - hasDocuments:
+          count: 2
+
+  - it: the UserLifecycle keeps its name from one state to the other
+    set:
+      users:
+        - username: ada
+          groups: [admins]
+          lifecycle: Active
+    asserts:
+      - matchRegex:
+          path: metadata.name
+          pattern: ^userlifecycle-krateo-ada-[0-9a-f]{8}$
+        documentSelector:
+          path: kind
+          value: UserLifecycle
+
+  - it: refuses the contradiction
+    set:
+      users:
+        - username: ada
+          groups: [admins]
+          deactivated: true
+          lifecycle: Active
+    asserts:
+      - failedTemplate:
+          errorPattern: 'entry number 1: deactivated: true contradicts lifecycle: Active'
+
+  # helm-unittest keeps only the lines after the first of a failure that has several: entry 1 of the next two tests is wrong on
+  # purpose and not asserted.
+  - it: names every wrong entry in one message
+    set:
+      users:
+        - username: zed
+        - username: ada
+          groups: [nobody]
+        - username: bob
+          groups: [admins]
+          deactivated: true
+          lifecycle: Active
+        - username: cyd
+        - username: ADA
+          groups: [admins]
+    asserts:
+      - failedTemplate:
+          errorPattern: '(?s)entry number 2: groups contains no group.*entry number 2, groups entry number 1: the group is not declared.*entry number 3: deactivated: true contradicts.*entry number 4 declares no groups.*entry number 5: the username is declared twice'
+
+  - it: refuses a generated password for a Deactivated account
+    set:
+      users:
+        - username: ada
+          lifecycle: Deactivated
+          generatedPassword:
+            enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'entry number 1: generatedPassword.enabled with lifecycle: Deactivated'
+
+  - it: names two generated password faults and a duplicate name in one message
+    set:
+      users:
+        - username: zed
+        - username: ada
+          groups: [admins]
+          generatedPassword:
+            enabled: true
+            length: 4
+        - username: bob
+          groups: [admins]
+          enabled: false
+          generatedPassword:
+            enabled: true
+        - username: ADA
+          groups: [admins]
+    asserts:
+      - failedTemplate:
+          errorPattern: '(?s)entry number 2: generatedPassword\.length must exceed.*entry number 3: generatedPassword\.enabled with enabled: false.*entry number 4: the username is declared twice'
+
+  - it: lifecycle needs identityLifecycle.enabled
+    set:
+      identityLifecycle.enabled: false
+      users:
+        - username: ada
+          groups: []
+          lifecycle: Active
+    asserts:
+      - failedTemplate:
+          errorPattern: 'users\[\]\.lifecycle needs identityLifecycle\.enabled'
+
+  - it: refuses another value (schema)
+    set:
+      users:
+        - username: ada
+          groups: [admins]
+          lifecycle: Suspended
+    asserts:
+      - failedTemplate:
+          errorPattern: 'lifecycle'
