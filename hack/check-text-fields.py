@@ -58,7 +58,7 @@ VALUES = {
     "agentRegistration": {"enabled": True, "trustedClientHosts": ["trusted.example.com"]},
     "mcp": {"audience": "https://mcp.example.com"},
     "stepUpLadder": {"enabled": True, "realmFlow": True, "flowAlias": "ladderalias", "realmFlowAlias": "realmalias"},
-    "oidcConfig": {"name": "oidcname", "keycloakUrl": "https://auth.example.com", "discoveryUrl": "https://disco.example.com", "allowedGroups": ["admins"], "additionalScopes": "morescope",
+    "oidcConfig": {"name": "oidcname", "keycloakUrl": "https://auth.example.com", "discoveryUrl": "https://disco.example.com", "tlsCA": {"name": "authority", "key": "authoritykey"}, "allowedGroups": ["admins"], "additionalScopes": "morescope",
                    "stepUp": {"acrValues": ["2"], "maxAge": "5m"},
                    "graphics": {"displayName": "Button", "icon": "iconname", "backgroundColor": "bgcolor", "textColor": "fgcolor", "displayNameKey": "buttonkey"}},
     "identityProviders": [
@@ -206,7 +206,7 @@ try:
         errors.append(f"whole: a printable text did not arrive exactly in {sorted(want)}: rc={rc} {err[:300]}")
 
     # schema
-    CHECKED = [p for p, _ in fields if re.search(r"(clientId|roleClientId|[uU]rl|URL|redirectUris\[0\]|redirectURI|webOrigins\[0\]|postLogoutRedirectUris|configuration\.name|tokenSecret\.(name|key)|"
+    CHECKED = [p for p, _ in fields if re.search(r"(clientId|roleClientId|[uU]rl|URL|redirectUris\[0\]|redirectURI|webOrigins\[0\]|postLogoutRedirectUris|configuration\.name|(tokenSecret|tlsCA)\.(name|key)|"
                                                  r"[sS]ecret\.(name|key)|(user|clientSecret)Key|secretStoreRef\.name|lifecycle|trustedClientHosts\[0\])$", p) and "externalSecret.clientSecret" not in p]
     vals = {**VALUES, "resourceGroup": "keycloak.example.org\x01"}
     for p in CHECKED + ["parentClient.redirectUris[0]", "peopleClient.roleClientId"]:

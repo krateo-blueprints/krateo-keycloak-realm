@@ -9,6 +9,12 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2027-01-02 — 0.37.0: `oidcConfig.tlsCA`
+
+`oidcConfig.tlsCA` (`name`, `key`; off while `name` is empty): the private certificate authority authn trusts for Keycloak, so that `oidcConfig.discoveryUrl` can be Keycloak's https Service inside the cluster. It renders authn's `spec.tlsCA` into the portal's OIDCConfig and those of `publicClients[]`. Unset, the render is unchanged. It needs authn and authn-crds 0.93.0 or later. Refused at render: an OIDCConfig kind without the field, and `tlsCA` together with an `http` address. The release now has notes: they warn about an `http` `discoveryUrl` and say what `tlsCA` needs. The complete set-up with the keycloak chart and krateo-private-ca is in [usage](usage.md#in-cluster). **tests**: `hack/check-tls-ca.py`, `hack/e2e/internal-address.sh`.
+
+**going back**: remove `discoveryUrl` and `tlsCA` together before you go back to a version without `tlsCA`.
+
 ## 2026-12-31 — 0.36.0: `peopleClient`
 
 `peopleClient` (off by default): a client that reads people, identity providers and clients. Confidential, service account only, with exactly `view-users`, `view-identity-providers` and `view-clients` of `realm-management` and the default scope `kc-admin-api`. It only reads: a role can be left out, any other role or another `roleClientId` is refused. With it off the render is unchanged. It needs Keycloak 26.8.0 or later.

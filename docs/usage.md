@@ -285,11 +285,115 @@ endpoint over **TLS** (OIDC Core 3.1.3.7). Keep that exchange on https:
 
 - **Default:** authn reads discovery from the public `keycloakUrl`, over the public TLS certificate.
   The cluster's pods must reach that public host.
-- **In-cluster:** set `discoveryUrl` to Keycloak's in-cluster **https** Service (a certificate authn
-  trusts, e.g. from krateo-private-ca), and run Keycloak with `hostname-backchannel-dynamic: true` so
-  the discovery document names in-cluster token and userinfo endpoints while the issuer and the
-  browser's authorization endpoint stay public. Never point it at plain http: a forged token could
-  carry any group.
+- **In-cluster:** authn calls Keycloak at its https Service inside the cluster. People still use the public address. See below.
+
+Always give `discoveryUrl` an `https` address. The notes of the release warn about an `http` one.
+
+### In-cluster
+
+authn reads Keycloak's discovery document at the address of Keycloak's Service, and trusts the private certificate authority that signed the
+certificate there. With Keycloak's option `hostname-backchannel-dynamic` the document then names:
+
+| address | asked at the Service | asked through the public host |
+|---|---|---|
+| issuer, sign-in page, sign-out | public | public |
+| token, userinfo, signing keys | in-cluster | public |
+
+So tokens keep the public issuer, and nothing changes for people or for other clients.
+
+It takes three charts. In this example Keycloak is `keycloak` in the namespace `keycloak-system` (its Service is `<keycloak.name>-service`), authn
+and this chart are in `krateo-system`, and the public address is `https://keycloak.example.com`.
+
+**1. krateo-private-ca** (with cert-manager, approver-policy and trust-manager, as its own usage page describes) signs the certificate for Keycloak's two Service names, and publishes the authority's public certificate as a Secret in
+authn's namespace:
+
+```yaml
+issuance:
+  - name: keycloak
+    namespaces:
+      - keycloak-system
+    dnsNames:
+      - keycloak-service.keycloak-system.svc
+      - keycloak-service.keycloak-system.svc.cluster.local
+bundle:
+  secret:
+    enabled: true
+    name: keycloak-ca
+    key: ca.crt
+    namespaces:
+      - krateo-system
+```
+
+`bundle.secret` needs trust-manager to be allowed to write that one Secret, in trust-manager's own values:
+
+```yaml
+secretTargets:
+  enabled: true
+  authorizedSecrets:
+    - keycloak-ca
+```
+
+**2. The keycloak chart** has the certificate issued, serves it on port 8443, and keeps its public `hostname`:
+
+```yaml
+keycloak:
+  hostname: https://keycloak.example.com
+  http:
+    tlsSecretName: keycloak-tls
+    certificate:
+      enabled: true
+      issuerRef:
+        kind: ClusterIssuer
+        name: krateo-private-ca
+  additionalOptions:
+    - name: hostname-backchannel-dynamic
+      value: "true"
+```
+
+Where `keycloak.networkPolicy.https` lists who may connect, authn has to be in the list.
+
+**3. This chart**, once the Secret `keycloak-ca` is in `krateo-system` and Keycloak serves the certificate:
+
+```yaml
+oidcConfig:
+  keycloakUrl: https://keycloak.example.com
+  discoveryUrl: https://keycloak-service.keycloak-system.svc:8443/realms/krateo/.well-known/openid-configuration
+  tlsCA:
+    name: keycloak-ca
+    key: ca.crt
+```
+
+`krateo` in the address is `realm.name`. The same two settings go into the OIDCConfig of every `publicClients[]` entry.
+
+What to know about `tlsCA`:
+
+- It needs authn and authn-crds 0.93.0 or later. Where the installed OIDCConfig kind has no `spec.tlsCA`, the render fails and says so.
+- authn trusts **only** the certificates in that Secret for Keycloak, not the system roots as well. The Secret may hold several certificates.
+- Put each certificate on lines of its own. trust-manager writes the authority's certificate without a line break at its end: add one before you append
+  another certificate. Two certificates joined on one line (`-----END CERTIFICATE----------BEGIN CERTIFICATE-----`) can't be read, neither of them.
+- The Secret must be in this release's namespace, which is authn's own. authn reads it at every sign-in, so a changed authority counts from the next one.
+- Name a Secret that holds the public certificate and nothing else. Never name the authority's own Secret (`krateo-private-ca` in `cert-manager`) or the
+  one Keycloak serves from (`keycloak-tls`): both hold a private key.
+- With an empty `discoveryUrl`, authn calls the public address, and that certificate must then be signed by an authority in the Secret.
+
+| what sign-in answers | meaning |
+|---|---|
+| `OIDCDiscoveryFailed` | Keycloak can't be reached at `discoveryUrl`, or its certificate isn't signed by an authority in the Secret |
+| `OIDCConfigLookupFailed` | the Secret doesn't exist in authn's namespace |
+| `OIDCConfigInvalid` | the key in the Secret holds no certificate authn can read, for example because two are joined on one line |
+
+**When Keycloak's certificate is renewed**, the Keycloak operator replaces the Keycloak pod. With one instance nobody can sign in meanwhile: 22 seconds in
+the one run measured (kind, one instance), and Keycloak served the new certificate 43 seconds after the renewal began. Several instances were not measured.
+Nothing has to be changed in this chart: the authority stays the same.
+
+**Signing out.** The sign-out address stays public. Without `providerSignOut` only the person's browser uses it. With `oidcConfig.providerSignOut`, authn
+calls it too: authn must then reach the public address, and the Secret must also hold the authority that signed the public certificate. Otherwise
+people are signed out of the portal and end on Keycloak's own sign-out page.
+
+**Going back.** Remove `discoveryUrl` and `tlsCA` together, in one change: authn then calls the public address again and trusts the system roots. Only
+then take the certificate away from Keycloak.
+
+`hack/e2e/internal-address.sh` runs this set-up on kind.
 
 ### Step-up
 

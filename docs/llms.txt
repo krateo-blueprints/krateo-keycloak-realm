@@ -9,4 +9,5 @@ docs/examples.md: index of examples
 docs/release.md: how a release ships
 docs/log.md: history
 examples/microsoft-365/README.md: realm with Microsoft 365 token mail
+examples/in-cluster-keycloak/values.yaml: authn calls Keycloak at its in-cluster https Service, with a private certificate authority
 examples/openstack-keystone/values.yaml: the openstack realm with a confidential keystone client
