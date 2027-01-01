@@ -440,6 +440,10 @@ in values.schema.json, which crdgen would turn into a CRD-level constraint on ex
 {{- if hasKey ($v.realm.attributes | default dict) "adminEventsExpiration" -}}
 {{- fail "realm.attributes.adminEventsExpiration is owned by realm.events.expiration (it sets admin-event retention when realm.adminEvents.enabled); remove it from realm.attributes and set realm.events.expiration instead" -}}
 {{- end -}}
+{{- /* An http:// discovery address has no certificate, so an authority to trust for it checks nothing. */ -}}
+{{- if and ($v.oidcConfig.tlsCA | default dict).name (hasPrefix "http://" ($v.oidcConfig.discoveryUrl | default "")) -}}
+{{- fail "oidcConfig.tlsCA is set, but oidcConfig.discoveryUrl starts with http://, where there is no certificate to check. Use Keycloak's https address, or leave oidcConfig.tlsCA.name empty" -}}
+{{- end -}}
 {{- /* oidcConfig.stepUp: authn's OIDCConfig spec.stepUp. values.schema.json holds the CRD's own constraints;
 what a schema cannot say is checked here. acrValues is the one required member. When realm.attributes sets
 acr.loa.map (the realm's acr -> level map), every acr value authn would accept must be a key of it, or
@@ -2462,6 +2466,36 @@ skips). ctx.crd is the result of that lookup; it renders "missing" and the calle
 {{- if and $ver.served (eq $ver.name "v1alpha1") -}}
 {{- $sp := dig "schema" "openAPIV3Schema" "properties" "spec" "properties" (dict) $ver -}}
 {{- if not (hasKey $sp "providerSignOut") -}}
+missing
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* spec.tlsCA of an OIDCConfig, for the portal's and every public client's: they read the same discovery document. Nothing while oidcConfig.tlsCA.name is
+empty. authn reads the Secret in its own namespace only, which is this release's. Args: v, root. */ -}}
+{{- define "kr.oidcTlsCA" -}}
+{{- $ca := .v.oidcConfig.tlsCA | default dict -}}
+{{- if $ca.name -}}
+{{- if include "kr.oidcTlsCAMissing" (dict "crd" (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "oidcconfigs.oidc.authn.krateo.io")) | trim -}}
+{{- fail "oidcConfig.tlsCA is set, but the cluster's OIDCConfig CRD (oidcconfigs.oidc.authn.krateo.io) has no spec.tlsCA, so the API server would drop it and every sign-in would fail. Install authn-crds >= 0.93.0 first, or leave oidcConfig.tlsCA.name empty" -}}
+{{- end -}}
+tlsCA:
+  name: {{ $ca.name | quote }}
+  namespace: {{ .root.Release.Namespace }}
+  key: {{ $ca.key | quote }}
+{{- end -}}
+{{- end -}}
+
+{{- /* Renders "missing" where the cluster's OIDCConfig CRD is readable and does not declare spec.tlsCA (same lookup pattern as providerSignOut; `helm template` has
+no cluster and skips). ctx.crd is the result of that lookup. */ -}}
+{{- define "kr.oidcTlsCAMissing" -}}
+{{- if .crd -}}
+{{- range $ver := .crd.spec.versions -}}
+{{- if and $ver.served (eq $ver.name "v1alpha1") -}}
+{{- $sp := dig "schema" "openAPIV3Schema" "properties" "spec" "properties" (dict) $ver -}}
+{{- if not (hasKey $sp "tlsCA") -}}
 missing
 {{- end -}}
 {{- end -}}

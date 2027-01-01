@@ -1,0 +1,11 @@
+# authn calls Keycloak at its https Service inside the cluster; people use the public address. The Secret keycloak-ca holds the public
+# certificate of the private authority, in this release's namespace. The other two charts' values: docs/usage.md, "In-cluster".
+parentClient:
+  redirectUris:
+    - https://portal.example.com/auth?kind=oidc
+oidcConfig:
+  keycloakUrl: https://keycloak.example.com
+  discoveryUrl: https://keycloak-service.keycloak-system.svc:8443/realms/krateo/.well-known/openid-configuration
+  tlsCA:
+    name: keycloak-ca
+    key: ca.crt

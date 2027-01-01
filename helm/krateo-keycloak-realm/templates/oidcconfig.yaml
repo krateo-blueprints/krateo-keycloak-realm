@@ -17,6 +17,9 @@ metadata:
 spec:
   issuer: {{ $issuer | quote }}
   discoveryURL: {{ $o.discoveryUrl | default (printf "%s/.well-known/openid-configuration" $issuer) | quote }}
+  {{- with include "kr.oidcTlsCA" (dict "v" $v "root" .) }}
+  {{- . | nindent 2 }}
+  {{- end }}
   clientID: {{ $v.parentClient.clientId | quote }}
   redirectURI: {{ first $v.parentClient.redirectUris | quote }}
   {{- with $o.additionalScopes }}

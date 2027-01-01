@@ -1,0 +1,194 @@
+suite: oidcConfig.tlsCA
+templates:
+  - templates/oidcconfig.yaml
+  - templates/publicclientsoidc.yaml
+release:
+  name: realm
+  namespace: krateo-system
+capabilities:
+  apiVersions:
+    - oidc.authn.krateo.io/v1alpha1/OIDCConfig
+set:
+  parentClient.redirectUris:
+    - https://cmp.example.com/auth?kind=oidc
+  oidcConfig.keycloakUrl: https://keycloak.example.com
+  oidcConfig.discoveryUrl: https://keycloak-service.keycloak-system.svc:8443/realms/krateo/.well-known/openid-configuration
+  publicClients:
+    - clientId: example-cli
+      redirectUris:
+        - http://127.0.0.1:8250/callback
+      oidcConfig:
+        enabled: true
+        name: example-cli
+        redirectURI: http://127.0.0.1:8250/callback
+tests:
+  - it: renders nothing by default
+    asserts:
+      - notExists:
+          path: spec.tlsCA
+
+  - it: names the Secret in the release namespace, in every OIDCConfig
+    set:
+      oidcConfig.tlsCA.name: keycloak-ca
+    asserts:
+      - equal:
+          path: spec.tlsCA
+          value:
+            name: keycloak-ca
+            namespace: krateo-system
+            key: ca.crt
+      - equal:
+          path: spec.issuer
+          value: https://keycloak.example.com/realms/krateo
+
+  - it: takes another key
+    set:
+      oidcConfig.tlsCA:
+        name: keycloak-ca
+        key: authority.pem
+    asserts:
+      - equal:
+          path: spec.tlsCA.key
+          value: authority.pem
+
+  - it: accepts an authority for the public address
+    set:
+      oidcConfig.discoveryUrl: ""
+      oidcConfig.tlsCA.name: keycloak-ca
+    asserts:
+      - equal:
+          path: spec.tlsCA.name
+          value: keycloak-ca
+      - equal:
+          path: spec.discoveryURL
+          value: https://keycloak.example.com/realms/krateo/.well-known/openid-configuration
+
+  - it: refuses a name that is no Secret name
+    set:
+      oidcConfig.tlsCA.name: Keycloak_CA
+    asserts:
+      - failedTemplate:
+          errorPattern: oidcConfig/tlsCA/name
+
+  - it: refuses an undeclared key
+    set:
+      oidcConfig.tlsCA.namespace: elsewhere
+    asserts:
+      - failedTemplate:
+          errorPattern: additional properties 'namespace' not allowed
+---
+suite: what stops the render of oidcConfig.tlsCA, in a cluster whose OIDCConfig has no such field
+templates:
+  - templates/oidcconfig.yaml
+release:
+  name: realm
+  namespace: krateo-system
+capabilities:
+  apiVersions:
+    - oidc.authn.krateo.io/v1alpha1/OIDCConfig
+kubernetesProvider:
+  scheme:
+    apiextensions.k8s.io/v1/CustomResourceDefinition:
+      gvr:
+        group: apiextensions.k8s.io
+        version: v1
+        resource: customresourcedefinitions
+      namespaced: false
+  objects:
+    - apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: oidcconfigs.oidc.authn.krateo.io
+      spec:
+        versions:
+          - name: v1alpha1
+            served: true
+            schema:
+              openAPIV3Schema:
+                properties:
+                  spec:
+                    properties:
+                      issuer:
+                        type: string
+set:
+  parentClient.redirectUris:
+    - https://cmp.example.com/auth?kind=oidc
+  oidcConfig.keycloakUrl: https://keycloak.example.com
+tests:
+  - it: refuses it, naming the release that has it
+    set:
+      oidcConfig.tlsCA.name: keycloak-ca
+    asserts:
+      - failedTemplate:
+          errorPattern: has no spec.tlsCA.*Install authn-crds >= 0.93.0 first
+
+  - it: refuses an authority for an http address
+    set:
+      oidcConfig.discoveryUrl: http://keycloak-service.keycloak-system.svc:8080/realms/krateo/.well-known/openid-configuration
+      oidcConfig.tlsCA.name: keycloak-ca
+    asserts:
+      - failedTemplate:
+          errorPattern: oidcConfig.tlsCA is set, but oidcConfig.discoveryUrl starts with http://
+
+  - it: renders without it
+    asserts:
+      - equal:
+          path: metadata.name
+          value: keycloak
+---
+suite: the notes on how authn reaches Keycloak
+templates:
+  - templates/NOTES.txt
+release:
+  name: realm
+  namespace: krateo-system
+set:
+  parentClient.redirectUris:
+    - https://cmp.example.com/auth?kind=oidc
+  oidcConfig.keycloakUrl: https://keycloak.example.com
+tests:
+  - it: says nothing by default
+    asserts:
+      - equalRaw:
+          value: ""
+
+  - it: warns about an http address
+    set:
+      oidcConfig.discoveryUrl: http://keycloak-service.keycloak-system.svc:8080/realms/krateo/.well-known/openid-configuration
+    asserts:
+      - matchRegexRaw:
+          pattern: "^WARNING: oidcConfig.discoveryUrl is an http:// address"
+
+  - it: names the authority, and nothing else with an in-cluster address
+    set:
+      oidcConfig.discoveryUrl: https://keycloak-service.keycloak-system.svc:8443/realms/krateo/.well-known/openid-configuration
+      oidcConfig.tlsCA.name: keycloak-ca
+    asserts:
+      - equalRaw:
+          value: |
+            For Keycloak, authn trusts only the certificates in Secret krateo-system/keycloak-ca, key ca.crt.
+
+  - it: says what the public address then needs
+    set:
+      oidcConfig.tlsCA.name: keycloak-ca
+    asserts:
+      - matchRegexRaw:
+          pattern: oidcConfig.discoveryUrl is empty, so authn calls Keycloak's public address
+
+  - it: says what the sign-out needs, also for a public client's
+    set:
+      oidcConfig.discoveryUrl: https://keycloak-service.keycloak-system.svc:8443/realms/krateo/.well-known/openid-configuration
+      oidcConfig.tlsCA.name: keycloak-ca
+      publicClients:
+        - clientId: example-cli
+          redirectUris:
+            - http://127.0.0.1:8250/callback
+          oidcConfig:
+            enabled: true
+            name: example-cli
+            redirectURI: http://127.0.0.1:8250/callback
+            providerSignOut:
+              sessions: Current
+    asserts:
+      - matchRegexRaw:
+          pattern: providerSignOut calls the sign-out address of Keycloak's discovery document, which is the public one

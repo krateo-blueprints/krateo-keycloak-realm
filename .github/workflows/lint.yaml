@@ -99,6 +99,8 @@ jobs:
           # clients[].stepUp (opt-in): unset renders what it did before; set renders the level attribute, the device and CIBA switches and one flow binding; every refusal fires.
           python3 hack/check-client-step-up.py
           python3 hack/check-provider-sign-out.py
+          # oidcConfig.tlsCA (opt-in): unset renders what the merge base renders; set adds spec.tlsCA to every OIDCConfig and nothing else; every refusal fires; planted faults are found
+          python3 hack/check-tls-ca.py
           # users[].deactivated (opt-in): false renders the same as absent (a difference from origin/main is shown as a notice); a deactivated user renders an unchanged KeycloakUser, no GroupMembership and
           # one UserLifecycle derived from identityLifecycle, valid against identity-lifecycle's CRD; every refusal fires.
           python3 hack/check-user-deactivated.py
@@ -203,5 +205,6 @@ jobs:
           helm lint helm/krateo-keycloak-realm --set 'parentClient.redirectUris[0]=https://cmp.example.com/auth?kind=oidc'
           helm template release helm/krateo-keycloak-realm -f examples/microsoft-365/values.yaml > /dev/null
           helm template release helm/krateo-keycloak-realm -f examples/openstack-keystone/values.yaml > /dev/null
+          helm template release helm/krateo-keycloak-realm -f examples/in-cluster-keycloak/values.yaml > /dev/null
           helm template release helm/krateo-keycloak-realm --set 'parentClient.redirectUris[0]=https://x/auth' --set global.injected=true > /dev/null
           echo "renders with the example values and with an injected global"

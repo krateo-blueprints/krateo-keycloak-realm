@@ -1606,6 +1606,26 @@
           "maxLength": 2048,
           "pattern": "^(https?://[^\\x00-\\x20\\x7f]+)?$"
         },
+        "tlsCA": {
+          "type": "object",
+          "description": "authn OIDCConfig spec.tlsCA (authn-crds 0.93.0 or later): the certificate authority authn trusts for Keycloak, instead of the system roots. Empty name: nothing is rendered.",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$",
+              "description": "A Secret in the release namespace with the authority's public certificate."
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 253,
+              "pattern": "^[-._a-zA-Z0-9]+$",
+              "description": "The key in it that holds the certificate (PEM)."
+            }
+          }
+        },
         "allowedGroups": {
           "type": "array",
           "items": {

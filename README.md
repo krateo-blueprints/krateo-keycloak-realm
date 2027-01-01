@@ -86,6 +86,12 @@ To take it off again, first set `stepUp: {acr: ""}` and apply: the minimum is re
 
 `oidcConfig.providerSignOut: {sessions: Current}` (off by default, also under `publicClients[].oidcConfig`) passes authn's `spec.providerSignOut` to the OIDCConfig: signing out of the portal ends the person's session at the provider as well. It needs authn-crds >= 0.94.0; where the installed CRD lacks the field the render fails, naming the key.
 
+## Keycloak's in-cluster address for authn
+
+`oidcConfig.discoveryUrl` can point authn at Keycloak's https Service inside the cluster, and `oidcConfig.tlsCA: {name, key}` (off by default) names the Secret with the
+certificate authority it then trusts (authn's `spec.tlsCA`, authn-crds >= 0.93.0). People, the issuer and the sign-in page stay on the public address. The complete
+set-up with the keycloak chart and krateo-private-ca: [docs/usage.md](docs/usage.md#in-cluster).
+
 ## Public clients for native and command-line apps
 
 `publicClients[]` (off by default, empty list) renders additional **public** OIDC clients that sign users in exactly like the portal client: no

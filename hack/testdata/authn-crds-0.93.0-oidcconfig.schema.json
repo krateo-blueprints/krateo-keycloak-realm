@@ -1,0 +1,277 @@
+{
+  "description": "OIDCConfig is a AuthN Service OIDC configuration.",
+  "properties": {
+    "apiVersion": {
+      "description": "APIVersion defines the versioned schema of this representation of an object.\nServers should convert recognized schemas to the latest internal value, and\nmay reject unrecognized values.\nMore info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources",
+      "type": "string"
+    },
+    "kind": {
+      "description": "Kind is a string value representing the REST resource this object represents.\nServers may infer this from the endpoint the client submits requests to.\nCannot be updated.\nIn CamelCase.\nMore info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds",
+      "type": "string"
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "spec": {
+      "properties": {
+        "additionalScopes": {
+          "type": "string"
+        },
+        "allowedGroups": {
+          "description": "AllowedGroups restricts who may log in with this provider: a user is\nadmitted only if their groups (from the ID token, or the RESTAction)\ninclude at least one of these. Anyone else is refused with 403\nGroupNotAllowed, and no credential is issued. Empty or omitted: every\nuser the provider authenticates is admitted, and RBAC alone decides\nwhat they may do.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "authorizationURL": {
+          "type": "string"
+        },
+        "clientID": {
+          "type": "string"
+        },
+        "clientSecret": {
+          "description": "ClientSecret is the client's secret at the provider. Omit it for a\npublic client: authn then sends no client_secret. Every login, public\nor confidential, must carry a PKCE verifier (400 MissingCodeVerifier\notherwise). When set, the Secret and its key must exist.",
+          "properties": {
+            "key": {
+              "description": "The key to select.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Name of the referenced object.",
+              "type": "string"
+            },
+            "namespace": {
+              "description": "Namespace of the referenced object.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "key",
+            "name",
+            "namespace"
+          ],
+          "type": "object"
+        },
+        "discoveryURL": {
+          "type": "string"
+        },
+        "endSessionURL": {
+          "description": "EndSessionURL is the provider's end_session_endpoint, which the portal\nuses for RP-initiated logout (OpenID Connect RP-Initiated Logout 1.0).\nWhen set it wins over the discovery document's; when unset and\ndiscoveryURL is set, the discovered one is used. With neither,\nGET /strategies omits endSessionURL.",
+          "type": "string"
+        },
+        "graphics": {
+          "description": "An object that contains the description of the frontend elements of this login method",
+          "properties": {
+            "backgroundColor": {
+              "description": "Background color of the login button",
+              "type": "string"
+            },
+            "displayName": {
+              "description": "Text on the login button",
+              "type": "string"
+            },
+            "displayNameKey": {
+              "description": "A key the portal resolves from its message catalog for the button text, so the label can be localized. displayName is the literal fallback. authn doesn't interpret it.",
+              "type": "string"
+            },
+            "icon": {
+              "description": "Icon of the login button",
+              "type": "string"
+            },
+            "textColor": {
+              "description": "Text color of the login button",
+              "type": "string"
+            }
+          },
+          "required": [
+            "backgroundColor",
+            "displayName",
+            "icon",
+            "textColor"
+          ],
+          "type": "object"
+        },
+        "issuer": {
+          "description": "Issuer is the expected `iss` of the ID token. Required when\ndiscoveryURL is not set; otherwise it is read from the discovery\ndocument, and if set here it must equal the discovered one.\nAn OIDCConfig with neither refuses logins.",
+          "type": "string"
+        },
+        "listed": {
+          "default": true,
+          "description": "Listed is whether GET /strategies advertises this OIDCConfig. false\nleaves it out, including its step-up advertisement; /oidc/login and\n/oidc/stepup still serve it by name, with allowedGroups, stepUp, the\nRESTAction and the audit record applying as ever. Unset reads as true.\nThis is not a security control: an unlisted config is only not\nadvertised, and a client that knows its name can still use it.",
+          "type": "boolean"
+        },
+        "onlyAllowedGroups": {
+          "default": false,
+          "description": "OnlyAllowedGroups issues only the admitted groups: true gives the\nidentity those of the person's groups that are in allowedGroups,\ncompared exactly, and no others. The filter runs on the person's final\ngroups (after the RESTAction) before every other check, so a group that\nis not issued is not judged. It needs at least one allowedGroups entry.\nfalse or omitted: the identity keeps every group the provider sent.",
+          "type": "boolean"
+        },
+        "redirectURI": {
+          "type": "string"
+        },
+        "restActionRef": {
+          "description": "An ObjectRef is a reference to an object with a known type in an arbitrary namespace.",
+          "properties": {
+            "name": {
+              "description": "Name of the referenced object.",
+              "type": "string"
+            },
+            "namespace": {
+              "description": "Namespace of the referenced object.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "namespace"
+          ],
+          "type": "object"
+        },
+        "secondFactor": {
+          "description": "SecondFactor says how authn reads from the provider's validated token\nwhether the person gave a second factor (authn#255): which claim, and\nwhich of its values stand for which method. Without it this OIDCConfig\nproves nothing, and a person in a group of the chart's\nsecondFactor.requiredGroups is refused 403 SignInMethodNotAllowed here.\nWith it, step-up (POST /oidc/stepup) also requires a value that proves a\nsecond factor, for everybody.",
+          "properties": {
+            "claim": {
+              "default": "amr",
+              "description": "Claim is the token claim that lists the methods the person gave in\ntheir session, a list of strings (RFC 8176's amr). It is read from the\nvalidated ID token, and on POST /delegate from the validated access\ntoken. Default amr.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "methods": {
+              "description": "Methods say what each value the provider sends stands for (1 to 16\nentries). A value the list doesn't name is ignored and never recorded.\nOnly otp, security_key and external_second_factor prove a second factor,\nand at least one entry must be one of them.",
+              "items": {
+                "description": "OIDCSecondFactorMethod is one value of the claim and the method it stands\nfor.",
+                "properties": {
+                  "method": {
+                    "description": "Method is the method the value stands for: password, otp (a one-time\ncode), security_key (any WebAuthn key, a synchronised one too),\nexternal_idp (signed in through a brokered provider; says nothing about a\nfactor) or external_second_factor (that provider confirmed one).",
+                    "enum": [
+                      "password",
+                      "otp",
+                      "security_key",
+                      "external_idp",
+                      "external_second_factor"
+                    ],
+                    "type": "string"
+                  },
+                  "value": {
+                    "description": "Value is what the provider sends in the claim: 1 to 256 characters (a\nprovider may send a URN), no whitespace, unique in the list.",
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "pattern": "^\\S+$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "method",
+                  "value"
+                ],
+                "type": "object"
+              },
+              "maxItems": 16,
+              "minItems": 1,
+              "type": "array",
+              "x-kubernetes-list-map-keys": [
+                "value"
+              ],
+              "x-kubernetes-list-type": "map"
+            },
+            "stepUp": {
+              "default": "Require",
+              "description": "StepUp says what a step-up (POST /oidc/stepup) whose token proves no\nsecond factor gets. Require (the default): it is refused 403\nSecondFactorRequired. Record: it is granted as without this block, and\nauthn's log and the audit record say which methods the provider sent: to\nsee on a running installation that the provider sends the values before\nanybody depends on them. The groups of the chart's\nsecondFactor.requiredGroups need the proof either way.",
+              "enum": [
+                "Require",
+                "Record"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "methods"
+          ],
+          "type": "object",
+          "x-kubernetes-validations": [
+            {
+              "message": "at least one method must be otp, security_key or external_second_factor: a block that can never prove a second factor refuses everybody",
+              "rule": "self.methods.exists(m, m.method in ['otp', 'security_key', 'external_second_factor'])"
+            }
+          ]
+        },
+        "stepUp": {
+          "description": "StepUp enables POST /oidc/stepup for this provider: a login that proves\na higher assurance level (acr) gets a short-lived credential carrying\nthe group krateo:loa:2. Without it, step-up is refused.",
+          "properties": {
+            "acrValues": {
+              "description": "AcrValues are the ID token `acr` values that prove level of assurance\n2. A step-up whose acr is not listed is refused. Each value is\nnon-empty and has no whitespace: acr_values is space-separated.",
+              "items": {
+                "pattern": "^\\S+$",
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "maxAge": {
+              "description": "MaxAge is how long ago the user may have authenticated (`auth_time`)\nfor a step-up to be granted. A long-lived SSO session at that level\nis not enough on its own. Default 5m.",
+              "type": "string"
+            },
+            "sendMaxAge": {
+              "default": true,
+              "description": "SendMaxAge is whether the step-up authorization request (and the\n/strategies extension stepUpMaxAge) carries max_age=maxAge, which makes\nthe IdP re-authenticate fully when the last sign-in is older. false only\nstops asking the IdP to re-authenticate: authn still refuses an ID token\nwhose auth_time is older than maxAge (or absent) as StaleAuthentication.\nSo with false the IdP must refresh auth_time on the step-up (e.g.\nKeycloak's step-up factor), or step-ups older than maxAge after sign-in\nare refused StaleAuthentication. Unset reads as true.",
+              "type": "boolean"
+            },
+            "ttl": {
+              "description": "TTL is the requested lifetime of the step-up credential. It is never\nrenewed. Default 15m. The Kubernetes CSR API's minimum is 10m, and a\nshorter TTL is refused.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "acrValues"
+          ],
+          "type": "object"
+        },
+        "tlsCA": {
+          "description": "TLSCA names a Secret key holding the PEM certificate(s) of the CA that\nsigns the provider's certificate, trusted instead of the system roots for\nevery call authn makes to the provider: discovery, token, UserInfo and\nsigning keys. Set it for a provider with a private CA; omitted, the\nsystem roots verify it.",
+          "properties": {
+            "key": {
+              "description": "The key to select.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Name of the referenced object.",
+              "type": "string"
+            },
+            "namespace": {
+              "description": "Namespace of the referenced object.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "key",
+            "name",
+            "namespace"
+          ],
+          "type": "object"
+        },
+        "tokenURL": {
+          "type": "string"
+        },
+        "userInfoURL": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "clientID",
+        "redirectURI"
+      ],
+      "type": "object",
+      "x-kubernetes-validations": [
+        {
+          "message": "onlyAllowedGroups needs at least one allowedGroups entry",
+          "rule": "(has(self.allowedGroups) && self.allowedGroups.size() > 0) || !(has(self.onlyAllowedGroups) && self.onlyAllowedGroups)"
+        }
+      ]
+    }
+  },
+  "required": [
+    "spec"
+  ],
+  "type": "object"
+}

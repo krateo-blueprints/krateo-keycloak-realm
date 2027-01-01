@@ -1,0 +1,23 @@
+{{- $v := include "kr.values" . | fromYaml -}}
+{{- $o := $v.oidcConfig -}}
+{{- $ca := $o.tlsCA | default dict -}}
+{{- $signOut := $o.providerSignOut -}}
+{{- range $v.publicClients -}}
+{{- $signOut = or $signOut (.oidcConfig | default dict).providerSignOut -}}
+{{- end -}}
+{{- if hasPrefix "http://" ($o.discoveryUrl | default "") -}}
+WARNING: oidcConfig.discoveryUrl is an http:// address. authn relies on TLS when it reads tokens from
+Keycloak. Use an https:// address: docs/usage.md, "In-cluster".
+{{ end -}}
+{{- if $ca.name -}}
+For Keycloak, authn trusts only the certificates in Secret {{ .Release.Namespace }}/{{ $ca.name }}, key {{ $ca.key }}.
+{{- if not $o.discoveryUrl }}
+oidcConfig.discoveryUrl is empty, so authn calls Keycloak's public address: that certificate must be
+signed by one of them too, or every sign-in fails (OIDCDiscoveryFailed).
+{{- end }}
+{{- if $signOut }}
+providerSignOut calls the sign-out address of Keycloak's discovery document, which is the public one:
+authn must reach it, and the Secret must also hold the authority that signed its certificate.
+Otherwise people end on Keycloak's own sign-out page.
+{{- end }}
+{{ end -}}

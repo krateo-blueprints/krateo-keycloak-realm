@@ -713,7 +713,7 @@ clients: []
 #     listed          default false: GET /strategies leaves it out (it is not a portal sign-in button); /oidc/login and /oidc/stepup still serve
 #                     it by name. true advertises it, with graphics {displayName (default: the client's name), icon (default key),
 #                     backgroundColor, textColor}.
-#   issuer and discoveryURL are the portal OIDCConfig's (derived from oidcConfig), clientID is the entry's clientId, and there is no clientSecret.
+#   issuer, discoveryURL and tlsCA are the portal OIDCConfig's (derived from oidcConfig), clientID is the entry's clientId, and there is no clientSecret.
 # Example:
 #   publicClients:
 #     - clientId: example-cli
@@ -909,7 +909,18 @@ oidcConfig:
   # Point it at Keycloak's in-cluster https Service when authn cannot reach the public URL; with
   # Keycloak's hostname-backchannel-dynamic option the document then names in-cluster token and
   # userinfo endpoints while the issuer and the browser's authorization endpoint stay public.
+  # Use an https address: authn relies on TLS when it reads tokens (docs/usage.md, "In-cluster").
   discoveryUrl: ""
+  # The certificate authority authn trusts for Keycloak (authn's OIDCConfig spec.tlsCA, authn and authn-crds >= 0.93.0), for a
+  # discoveryUrl whose certificate a private authority signed. Off while name is empty: authn then trusts the system roots.
+  #   name  a Secret in this release's namespace, which is authn's own (authn reads no other)
+  #   key   the key in it with the authority's PUBLIC certificate, PEM (several certificates are allowed)
+  # When set, ONLY these certificates are trusted, for every call authn makes to Keycloak, and never the system roots as well.
+  # Never name a Secret that also holds a private key, such as the authority's own or the one Keycloak serves from.
+  # It goes into the OIDCConfigs of publicClients[] too. To go back, remove discoveryUrl and tlsCA together.
+  tlsCA:
+    name: ""
+    key: ca.crt
   # Groups admitted at sign-in; a user in none of them is refused. Empty = every name in `groups`.
   # tenants is deliberately not admitted by default: a tenants-only user has no RBAC unless tenant
   # onboarding is installed, so add it here where onboarding exists.

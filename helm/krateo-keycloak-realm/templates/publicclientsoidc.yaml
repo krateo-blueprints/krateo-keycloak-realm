@@ -13,7 +13,7 @@
 {{- $scopes := ternary $p.additionalScopes $o.additionalScopes (hasKey $p "additionalScopes") }}
 {{- $listed := eq (toString $p.listed) "true" }}
 ---
-# authn's sign-in strategy for the public client {{ $c.clientId | quote }}: issuer and discoveryURL are the portal OIDCConfig's (derived from the same
+# authn's sign-in strategy for the public client {{ $c.clientId | quote }}: issuer, discoveryURL and tlsCA are the portal OIDCConfig's (derived from the same
 # top-level oidcConfig), clientID is the client's, no secret (authn then requires the caller's PKCE verifier), allowedGroups default to the portal's.
 # listed false (the default) keeps it out of GET /strategies (and so off the portal's sign-in buttons); /oidc/login and /oidc/stepup still serve it by name.
 apiVersion: oidc.authn.krateo.io/v1alpha1
@@ -26,6 +26,9 @@ metadata:
 spec:
   issuer: {{ $issuer | quote }}
   discoveryURL: {{ $o.discoveryUrl | default (printf "%s/.well-known/openid-configuration" $issuer) | quote }}
+  {{- with include "kr.oidcTlsCA" (dict "v" $v "root" $) }}
+  {{- . | nindent 2 }}
+  {{- end }}
   clientID: {{ $c.clientId | quote }}
   redirectURI: {{ $p.redirectURI | quote }}
   {{- with $scopes }}
