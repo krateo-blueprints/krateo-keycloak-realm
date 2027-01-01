@@ -49,6 +49,13 @@ cleanup() {
 trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 waitfor() { local t=$1; shift; for _ in $(seq 1 "$t"); do "$@" >/dev/null 2>&1 && return 0; sleep 5; done; return 1; }
 must() { local what=$1; shift; "$@" > $WK/step.log 2>&1 && pass "$what" || { fail "$what"; tail -20 $WK/step.log; exit 1; }; }
+# answers WEBHOOK : waits until the admission webhook refuses the object on stdin, which its kind's schema accepts. helm --wait ends when the pod is ready; the API server may
+# not reach its Service yet, or not trust its certificate. Only a refusal by the webhook counts: a dry run that passes may not have asked it.
+answers() {
+  cat > $WK/asked.yaml
+  refused() { kc apply --dry-run=server --request-timeout=15s -f $WK/asked.yaml > $WK/answer.log 2>&1; grep -qF "admission webhook \"$1\" denied the request" $WK/answer.log; }
+  waitfor 24 refused "$1" && pass "the webhook $1 answers" || { fail "the webhook $1 gave no answer in 24 tries; the last one said:"; cat $WK/answer.log; exit 1; }
+}
 py() { kc -n $CNS exec client -- python3 -I -u /e2e/internal-address.py "$@" < /dev/null; }
 rows() { local o; o=$(py "$@" 2>&1); echo "$o"; local n; n=$(grep -c '^FAIL' <<<"$o"); FAILS=$((FAILS+n)); grep -q '^\(PASS\|FAIL\)' <<<"$o" || fail "no verdict from: $*"; }
 
@@ -74,8 +81,32 @@ step "cert-manager $CMV (no automatic approval), approver-policy $APV, trust-man
 for n in $NS $KNS $CNS; do kc create ns $n > /dev/null; done
 must "cert-manager" hm install cert-manager ./cert-manager-$CMV.tgz -n cert-manager --create-namespace --set crds.enabled=true --set disableAutoApproval=true --wait --timeout 8m
 must "approver-policy" hm install approver-policy ./cert-manager-approver-policy-$APV.tgz -n cert-manager --wait --timeout 8m
+# trust-manager's chart brings a CertificateRequestPolicy. This one selects nothing, which the webhook refuses.
+answers policy.cert-manager.io <<YAML
+apiVersion: policy.cert-manager.io/v1alpha1
+kind: CertificateRequestPolicy
+metadata:
+  name: webhook-answers
+spec:
+  selector: {}
+YAML
 must "trust-manager, allowed to write Secrets named $CA" hm install trust-manager ./trust-manager-$TMV.tgz -n cert-manager --set app.trust.namespace=cert-manager \
   --set app.webhook.tls.approverPolicy.enabled=true --set secretTargets.enabled=true --set "secretTargets.authorizedSecrets={$CA}" --wait --timeout 8m
+# krateo-private-ca brings Bundles. This one has its own target as its source, which the webhook refuses.
+answers trust.cert-manager.io <<YAML
+apiVersion: trust.cert-manager.io/v1alpha1
+kind: Bundle
+metadata:
+  name: webhook-answers
+spec:
+  sources:
+    - configMap:
+        name: webhook-answers
+        key: ca.crt
+  target:
+    configMap:
+      key: ca.crt
+YAML
 cat > $WK/private-ca.yaml <<YAML
 issuance:
   - name: keycloak
