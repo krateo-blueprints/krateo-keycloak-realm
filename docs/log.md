@@ -9,6 +9,10 @@ timestamp: 2026-11-11T00:00:00Z
 
 # Log
 
+## 2026-12-31 — 0.36.0: `peopleClient`
+
+`peopleClient` (off by default): a client that reads people, identity providers and clients. Confidential, service account only, with exactly `view-users`, `view-identity-providers` and `view-clients` of `realm-management` and the default scope `kc-admin-api`. It only reads: a role can be left out, any other role or another `roleClientId` is refused. With it off the render is unchanged. It needs Keycloak 26.8.0 or later.
+
 ## 2026-12-31 — 0.35.0: `realm.privacyNotice`
 
 `realm.privacyNotice` (`enabled`, `defaultLanguage`, `urls`; unset by default): an installation can show a link to its privacy notice on the sign-in pages, one https address per language. It renders the realm attribute `krateoPrivacyNotice`, which the login theme `krateo` reads from version 0.4.0 on; an older theme shows no link. `enabled: false` takes the link away again. Unset renders what it did before. **tests**: `hack/check-privacy-notice.py`.

@@ -825,6 +825,28 @@ eventsReaderClient:
   # deletionPolicy, orphan or delete. To remove the client in Keycloak as well, set delete while it is still on, then switch it off.
   deletionPolicy: ""
 
+# A client that reads people, identity providers and clients: confidential, service account only, built exactly like identityLifecycle's (the
+# same template). Its owner calls Keycloak's admin API with client_credentials and the Secret below, which it mounts. Its service account holds
+# EXACTLY `roles` of `roleClientId`. This client only reads: a role can be left out, any other role or another `roleClientId` is refused. It needs Keycloak 26.8.0 or later.
+# Needs keycloak-config-kog >= 0.8.0 (and >= 0.26.0 for extraDefaultClientScopes).
+peopleClient:
+  enabled: false
+  clientId: identity-lifecycle-people
+  secret:
+    name: identity-lifecycle-people-idp
+    key: clientSecret
+  roleClientId: realm-management
+  roles:
+    - view-users
+    - view-identity-providers
+    - view-clients
+  # As identityLifecycle.extraDefaultClientScopes: Keycloak >= 26.8.2 answers 401 on the Admin REST API to a token without kc-admin-api.
+  extraDefaultClientScopes:
+    - kc-admin-api
+  # The deletion policy of this client's objects (the client, its role mapping, its default scopes) alone: "" (default) = the chart's
+  # deletionPolicy, orphan or delete. To remove the client in Keycloak as well, set delete while it is still on, then switch it off.
+  deletionPolicy: ""
+
 # The client IDEs (Claude Code, Cursor) sign in with to reach the platform's MCP endpoint: public,
 # authorization code + PKCE S256 only, loopback redirects on any port (the IDE picks it). Its access
 # token carries preferred_username, the same `groups` claim as the portal client, and `audience` in

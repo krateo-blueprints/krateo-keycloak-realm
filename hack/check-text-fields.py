@@ -50,6 +50,8 @@ VALUES = {
                           "roles": ["manage-users"], "extraDefaultClientScopes": ["extrascope"]},
     "groupsClient": {"enabled": True, "clientId": "groupsvc", "secret": {"name": "gcsecret", "key": "gckey"}},
     "eventsReaderClient": {"enabled": True, "clientId": "eventsvc", "secret": {"name": "ecsecret", "key": "eckey"}},
+    "peopleClient": {"enabled": True, "clientId": "peoplesvc", "secret": {"name": "pcsecret", "key": "pckey"}, "extraDefaultClientScopes": ["peoplescope"],
+                     "roleClientId": "realm-management", "roles": ["view-users"]},
     "ideClient": {"enabled": True, "clientId": "ideclient", "name": "Idename", "redirectUris": ["http://localhost:*"]},
     "hermesClient": {"enabled": True, "clientId": "hermesclient", "name": "Hermesname"},
     "emailActionsClient": {"clientId": "emailclient", "name": "Emailname", "redirectUris": ["https://mail.example.com/login"]},
@@ -148,7 +150,7 @@ try:
     base = objects(out)
     all_leaves = list(leaves(VALUES))
     # not a text of its own: the realm name (ids are hashed from it), an enumeration, a pattern the chart computes with, or a value a check of the chart must be able to read
-    FIXED = re.compile(r"(^realm\.name$|\.permissions\.|\.type$|authType$|providerId$|acr\.loa\.map|stepUp\.|roles\[|deletionPolicy|publicClients\[0\]\.(redirectUris|oidcConfig\.redirectURI)|emailVerified|identityProviders\[0\]\.alias|allowedGroups|mappers\[0\]\.group|users\[\d\]\.(groups|username)|parentClient\.redirectUris)")
+    FIXED = re.compile(r"(^realm\.name$|\.permissions\.|\.type$|authType$|providerId$|acr\.loa\.map|stepUp\.|roles\[|peopleClient\.roleClientId|deletionPolicy|publicClients\[0\]\.(redirectUris|oidcConfig\.redirectURI)|emailVerified|identityProviders\[0\]\.alias|allowedGroups|mappers\[0\]\.group|users\[\d\]\.(groups|username)|parentClient\.redirectUris)")
     fields = [(p, v) for p, v in all_leaves if not FIXED.search(p)]
 
     # inside: all fields in one render; only when that is not clean, one render for each field, to name it
@@ -185,7 +187,7 @@ try:
 
     PLACES = ["realm.displayName", "realm.events.listeners[0]", "groups[0].attributes.gkey[0]", "groups[0].name", "users[0].groups[0]", "parentClient.redirectUris[0]", "clients[0].redirectUris[0]",
               "identityLifecycle.roles[0]", "oidcConfig.allowedGroups[0]", "oidcConfig.stepUp.acrValues[0]", "identityProviders[0].config.cfgkey", "userProfile.attributes[0].permissions.edit[0]", "users[0].lifecycle", "agentRegistration.trustedClientHosts[0]",
-              "groupsClosedToIdentityProviders[0]"]
+              "groupsClosedToIdentityProviders[0]", "peopleClient.roles[0]", "peopleClient.roleClientId", "peopleClient.extraDefaultClientScopes[0]"]
     known = dict(all_leaves)
     jobs = [(p, known[p], "\x7f") for p in PLACES] + [("realm.displayName", "disp", c) for c in ("\x80", "\u0085", "\ufffe")]
     with ThreadPoolExecutor(4) as ex:
@@ -207,10 +209,10 @@ try:
     CHECKED = [p for p, _ in fields if re.search(r"(clientId|roleClientId|[uU]rl|URL|redirectUris\[0\]|redirectURI|webOrigins\[0\]|postLogoutRedirectUris|configuration\.name|tokenSecret\.(name|key)|"
                                                  r"[sS]ecret\.(name|key)|(user|clientSecret)Key|secretStoreRef\.name|lifecycle|trustedClientHosts\[0\])$", p) and "externalSecret.clientSecret" not in p]
     vals = {**VALUES, "resourceGroup": "keycloak.example.org\x01"}
-    for p in CHECKED + ["parentClient.redirectUris[0]"]:
+    for p in CHECKED + ["parentClient.redirectUris[0]", "peopleClient.roleClientId"]:
         vals = put(vals, p, known[p] + "\x01")
     rc, _, err = render(vals, schema=True)
-    for p in CHECKED + ["parentClient.redirectUris[0]", "resourceGroup"]:
+    for p in CHECKED + ["parentClient.redirectUris[0]", "peopleClient.roleClientId", "resourceGroup"]:
         pointer = "/" + re.sub(r"\[(\d+)\]", r"/\1", p).replace(".", "/")
         if rc == 0 or f"'{pointer}'" not in err:
             errors.append(f"schema: {p}: a control character is not refused")
@@ -247,4 +249,4 @@ for e in errors:
     print("::error::" + e)
 if errors:
     sys.exit(1)
-print(f"text fields: {len(fields)} fields keep their text inside {len(base)} objects; {len(jobs) + 1} texts YAML cannot carry stop the render; {len(CHECKED) + 2} fixed shapes are checked by the schema")
+print(f"text fields: {len(fields)} fields keep their text inside {len(base)} objects; {len(jobs) + 1} texts YAML cannot carry stop the render; {len(CHECKED) + 3} fixed shapes are checked by the schema")

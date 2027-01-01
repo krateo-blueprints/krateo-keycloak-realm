@@ -1,0 +1,6 @@
+{{- $v := include "kr.values" . | fromYaml }}
+{{- include "kr.check" . }}
+{{- $pc := $v.peopleClient }}
+{{- if $pc.enabled }}
+{{ include "kr.serviceAccountClient" (dict "root" $ "v" $v "il" $pc "who" "the people service" "consumer" "The service" "viewEvents" false "policy" $pc.deletionPolicy) }}
+{{- end }}

@@ -1225,6 +1225,102 @@
       },
       "additionalProperties": false
     },
+    "peopleClient": {
+      "type": "object",
+      "title": "Reading client",
+      "description": "A client that reads people, identity providers and clients: confidential, service account only, built like identityLifecycle's. Its secret is generated once into a Secret in the release namespace that its owner mounts, and its service account holds exactly `roles` of `roleClientId` (keycloak-config-kog >= 0.8.0; Keycloak >= 26.8.0). Off by default.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "Enabled",
+          "description": "Render the client, its secret and the role mapping.",
+          "default": false
+        },
+        "clientId": {
+          "type": "string",
+          "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+          "title": "Client ID",
+          "description": "The client's clientId.",
+          "maxLength": 255,
+          "default": "identity-lifecycle-people"
+        },
+        "secret": {
+          "type": "object",
+          "title": "Client secret",
+          "description": "The Secret the client secret is generated into, in the release namespace.",
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$",
+              "title": "Secret name",
+              "description": "Name of the generated Secret.",
+              "maxLength": 253,
+              "default": "identity-lifecycle-people-idp"
+            },
+            "key": {
+              "type": "string",
+              "pattern": "^[-._a-zA-Z0-9]*$",
+              "title": "Secret key",
+              "description": "Key of the client secret in it.",
+              "maxLength": 253,
+              "default": "clientSecret"
+            }
+          },
+          "additionalProperties": false
+        },
+        "roleClientId": {
+          "type": "string",
+          "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+          "title": "Role client",
+          "description": "clientId of the client that owns the roles: realm-management, another one is refused.",
+          "maxLength": 255,
+          "default": "realm-management"
+        },
+        "roles": {
+          "type": "array",
+          "title": "Roles",
+          "description": "Exactly the roles of roleClientId the service account holds; a role added by hand is removed. Only view-users, view-identity-providers and view-clients are accepted: this client only reads.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "maxItems": 32,
+          "default": [
+            "view-users",
+            "view-identity-providers",
+            "view-clients"
+          ]
+        },
+        "deletionPolicy": {
+          "type": "string",
+          "title": "Deletion policy of this client",
+          "description": "What happens in Keycloak when this client's objects (the client, its role mapping and its default scopes) are removed, for instance by switching the client off. Empty (default) = the chart's deletionPolicy. orphan: the client stays in Keycloak with its rights. delete: it is deleted there. Applies to these objects only.",
+          "enum": [
+            "",
+            "orphan",
+            "delete"
+          ],
+          "default": ""
+        },
+        "extraDefaultClientScopes": {
+          "type": "array",
+          "title": "Extra default client scopes",
+          "description": "Client scopes assigned to the client as DEFAULT scopes, one KeycloakClientDefaultClientScope each (keycloak-config-kog >= 0.26.0). Keycloak >= 26.8.2 answers 401 on the Admin REST API to a token without the built-in `kc-admin-api` scope; set [] on Keycloak < 26.8.2, which has no such scope.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "uniqueItems": true,
+          "maxItems": 32,
+          "default": [
+            "kc-admin-api"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "ideClient": {
       "type": "object",
       "title": "IDE client",
