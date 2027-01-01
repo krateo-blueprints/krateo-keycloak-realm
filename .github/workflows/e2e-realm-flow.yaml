@@ -12,6 +12,7 @@ on:
       - "helm/krateo-keycloak-realm/**"
       - "hack/e2e/realm-flow.sh"
       - "hack/e2e/realm-flow.py"
+      - "hack/e2e/signin-window.sh"
       - "hack/check-old-flow-clients.py"
       - "hack/e2e/fixtures/postgres.yaml"
       - ".github/workflows/e2e-realm-flow.yaml"
@@ -19,7 +20,7 @@ on:
     inputs:
       kog_ref:
         description: "git ref of krateo-blueprints/keycloak-provider-kog to package (waitFor on both flow binding kinds and on the sign-in steps: 0.31.0 or later)"
-        default: "0.32.1"
+        default: "0.36.0"
 
 permissions:
   contents: read
@@ -63,7 +64,7 @@ jobs:
         env:
           OUT: ${{ runner.temp }}/out
           BASE_CHART: ${{ matrix.base }}
-          KOG_REF: ${{ inputs.kog_ref || '0.32.1' }}
+          KOG_REF: ${{ inputs.kog_ref || '0.36.0' }}
           KOG_BASE: ${{ matrix.kog_base }}
           OASGEN_VERSION: ${{ matrix.oasgen }}
           AUTHN_VERSION: ${{ matrix.authn }}

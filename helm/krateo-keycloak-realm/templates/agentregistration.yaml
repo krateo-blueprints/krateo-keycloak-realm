@@ -2,6 +2,9 @@
 {{- include "kr.check" . }}
 {{- $a := $v.agentRegistration }}
 {{- if $a.enabled }}
+{{- if include "kr.clientUriFieldMissing" (dict "field" "frontChannelLogoutUrl" "crd" (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" (printf "keycloakclientprofiles.%s" $v.resourceGroup))) | trim }}
+{{- fail "Upgrade keycloak-config-kog to >= 0.36.0 first: the cluster's KeycloakClientProfiles CRD does not accept the client-uri-fields value frontChannelLogoutUrl, which agentRegistration renders" }}
+{{- end }}
 {{- $realmObj := include "kr.objName" $v.realm.name }}
 {{- $crt := "org.keycloak.services.clientregistration.policy.ClientRegistrationPolicy" }}
 {{- /* Anonymous registration policies. The first three are the realm's DEFAULTS (natural key name + subType), kept by the
@@ -10,7 +13,7 @@ name, so a kind that could create made duplicates on a fresh install (measured; 
 `orphan`, whatever deletionPolicy says: deleting the CR must never remove the realm's constraint. */ -}}
 {{- range $p := list
       (dict "obj" "trusted-hosts" "name" "Trusted Hosts" "provider" "trusted-hosts" "adopt" true
-            "config" (dict "trusted-hosts" (list "127.0.0.1") "host-sending-registration-request-must-match" (list "false") "client-uris-must-match" (list "true")))
+            "config" (dict "trusted-hosts" (concat (list "127.0.0.1") ($a.trustedClientHosts | default list)) "host-sending-registration-request-must-match" (list "false") "client-uris-must-match" (list "true")))
       (dict "obj" "allowed-client-scopes" "name" "Allowed Client Scopes" "provider" "allowed-client-templates" "adopt" true
             "config" (dict "allowed-client-scopes" (list "mcp" "offline_access") "allow-default-scopes" (list "true")))
       (dict "obj" "max-clients" "name" "Max Clients Limit" "provider" "max-clients" "adopt" true
@@ -40,8 +43,7 @@ spec:
   {{- if $p.config }}
   config:
     {{- range $k, $val := $p.config }}
-    {{ $k }}:
-      {{- toYaml $val | nindent 6 }}
+    {{ $k }}: {{ toJson $val }}
     {{- end }}
   {{- else }}
   config: {}
@@ -85,6 +87,25 @@ spec:
             # portless pattern refused both; this one accepts both and refuses localhost, public hosts, suffixes.
             allowed-patterns:
               - '^http://127\.0\.0\.1(:[0-9]{1,5})?/oauth/(mcp/)?callback$'
+        # The website (baseUrl) and the logo may use trustedClientHosts; every other address stays on loopback. Keycloak
+        # ignores a field name it does not know, with a warning.
+        - executor: secure-client-uris-pattern
+          configuration:
+            client-uri-fields:
+              - rootUrl
+              - adminUrl
+              - webOrigins
+              - jwksUri
+              - requestUris
+              - backchannelLogoutUrl
+              - frontChannelLogoutUrl
+              - postLogoutRedirectUris
+              - cibaClientNotificationEndpoint
+              - policyUri
+              - tosUri
+              - sectorIdentifierUri
+            allowed-patterns:
+              - '^http://127\.0\.0\.1(:[0-9]{1,5})?(/.*)?$'
         - executor: full-scope-disabled
           configuration:
             auto-configure: true

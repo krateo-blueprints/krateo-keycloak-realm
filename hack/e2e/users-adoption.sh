@@ -38,7 +38,7 @@ chk() { local n=$1 s=$2; shift 2; if [ "$s" = 0 ]; then echo "CHECK $n PASS  $*"
 # umbrella chart's dependencies in chart/Chart.yaml, not pins). Keycloak, Postgres and ESO are fixtures, as in stepup-ladder.sh.
 CPV=${CORE_PROVIDER_VERSION:-2.13.179} CPCRDV=${CORE_PROVIDER_CRDS_VERSION:-2.13.179}
 OASGENV=${OASGEN_VERSION:-1.11.0} OASGENCRDV=${OASGEN_CRDS_VERSION:-1.11.0}
-KOGV=${KOG_VERSION:-0.24.0}
+KOGV=${KOG_VERSION:-0.36.0}
 REALMV=${REALM_VERSION:-0.18.0}
 REALM_SOURCE=${REALM_SOURCE:-release}   # release | tree
 TREEV=0.99.0                            # the version the tree chart is packaged as (never a release version)

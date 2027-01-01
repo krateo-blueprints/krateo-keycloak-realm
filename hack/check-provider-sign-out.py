@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """CI gate for oidcConfig.providerSignOut (and publicClients[].oidcConfig.providerSignOut).
 
-  default   unset: the render has the same objects as the merge base's.
+  default   unset: the OIDCConfig objects (the portal's and a public client's) are those of the merge base with origin/main,
+            and carry no spec.providerSignOut. Objects of other kinds are not this gate's.
   render    set: the OIDCConfig carries spec.providerSignOut.sessions "Current"; nothing else in it changes.
   crd       where the installed OIDCConfig CRD lacks spec.providerSignOut the render fails naming the key and authn-crds >= 0.94.0; where it declares it, it passes.
   schema    an unknown sessions value and an undeclared key are refused; values.yaml equals files/values.defaults.yaml.
 Usage: hack/check-provider-sign-out.py   (from the repo root; needs helm, git and pyyaml)
 """
-from _norm import objects
 import json, shutil, subprocess, sys, tempfile
 from pathlib import Path
 import yaml
@@ -46,21 +46,31 @@ def oidc(p):
     return [d for d in yaml.safe_load_all(p.stdout) if d and d.get("kind") == "OIDCConfig"]
 
 
+PUBLIC_CLIENT = {"clientId": "example-cli", "redirectUris": ["http://127.0.0.1:8250/callback"],
+                 "oidcConfig": {"enabled": True, "name": "example-cli", "redirectURI": "http://127.0.0.1:8250/callback"}}
+
+
 try:
     cur = stamp("cur")
-    base = work / "base"
-    base.mkdir()
-    tar = subprocess.run(["git", "archive", "--format=tar", "HEAD~1", str(CHART)], capture_output=True)
-    # the merge base is the last commit that does not carry the key: compare against the tree before this change when it exists
-    have_base = "providerSignOut" not in subprocess.run(["git", "grep", "-l", "providerSignOut", "HEAD~1", "--", str(CHART)], capture_output=True, text=True).stdout
-    if have_base and tar.returncode == 0:
+    mb = subprocess.run(["git", "merge-base", "origin/main", "HEAD"], capture_output=True, text=True)
+    if mb.returncode:
+        errors.append("default: no merge base with origin/main here (the lint job checks out the whole history): cannot prove the OIDCConfig is unchanged")
+        print(f"::error::{errors[-1]}")
+    else:
+        base = work / "base"
+        base.mkdir()
+        tar = subprocess.run(["git", "archive", "--format=tar", mb.stdout.strip(), str(CHART)], capture_output=True, check=True)
         subprocess.run(["tar", "-x", "-C", str(base)], input=tar.stdout, check=True)
         b = base / CHART
         cy = b / "Chart.yaml"
         cy.write_text(cy.read_text().replace("CHART_VERSION", "0.0.0-ci"))
-        ok(objects(helm(cur).stdout) == objects(helm(b).stdout), "default: the render without providerSignOut differs from the merge base")
-    pc = [{"clientId": "example-cli", "redirectUris": ["http://127.0.0.1:8250/callback"],
-           "oidcConfig": {"enabled": True, "name": "example-cli", "redirectURI": "http://127.0.0.1:8250/callback", "providerSignOut": {"sessions": "Current"}}}]
+        for label, values, count in (("defaults", None, 1), ("a public client", {"publicClients": [PUBLIC_CLIENT]}, 2)):
+            old, new = helm(b, values), helm(cur, values)
+            ok(old.returncode == 0 and new.returncode == 0, f"default ({label}): render failed: {old.stderr[:200]} {new.stderr[:200]}")
+            a, c = oidc(old), oidc(new)
+            ok(len(a) == count, f"default ({label}): control: the merge base renders {len(a)} OIDCConfig objects, expected {count}")
+            ok(a == c, f"default ({label}): the OIDCConfig objects without providerSignOut differ from the merge base")
+    pc = [dict(PUBLIC_CLIENT, oidcConfig=dict(PUBLIC_CLIENT["oidcConfig"], providerSignOut={"sessions": "Current"}))]
     on = helm(cur, {"oidcConfig": {"providerSignOut": {"sessions": "Current"}}})
     ok(on.returncode == 0, f"render: providerSignOut did not render: {on.stderr[:300]}")
     objs = oidc(on)

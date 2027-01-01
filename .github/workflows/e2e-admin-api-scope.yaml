@@ -17,7 +17,7 @@ on:
     inputs:
       kog_version:
         description: "keycloak-config-kog chart (a release serving KeycloakClientDefaultClientScope and the identity provider kinds, >= 0.27.0)"
-        default: "0.27.0"
+        default: "0.36.0"
       oasgen_version:
         description: "oasgen-provider chart"
         default: "1.15.0"
@@ -51,7 +51,7 @@ jobs:
         env:
           OUT: ${{ runner.temp }}/out
           KC_CHART_VERSION: ${{ matrix.kc_chart }}
-          KOG_VERSION: ${{ inputs.kog_version || '0.27.0' }}
+          KOG_VERSION: ${{ inputs.kog_version || '0.36.0' }}
           OASGEN_VERSION: ${{ inputs.oasgen_version || '1.15.0' }}
         run: hack/e2e/admin-api-scope.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
 

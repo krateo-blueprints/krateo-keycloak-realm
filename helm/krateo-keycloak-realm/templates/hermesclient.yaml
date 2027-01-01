@@ -35,6 +35,7 @@ spec:
   attributes:
     pkce.code.challenge.method: S256
     client.use.lightweight.access.token.enabled: "false"
+    {{- include "kr.noDeviceNoCiba" . | nindent 4 }}
   protocolMappers:
     - name: groups
       protocol: openid-connect

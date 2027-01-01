@@ -16,7 +16,7 @@ on:
     inputs:
       kog_version:
         description: "keycloak-config-kog chart"
-        default: "0.27.0"
+        default: "0.36.0"
       kc_blueprint_ref:
         description: "commit of krateo-blueprints/krateo-keycloak-blueprint with keycloak.truststores (default: the tag 0.18.0)"
         default: "20fdc9a2ce18ffc828a02d61e8eb044adc15703f"
@@ -53,7 +53,7 @@ jobs:
         env:
           OUT: ${{ runner.temp }}/out
           KC_BLUEPRINT_SOURCE: ${{ github.workspace }}/kc-blueprint
-          KOG_VERSION: ${{ inputs.kog_version || '0.27.0' }}
+          KOG_VERSION: ${{ inputs.kog_version || '0.36.0' }}
           OASGEN_VERSION: "1.17.0"
           AUTHN_VERSION: "0.74.0"
           SNOWPLOW_VERSION: "1.12.93"

@@ -9,6 +9,7 @@ on:
       - "helm/krateo-keycloak-realm/**"
       - "hack/e2e/second-factor.sh"
       - "hack/e2e/realm-flow.py"
+      - "hack/e2e/signin-window.sh"
       - "hack/e2e/required-groups.sh"
       - "hack/e2e/one-code.sh"
       - "hack/e2e/one-code.py"
@@ -39,21 +40,22 @@ jobs:
             base: ""
             kog_base: ""
             # secondFactor.enabled needs waitFor on a sub-flow (keycloak-config-kog 0.31.0)
-            kog: "0.32.0"
+            kog: "0.36.0"
           # a realm that already has realmFlow: keycloak-config-kog first, then this chart with switches 1 and 2 in one step, and the way back
           - name: from 0.25.0 in one step
             base: "0.25.0"
             kog_base: "0.28.0"
-            # the way back of the provider: 0.28.0 cannot follow 0.31.0 or later (status fields can only be appended), 0.28.1 can
-            kog_back: "0.28.1"
-            kog: "0.32.0"
+            # the way back of the provider: status fields can only be appended, so it goes no further back than 0.32.1, the oldest release
+            # that has every status field of 0.36.0 (KeycloakAuthenticationExecution's reason is not in 0.32.0 or earlier)
+            kog_back: "0.32.1"
+            kog: "0.36.0"
           # this chart is tried first on the older keycloak-config-kog: refused with realmFlow (nothing created), accepted without it; then the provider, then this chart;
           # back in the opposite order (the chart first, then the provider)
           - name: from 0.25.0, refused on the older provider
             base: "0.25.0"
             kog_base: "0.28.0"
-            kog_back: "0.28.1"
-            kog: "0.32.0"
+            kog_back: "0.32.1"
+            kog: "0.36.0"
             kog_late: "1"
             kc: "0.16.0"
           # authn's secondFactor.requiredGroups against this chart's levels (hack/e2e/required-groups.sh): secondFactor.enabled stays false
@@ -61,13 +63,13 @@ jobs:
             leg: required-groups
             base: ""
             kog_base: ""
-            kog: "0.32.0"
+            kog: "0.36.0"
           # a person who gives the code in the same sign-in is asked for it once (hack/e2e/one-code.sh): secondFactor.enabled with the levels flow
           - name: one code per sign-in
             leg: one-code
             base: ""
             kog_base: ""
-            kog: "0.32.0"
+            kog: "0.36.0"
     timeout-minutes: ${{ matrix.leg == 'required-groups' && 120 || 90 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

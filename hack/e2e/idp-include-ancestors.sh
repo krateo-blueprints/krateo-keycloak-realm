@@ -3,7 +3,7 @@
 # working tree) is the realm under test (release gc); a second realm of the same Keycloak is the upstream OIDC provider. The upstream
 # realm, its users and passwords are test fixtures made through the admin API (they are not under test; the realm under test is).
 #
-#   KC_CHART_VERSION=0.10.0 KOG_VERSION=0.27.0 OASGEN_VERSION=1.17.0 hack/e2e/idp-include-ancestors.sh
+#   KC_CHART_VERSION=0.10.0 KOG_VERSION=0.36.0 OASGEN_VERSION=1.17.0 hack/e2e/idp-include-ancestors.sh
 #
 # Setup: groups tenants -> [test, other]; groupsFullPath true; one OIDC and one SAML provider (same assertions for both), FORCE, mappers team-a -> /tenants/test and
 # team-b -> /tenants/other, both includeAncestors: true. Acceptance lines (PASS/FAIL), the exit status is the number of FAIL lines:

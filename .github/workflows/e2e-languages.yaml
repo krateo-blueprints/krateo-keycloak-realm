@@ -1,8 +1,8 @@
 name: e2e-languages
 
 # Kind end-to-end of realm.internationalization and oidcConfig.graphics.displayNameKey through THIS chart from the working tree and the published
-# keycloak-config-kog (default 0.32.0), on the Keycloak of keycloak chart 0.17.0 (it ships the Krateo sign-in pages 0.3.0, which hold the Italian texts):
-# the published realm chart 0.31.0 with no languages, the update to this chart with no languages (the realm is identical before and after), languages on
+# keycloak-config-kog (default 0.36.0), on the Keycloak of keycloak chart 0.17.0 (it ships the Krateo sign-in pages 0.3.0, which hold the Italian texts):
+# the published realm chart 0.31.0 with no languages, the update to this chart with no languages (the realm is identical before and after, apart from the defaults this release changes), languages on
 # (Keycloak holds exactly what was set; the sign-in page is English by default and Italian with ui_locales and with Accept-Language, read by a real headless
 # browser), defaultLocale it, displayNameKey, a language taken out and then every key taken out of the values, the refusal where the installed KeycloakRealm
 # lacks supportedLocales, and the way back to the published chart (from a realm with the languages on and from one with them off). See hack/e2e/languages.sh.
@@ -17,8 +17,8 @@ on:
   workflow_dispatch:
     inputs:
       kog_version:
-        description: "keycloak-config-kog chart (a release whose KeycloakRealm declares supportedLocales; the default is 0.32.0)"
-        default: "0.32.0"
+        description: "keycloak-config-kog chart (a release whose KeycloakRealm declares supportedLocales; the default is 0.36.0)"
+        default: "0.36.0"
 
 permissions:
   contents: read
@@ -45,7 +45,7 @@ jobs:
         env:
           OUT: ${{ runner.temp }}/out
           KC_CHART_VERSION: "0.17.0"
-          KOG_VERSION: ${{ inputs.kog_version || '0.32.0' }}
+          KOG_VERSION: ${{ inputs.kog_version || '0.36.0' }}
           OASGEN_VERSION: "1.18.0"
         run: hack/e2e/languages.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"; exit "${PIPESTATUS[0]}"
 

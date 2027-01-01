@@ -200,31 +200,36 @@ satisfied by the password. Args: v, acrValues. Renders "level2" when one does no
 {{- $problem -}}
 {{- end -}}
 
-{{- define "kr.check" -}}
+{{- /* "missing" when the installed KeycloakClientProfiles CRD (ctx.crd, the result of `lookup`) does not accept ctx.field in an executor's
+client-uri-fields: the API server would refuse the object in the middle of the apply, with the other objects already changed. An empty crd
+(helm template, a client-side dry run, or the KOG not installed) cannot be checked and passes. */ -}}
+{{- define "kr.clientUriFieldMissing" -}}
+{{- if .crd -}}
+{{- range $ver := (dig "spec" "versions" list .crd) -}}
+{{- if eq $ver.name "v1" -}}
+{{- $allowed := dig "schema" "openAPIV3Schema" "properties" "spec" "properties" "profiles" "items" "properties" "executors" "items" "properties" "configuration" "properties" "client-uri-fields" "items" "enum" list $ver -}}
+{{- if and $allowed (not (has $.field $allowed)) -}}
+missing
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* The state users[].lifecycle asks for: Deactivated, Active, or empty (no UserLifecycle). deactivated: true is an alias for Deactivated;
+deactivated: false says nothing. Arg: a users[] entry. */ -}}
+{{- define "kr.userState" -}}
+{{- if .lifecycle -}}
+{{- .lifecycle -}}
+{{- else if .deactivated -}}
+Deactivated
+{{- end -}}
+{{- end -}}
+
+{{- /* Every wrong users[] entry, one line each, so that one render names them all. Empty = none. */ -}}
+{{- define "kr.userProblems" -}}
 {{- $v := include "kr.values" . | fromYaml -}}
-{{- /* users[].generatedPassword is for an account that signs in: refused first, so this is the message a leaver or a disabled account gets. */ -}}
-{{- $ug := 0 -}}
-{{- range $v.users -}}
-{{- $ug = add1 $ug -}}
-{{- if and .generatedPassword .generatedPassword.enabled -}}
-{{- if .deactivated -}}
-{{- fail (printf "users, entry number %d: generatedPassword.enabled with deactivated: a deactivated account is switched off and signs in nowhere, so a password for it is never used. Remove one of the two" $ug) -}}
-{{- end -}}
-{{- if and (hasKey . "enabled") (not .enabled) -}}
-{{- fail (printf "users, entry number %d: generatedPassword.enabled with enabled: false: the account is created disabled and signs in nowhere, so a password for it is never used. Remove one of the two" $ug) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- include "kr.checkIdentityProviders" . -}}
-{{- include "kr.checkExistingAccounts" . -}}
-{{- include "kr.checkAliasPrefix" . -}}
-{{- include "kr.checkRealmFlow" . -}}
-{{- include "kr.checkSecondFactor" . -}}
-{{- include "kr.checkInternationalization" . -}}
-{{- include "kr.checkGroupChildren" . -}}
-{{- /* users[].groups renders one identity-lifecycle GroupMembership per (user, group). Every precondition fails the render,
-naming the key: a skipped membership would leave a persona without the group and nothing would say so. Only when at least
-one user declares a group, so a release without any renders exactly as before. */ -}}
+{{- $bad := list -}}
 {{- $declared := dict -}}
 {{- range $v.groups -}}{{- $_ := set $declared .name true -}}{{- end -}}
 {{- /* A user with NO `groups` key, or with groups none of which is admitted, can never sign in where sign-in is restricted by group: with oidcConfig.enabled (and the
@@ -234,92 +239,167 @@ opt-out for a user whose membership is managed elsewhere (e.g. by identity-lifec
 {{- $admitted := $v.oidcConfig.allowedGroups -}}
 {{- if not $admitted -}}{{- range $v.groups -}}{{- $admitted = append $admitted .name -}}{{- end -}}{{- end -}}
 {{- $restricts := and $v.oidcConfig.enabled $v.parentClient.enabled $admitted -}}
-{{- $withGroups := list -}}
-{{- $un := 0 -}}
-{{- range $v.users -}}
-{{- $un = add1 $un -}}
-{{- if and $restricts (not .deactivated) (not (hasKey . "groups")) -}}
-{{- fail (printf "users, entry number %d declares no groups, so it can't sign in to the realm. Fix: add one of the admitted groups (oidcConfig.allowedGroups, or every name in groups[] when that is empty), or set groups: [] if its membership is managed elsewhere" $un) -}}
-{{- end -}}
-{{- /* A non-empty list that holds no admitted group is as unable to sign in as a missing key. `groups: []` is exempt. */ -}}
-{{- if and $restricts (not .deactivated) .groups -}}
-{{- $any := false -}}
 {{- $admittedNames := list -}}{{- range $admitted -}}{{- $admittedNames = append $admittedNames (trimPrefix "/" .) -}}{{- end -}}
-{{- range .groups -}}{{- if has . $admittedNames -}}{{- $any = true -}}{{- end -}}{{- end -}}
+{{- /* The aliases whose user name mapper makes names with ${ALIAS} (kr.checkAliasPrefix). */ -}}
+{{- $prefixed := list -}}
+{{- range $p := $v.identityProviders -}}
+{{- range $m := ($p.mappers | default list) -}}
+{{- if and (hasSuffix "username-idp-mapper" (toString $m.type)) (contains "${ALIAS}" (toString (($m.config | default dict).template | default ""))) -}}
+{{- if not (has $p.alias $prefixed) -}}{{- $prefixed = append $prefixed $p.alias -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $users := dict -}}
+{{- $objs := dict -}}
+{{- $secrets := dict -}}
+{{- $n := 0 -}}
+{{- range $u := $v.users -}}
+{{- $n = add1 $n -}}
+{{- $at := printf "users, entry number %d" $n -}}
+{{- $off := eq (include "kr.userState" $u) "Deactivated" -}}
+{{- if and $u.deactivated (eq (toString $u.lifecycle) "Active") -}}
+{{- $bad = append $bad (printf "%s: deactivated: true contradicts lifecycle: Active. Remove deactivated, or set lifecycle: Deactivated" $at) -}}
+{{- end -}}
+{{- $k := lower $u.username -}}
+{{- if hasKey $users $k -}}
+{{- $bad = append $bad (printf "%s: the username is declared twice (Keycloak usernames are case-insensitive)" $at) -}}
+{{- end -}}
+{{- $_ := set $users $k true -}}
+{{- $obj := $u.name | default (include "kr.userObjName" (dict "realm" $v.realm.name "username" $u.username)) -}}
+{{- if hasKey $objs $obj -}}
+{{- $bad = append $bad (printf "%s: it renders the same KeycloakUser object name as an earlier entry (set a distinct `name`)" $at) -}}
+{{- end -}}
+{{- $_ := set $objs $obj true -}}
+{{- range $a := $prefixed -}}
+{{- if hasPrefix (printf "%s-" ($a | lower)) ($u.username | lower) -}}
+{{- $bad = append $bad (printf "%s: the name starts with the alias of an identity provider and a hyphen, which is how a user name mapper of that provider names its people (${ALIAS} in its template). Rename the user" $at) -}}
+{{- end -}}
+{{- end -}}
+{{- if and $restricts (not $off) (not (hasKey $u "groups")) -}}
+{{- $bad = append $bad (printf "%s declares no groups, so it can't sign in to the realm. Fix: add one of the admitted groups (oidcConfig.allowedGroups, or every name in groups[] when that is empty), or set groups: [] if its membership is managed elsewhere" $at) -}}
+{{- end -}}
+{{- if and $u.groups (not $off) -}}
+{{- /* A non-empty list that holds no admitted group is as unable to sign in as a missing key. `groups: []` is exempt. */ -}}
+{{- if $restricts -}}
+{{- $any := false -}}
+{{- range $u.groups -}}{{- if has . $admittedNames -}}{{- $any = true -}}{{- end -}}{{- end -}}
 {{- if not $any -}}
-{{- fail (printf "users, entry number %d: groups contains no group admitted to sign in to the realm (oidcConfig.allowedGroups, or every name in groups[] when that is empty). Add one of them, or set groups: [] if its membership is managed elsewhere" $un) -}}
+{{- $bad = append $bad (printf "%s: groups contains no group admitted to sign in to the realm (oidcConfig.allowedGroups, or every name in groups[] when that is empty). Add one of them, or set groups: [] if its membership is managed elsewhere" $at) -}}
 {{- end -}}
 {{- end -}}
-{{- if and .groups (not .deactivated) -}}
-{{- $withGroups = append $withGroups . -}}
-{{- $u := . -}}
 {{- $seenG := dict -}}
 {{- $gj := 0 -}}
-{{- range .groups -}}
+{{- range $g := $u.groups -}}
 {{- $gj = add1 $gj -}}
-{{- if hasKey $seenG . -}}
-{{- fail (printf "users, entry number %d, groups entry number %d: the group is listed twice (one membership per group; remove the duplicate). A render check rather than uniqueItems in values.schema.json, which a Kubernetes CRD refuses" $un $gj) -}}
+{{- if hasKey $seenG $g -}}
+{{- $bad = append $bad (printf "%s, groups entry number %d: the group is listed twice (one membership per group; remove the duplicate). A render check rather than uniqueItems in values.schema.json, which a Kubernetes CRD refuses" $at $gj) -}}
+{{- else if not (hasKey $declared $g) -}}
+{{- $bad = append $bad (printf "%s, groups entry number %d: the group is not declared in groups[]; a membership of an undeclared group would wait forever. Add it to groups[] or remove it here" $at $gj) -}}
 {{- end -}}
-{{- $_ := set $seenG . true -}}
-{{- if not (hasKey $declared .) -}}
-{{- fail (printf "users, entry number %d, groups entry number %d: the group is not declared in groups[]; a membership of an undeclared group would wait forever. Add it to groups[] or remove it here" $un $gj) -}}
+{{- $_ := set $seenG $g true -}}
+{{- end -}}
+{{- if eq (include "kr.usernameLabel" $u.username | trim) "!invalid" -}}
+{{- $bad = append $bad (printf "%s: the username has no valid identity.krateo.io/user label value (its bounded form does not start with [a-z0-9]); identity-lifecycle's label contract is frozen, so use a username that starts with a letter or digit" $at) -}}
+{{- end -}}
+{{- end -}}
+{{- /* users[].generatedPassword is for an account that signs in. The plan helper checks the password against realm.passwordPolicy. */ -}}
+{{- if and $u.generatedPassword $u.generatedPassword.enabled -}}
+{{- if $off -}}
+{{- $bad = append $bad (printf "%s: generatedPassword.enabled with %s: a deactivated account is switched off and signs in nowhere, so a password for it is never used. Remove one of the two" $at (ternary "lifecycle: Deactivated" "deactivated" (eq (toString $u.lifecycle) "Deactivated"))) -}}
+{{- else if and (hasKey $u "enabled") (not $u.enabled) -}}
+{{- $bad = append $bad (printf "%s: generatedPassword.enabled with enabled: false: the account is created disabled and signs in nowhere, so a password for it is never used. Remove one of the two" $at) -}}
+{{- else -}}
+{{- $plan := include "kr.generatedPasswordPlan" (dict "v" $v "user" $u "obj" $obj) | fromYaml -}}
+{{- if eq $plan.problem "classes" -}}
+{{- $bad = append $bad (printf "users, entry number %d: realm.passwordPolicy asks for more characters (minLength, or the sum of lowerCase + upperCase + digits + specialChars, each counted at least 1, plus one free character, with at least one lower-case letter, one upper-case letter, one digit and one symbol in every generated password) than it allows (the maxLength(N) entry of realm.passwordPolicy.extra, or Keycloak's default of 64): no password can satisfy it. Fix: lower realm.passwordPolicy.minLength or the class counts, or raise the maxLength(N) entry of realm.passwordPolicy.extra" $n) -}}
+{{- else if eq $plan.problem "below" -}}
+{{- $bad = append $bad (printf "users, entry number %d: generatedPassword.length is below realm.passwordPolicy.minLength: Keycloak would refuse the password. Raise length or leave it unset (0 derives it from the policy)" $n) -}}
+{{- else if eq $plan.problem "exceed" -}}
+{{- $bad = append $bad (printf "users, entry number %d: generatedPassword.length must exceed the characters the policy's classes need (the sum of realm.passwordPolicy lowerCase + upperCase + digits + specialChars, each counted at least 1; every generated password carries at least one lower-case letter, one upper-case letter, one digit and one symbol, plus one free character). Raise length or leave it unset" $n) -}}
+{{- else if eq $plan.problem "above" -}}
+{{- $bad = append $bad (printf "users, entry number %d: generatedPassword.length is above the longest password this realm accepts (Keycloak's default of 64, or the maxLength(N) entry of realm.passwordPolicy.extra). Lower length or leave it unset" $n) -}}
+{{- else if eq $plan.problem "minute" -}}
+{{- $bad = append $bad (printf "users, entry number %d: generatedPassword.rotateEvery is below one minute" $n) -}}
+{{- else if eq $plan.problem "thirds" -}}
+{{- $bad = append $bad (printf "users, entry number %d: generatedPassword.rotateEvery is more than two thirds of realm.passwordPolicy.expireDays: too little time left to notice a failed rotation. Use at most two thirds of expireDays" $n) -}}
+{{- else if eq $plan.problem "generation" -}}
+{{- $bad = append $bad (printf "users, entry number %d: generatedPassword.generation must be 1 or more (it is raised to rotate the password, never lowered)" $n) -}}
+{{- else if $plan.problem -}}
+{{- $bad = append $bad (printf "users, entry number %d: generatedPassword breaks a rule of this chart" $n) -}}
+{{- end -}}
+{{- if not $plan.problem -}}
+{{- if hasKey $secrets $plan.secret -}}
+{{- $bad = append $bad (printf "%s: generatedPassword.secretName is also the Secret of an earlier user: two accounts would write one Secret. Give each its own" $at) -}}
+{{- end -}}
+{{- $_ := set $secrets $plan.secret true -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- /* users[].deactivated: the leaver. NO GroupMembership is rendered (groups, if still listed, are
-ignored: a deactivated user keeps no membership), and one identity-lifecycle UserLifecycle (state Deactivated) disables the account at
-Keycloak, fires the back-channel logout and revokes the user's grants. It reaches Keycloak with the identityLifecycle client, so it needs
-identityLifecycle.enabled and baseURL, exactly as users[].groups does, and the UserLifecycle kind. The KeycloakUser's own `enabled` is NOT
-touched (the KOG treats it as create-only; the UserLifecycle is the only thing that disables). */ -}}
-{{- $deact := list -}}
+{{- join "\n" $bad -}}
+{{- end -}}
+
+{{- define "kr.check" -}}
+{{- $v := include "kr.values" . | fromYaml -}}
+{{- include "kr.checkIdentityProviders" . -}}
+{{- include "kr.checkClosedGroups" . -}}
+{{- include "kr.checkExistingAccounts" . -}}
+{{- include "kr.checkAliasPrefix" . -}}
+{{- include "kr.checkRealmFlow" . -}}
+{{- include "kr.checkSecondFactor" . -}}
+{{- include "kr.checkInternationalization" . -}}
+{{- include "kr.checkPrivacyNotice" . -}}
+{{- include "kr.checkGroupChildren" . -}}
+{{- /* users[].groups renders one identity-lifecycle GroupMembership per (user, group). Every precondition fails the render,
+naming the key: a skipped membership would leave a persona without the group and nothing would say so. Only when at least
+one user declares a group, so a release without any renders exactly as before. */ -}}
+{{- $declared := dict -}}
+{{- range $v.groups -}}{{- $_ := set $declared .name true -}}{{- end -}}
+{{- /* Every wrong users[] entry, all in one message (kr.userProblems). Before the checks below, which are about the release, not one entry. */ -}}
+{{- $userProblems := include "kr.userProblems" . | trim -}}
+{{- if $userProblems -}}
+{{- fail $userProblems -}}
+{{- end -}}
+{{- $withGroups := list -}}
 {{- range $v.users -}}
-{{- if .deactivated -}}
-{{- $deact = append $deact .username -}}
+{{- if and .groups (ne (include "kr.userState" .) "Deactivated") -}}
+{{- $withGroups = append $withGroups . -}}
 {{- end -}}
 {{- end -}}
-{{- if $deact -}}
+{{- /* users[].lifecycle (and its alias deactivated: true = Deactivated). Deactivated: NO GroupMembership is rendered (groups, if still listed,
+are ignored: a deactivated user keeps no membership), and one identity-lifecycle UserLifecycle (state Deactivated) disables the account at
+Keycloak, fires the back-channel logout and revokes the user's grants. Active: the memberships of `groups` and one UserLifecycle (state
+Active), which enables again an account that this UserLifecycle disabled. Both reach Keycloak with the identityLifecycle client, so they
+need identityLifecycle.enabled and baseURL, exactly as users[].groups does, and the UserLifecycle kind. The KeycloakUser's own `enabled` is
+NOT touched (the KOG treats it as create-only). */ -}}
+{{- $lifecycle := false -}}
+{{- $lcKey := "users[].deactivated" -}}
+{{- range $v.users -}}
+{{- if include "kr.userState" . -}}
+{{- $lifecycle = true -}}
+{{- end -}}
+{{- if .lifecycle -}}
+{{- $lcKey = "users[].lifecycle" -}}
+{{- end -}}
+{{- end -}}
+{{- if $lifecycle -}}
 {{- if not $v.identityLifecycle.enabled -}}
-{{- fail "users[].deactivated needs identityLifecycle.enabled: the UserLifecycle authenticates with identity-lifecycle's client and Secret, which are rendered only then" -}}
+{{- fail (printf "%s needs identityLifecycle.enabled: the UserLifecycle authenticates with identity-lifecycle's client and Secret, which are rendered only then" $lcKey) -}}
 {{- end -}}
 {{- if not $v.identityLifecycle.baseURL -}}
-{{- fail "users[].deactivated needs identityLifecycle.baseURL: the base URL of the Keycloak the UserLifecycle controller calls (the admin API, e.g. http://keycloak-service.keycloak-system.svc:8080 in cluster); this chart cannot derive it" -}}
+{{- fail (printf "%s needs identityLifecycle.baseURL: the base URL of the Keycloak the UserLifecycle controller calls (the admin API, e.g. http://keycloak-service.keycloak-system.svc:8080 in cluster); this chart cannot derive it" $lcKey) -}}
 {{- end -}}
 {{- $ulApi := "identity.krateo.io/v1alpha1/UserLifecycle" -}}
 {{- if not ($.Capabilities.APIVersions.Has $ulApi) -}}
-{{- fail (printf "users[].deactivated needs the kind %s, which this cluster does not serve: install identity-lifecycle (its CRDs chart) first. For an offline render (helm template) pass --api-versions %s" $ulApi $ulApi) -}}
+{{- fail (printf "%s needs the kind %s, which this cluster does not serve: install identity-lifecycle (its CRDs chart) first. For an offline render (helm template) pass --api-versions %s" $lcKey $ulApi $ulApi) -}}
 {{- end -}}
 {{- end -}}
 {{- /* users[].generatedPassword: a password made inside the cluster for an account a PROGRAM signs in with. Every refusal names the key.
 The plan helper checks the password against realm.passwordPolicy (length and character classes). */ -}}
 {{- $genSecrets := dict -}}
-{{- $uq := 0 -}}
 {{- range $v.users -}}
-{{- $uq = add1 $uq -}}
 {{- if and .generatedPassword .generatedPassword.enabled -}}
-{{- $obj := .name | default (include "kr.userObjName" (dict "realm" $v.realm.name "username" .username)) -}}
-{{- $plan := include "kr.generatedPasswordPlan" (dict "v" $v "user" . "obj" $obj) | fromYaml -}}
-{{- if eq $plan.problem "classes" -}}
-{{- fail (printf "users, entry number %d: realm.passwordPolicy asks for more characters (minLength, or the sum of lowerCase + upperCase + digits + specialChars, each counted at least 1, plus one free character, with at least one lower-case letter, one upper-case letter, one digit and one symbol in every generated password) than it allows (the maxLength(N) entry of realm.passwordPolicy.extra, or Keycloak's default of 64): no password can satisfy it. Fix: lower realm.passwordPolicy.minLength or the class counts, or raise the maxLength(N) entry of realm.passwordPolicy.extra" $uq) -}}
-{{- else if eq $plan.problem "below" -}}
-{{- fail (printf "users, entry number %d: generatedPassword.length is below realm.passwordPolicy.minLength: Keycloak would refuse the password. Raise length or leave it unset (0 derives it from the policy)" $uq) -}}
-{{- else if eq $plan.problem "exceed" -}}
-{{- fail (printf "users, entry number %d: generatedPassword.length must exceed the characters the policy's classes need (the sum of realm.passwordPolicy lowerCase + upperCase + digits + specialChars, each counted at least 1; every generated password carries at least one lower-case letter, one upper-case letter, one digit and one symbol, plus one free character). Raise length or leave it unset" $uq) -}}
-{{- else if eq $plan.problem "above" -}}
-{{- fail (printf "users, entry number %d: generatedPassword.length is above the longest password this realm accepts (Keycloak's default of 64, or the maxLength(N) entry of realm.passwordPolicy.extra). Lower length or leave it unset" $uq) -}}
-{{- else if eq $plan.problem "minute" -}}
-{{- fail (printf "users, entry number %d: generatedPassword.rotateEvery is below one minute" $uq) -}}
-{{- else if eq $plan.problem "thirds" -}}
-{{- fail (printf "users, entry number %d: generatedPassword.rotateEvery is more than two thirds of realm.passwordPolicy.expireDays: too little time left to notice a failed rotation. Use at most two thirds of expireDays" $uq) -}}
-{{- else if eq $plan.problem "generation" -}}
-{{- fail (printf "users, entry number %d: generatedPassword.generation must be 1 or more (it is raised to rotate the password, never lowered)" $uq) -}}
-{{- else if $plan.problem -}}
-{{- fail (printf "users, entry number %d: generatedPassword breaks a rule of this chart" $uq) -}}
-{{- end -}}
-{{- if hasKey $genSecrets $plan.secret -}}
-{{- fail (printf "users, entry number %d: generatedPassword.secretName is also the Secret of an earlier user: two accounts would write one Secret. Give each its own" $uq) -}}
-{{- end -}}
-{{- $_ := set $genSecrets $plan.secret .username -}}
+{{- $_ := set $genSecrets (.generatedPassword.secretName | default .username) true -}}
 {{- end -}}
 {{- end -}}
 {{- if $genSecrets -}}
@@ -482,26 +562,6 @@ The schema's pattern already rejects those with spaces; the lowercase ones are r
 {{- end -}}
 {{- end -}}
 {{- include "kr.checkPublicClients" (dict "v" $v "ids" $ids) -}}
-{{- $users := dict -}}
-{{- $ud := 0 -}}
-{{- range $v.users -}}
-{{- $ud = add1 $ud -}}
-{{- $k := lower .username -}}
-{{- if hasKey $users $k -}}
-{{- fail (printf "users, entry number %d: the username is declared twice (Keycloak usernames are case-insensitive)" $ud) -}}
-{{- end -}}
-{{- $_ := set $users $k true -}}
-{{- end -}}
-{{- $objs := dict -}}
-{{- $uo := 0 -}}
-{{- range $v.users -}}
-{{- $uo = add1 $uo -}}
-{{- $o := .name | default (include "kr.userObjName" (dict "realm" $v.realm.name "username" .username)) -}}
-{{- if hasKey $objs $o -}}
-{{- fail (printf "users, entry number %d: it renders the same KeycloakUser object name as an earlier entry (set a distinct `name`)" $uo) -}}
-{{- end -}}
-{{- $_ := set $objs $o true -}}
-{{- end -}}
 {{- $secretClients := dict "identityLifecycle" $v.identityLifecycle "groupsClient" $v.groupsClient "eventsReaderClient" $v.eventsReaderClient -}}
 {{- range $cliName := list "eventsReaderClient" "groupsClient" "identityLifecycle" -}}
 {{- $c := get $secretClients $cliName -}}
@@ -688,14 +748,6 @@ above, and an entry "/krateo:x" (what groupsFullPath would render) is refused as
 {{- $esApi := "external-secrets.io/v1/ExternalSecret" -}}
 {{- if not ($.Capabilities.APIVersions.Has $esApi) -}}
 {{- fail (printf "%s.enabled needs the kind ExternalSecret (%s), which this cluster does not serve: install the External Secrets Operator (a release serving external-secrets.io/v1) first. For an offline render (helm template) pass --api-versions %s" $smtpEs $esApi $esApi) -}}
-{{- end -}}
-{{- end -}}
-{{- /* users[]: a username with no valid identity.krateo.io/user label value (kr.usernameLabel) refuses the render, here, so the person is named by position. Only where users.yaml renders the label: a user with groups that is not deactivated. */ -}}
-{{- $ul := 0 -}}
-{{- range $v.users -}}
-{{- $ul = add1 $ul -}}
-{{- if and (not .deactivated) .groups (eq (include "kr.usernameLabel" .username | trim) "!invalid") -}}
-{{- fail (printf "users, entry number %d: the username has no valid identity.krateo.io/user label value (its bounded form does not start with [a-z0-9]); identity-lifecycle's label contract is frozen, so use a username that starts with a letter or digit" $ul) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -1221,6 +1273,52 @@ group, claims or attributes, regex), empty when no mapper sets includeAncestors.
 {{- end -}}
 {{- end -}}
 
+{{- /* groupsClosedToIdentityProviders: no mapper of identityProviders[].mappers may lead into a listed group or a group below it,
+whether it names the group in `group` or in config.group (any mapper type). Whole path parts are compared: /admins holds /admins/x,
+not /administrators. The mappers that includeAncestors generates need no look of their own: an ancestor at or below a listed group
+means its source mapper is below it too. A listed group must be declared in groups[], so that a typing mistake protects nothing silently. */ -}}
+{{- define "kr.checkClosedGroups" -}}
+{{- $v := include "kr.values" . | fromYaml -}}
+{{- $listed := $v.groupsClosedToIdentityProviders | default list -}}
+{{- if $listed -}}
+{{- $declared := dict -}}
+{{- $queue := list -}}
+{{- range $v.groups -}}{{- $queue = append $queue (dict "g" . "at" "") -}}{{- end -}}
+{{- range $depth := until 8 -}}
+{{- $next := list -}}
+{{- range $queue -}}
+{{- $path := printf "%s/%s" .at .g.name -}}
+{{- $_ := set $declared $path true -}}
+{{- $at := $path -}}
+{{- range .g.children -}}{{- $next = append $next (dict "g" . "at" $at) -}}{{- end -}}
+{{- end -}}
+{{- $queue = $next -}}
+{{- end -}}
+{{- $closed := list -}}
+{{- range $i, $name := $listed -}}
+{{- $path := include "kr.idpGroupPath" $name -}}
+{{- if not (hasKey $declared $path) -}}
+{{- fail (printf "groupsClosedToIdentityProviders, entry number %d: %s is not declared in groups[], so listing it would protect nothing. Write a groups[] name or the full path of a declared subgroup" (add1 $i) $name) -}}
+{{- end -}}
+{{- $closed = append $closed $path -}}
+{{- end -}}
+{{- range $p := $v.identityProviders -}}
+{{- range $m := $p.mappers -}}
+{{- range $group := list ($m.group | default "") (dig "group" "" ($m.config | default dict) | toString) -}}
+{{- if $group -}}
+{{- $target := printf "/%s/" (join "/" (without (splitList "/" $group) "")) -}}
+{{- range $c := $closed -}}
+{{- if hasPrefix (printf "%s/" $c) $target -}}
+{{- fail (printf "identityProviders: provider %s, mapper %s leads into the group %s, and groupsClosedToIdentityProviders lists %s: no mapper of an identity provider may lead into a listed group or below it" $p.alias $m.name $group $c) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{- /*
 The realm's password policy and brute-force fields, as the YAML of a dict of KeycloakRealm spec keys. Empty (so the render is
 byte-identical to a chart without these values) while nothing is set. Renders Keycloak's policy expression from the structured
@@ -1394,7 +1492,7 @@ OIDCConfig for, next to the groups mapper; not on a built-in client scope. */ -}
 {{- end -}}
 
 {{- /* The spec of a public sign-in client, from `realm:` on, at column 0: a public client (no secret), authorization code with
-PKCE S256 only (no implicit, direct access grant or service account; device, CIBA and token exchange stay at Keycloak's defaults,
+PKCE S256 only (no implicit, direct access grant or service account; device and CIBA are set off, token exchange stays at Keycloak's default,
 off), the `groups` mapper, and no client scopes or mappers of its own beyond that, so it gets the realm's default scopes (acr,
 profile, email, ...) exactly as the portal client does. The portal client (client.yaml) and publicClients[] both render through
 this helper, which is what keeps the two from drifting.
@@ -1425,6 +1523,7 @@ webOrigins: []
 {{- end }}
 attributes:
   pkce.code.challenge.method: S256
+  {{- include "kr.noDeviceNoCiba" . | nindent 2 }}
   {{- if hasKey . "postLogout" }}
   post.logout.redirect.uris: {{ .postLogout | quote }}
   {{- end }}
@@ -1433,6 +1532,12 @@ protocolMappers:
   {{- if .amr }}
   {{- include "kr.amrMapper" . | nindent 2 }}
   {{- end }}
+{{- end -}}
+
+{{- /* The OAuth 2.0 device grant and CIBA off, on every client this chart makes. Include it inside a client's `attributes`, once. */ -}}
+{{- define "kr.noDeviceNoCiba" -}}
+oauth2.device.authorization.grant.enabled: "false"
+oidc.ciba.grant.enabled: "false"
 {{- end -}}
 
 {{- /* The KeycloakClient object name of a client of this chart. */ -}}
@@ -1713,6 +1818,8 @@ spec:
   clientSecretRef:
     name: {{ $secret.name | quote }}
     key: {{ $secret.key | quote }}
+  attributes:
+    {{- include "kr.noDeviceNoCiba" . | nindent 4 }}
 ---
 # Exactly these roles of {{ $il.roleClientId | quote }} on the client's service account: a role added by hand is
 # removed, and deleting this CR removes them all (keycloak-config-kog >= 0.8.0).
@@ -2261,15 +2368,6 @@ name. Refused only where a provider USES such a template, so releases without on
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- $pu := 0 -}}
-{{- range $u := $v.users -}}
-{{- $pu = add1 $pu -}}
-{{- range $a := $prefixed -}}
-{{- if hasPrefix (printf "%s-" ($a | lower)) ($u.username | lower) -}}
-{{- fail (printf "users, entry number %d: the name starts with the alias of an identity provider and a hyphen, which is how a user name mapper of that provider names its people (${ALIAS} in its template). Rename the user" $pu) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -2295,6 +2393,32 @@ supported locale; a defaultLocale, when there are supported locales, must be one
 {{- end -}}
 {{- if and $i.defaultLocale $locales (not (has $i.defaultLocale $locales)) -}}
 {{- fail "realm.internationalization.defaultLocale is not one of realm.internationalization.supportedLocales: add it to the list or choose one of them" -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* realm.privacyNotice: enabled true needs addresses and a default language among them; addresses with enabled unset would show nothing, silently. */ -}}
+{{- define "kr.checkPrivacyNotice" -}}
+{{- $r := (include "kr.values" . | fromYaml).realm -}}
+{{- $p := $r.privacyNotice | default dict -}}
+{{- $urls := $p.urls | default dict -}}
+{{- if hasKey ($r.attributes | default dict) "krateoPrivacyNotice" -}}
+{{- fail "realm.attributes.krateoPrivacyNotice is owned by realm.privacyNotice; remove it from realm.attributes and set realm.privacyNotice instead" -}}
+{{- end -}}
+{{- range $l, $u := $urls -}}
+{{- if not (regexMatch "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$" $l) -}}
+{{- fail "realm.privacyNotice.urls has a key that is not a locale code: use codes such as en, it or pt-BR" -}}
+{{- end -}}
+{{- end -}}
+{{- if and $urls (kindIs "invalid" $p.enabled) -}}
+{{- fail "realm.privacyNotice.urls is set but realm.privacyNotice.enabled is not: set enabled to true to show the link, or to false to show none" -}}
+{{- end -}}
+{{- if eq (toString $p.enabled) "true" -}}
+{{- if not $urls -}}
+{{- fail "realm.privacyNotice.enabled is true but realm.privacyNotice.urls is empty: give the address of the notice in at least one language" -}}
+{{- end -}}
+{{- if not (hasKey $urls ($p.defaultLanguage | default "")) -}}
+{{- fail "realm.privacyNotice.defaultLanguage is not one of the languages in realm.privacyNotice.urls: choose one of them" -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 

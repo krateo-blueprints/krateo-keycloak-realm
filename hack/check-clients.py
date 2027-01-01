@@ -194,6 +194,15 @@ for kind in ("KeycloakClientRegistrationPolicyConfiguration", "KeycloakDefaultCl
     cfgs = k(kind)
     if len(cfgs) != 1 or cfgs[0].get("spec", {}).get("configuration", {}).get("query", {}).get("findby", {}).get("type") != "org.keycloak.services.clientregistration.policy.ClientRegistrationPolicy":
         errs.append(f"agentRegistration: the {kind} must set query.findby.type")
+hosts = lambda ds: [d["spec"]["config"]["trusted-hosts"] for d in ds if d["spec"].get("providerId") == "trusted-hosts"]
+more = render(["--set", "agentRegistration.enabled=true", "--set", f"mcp.audience={AUD}", "--set", "agentRegistration.trustedClientHosts={agent.example.com}"])
+if hosts(more) != [["127.0.0.1", "agent.example.com"]]:
+    errs.append(f"agentRegistration: trustedClientHosts must be added to 127.0.0.1: {hosts(more)}")
+for ds in (docs, more):
+    ex = [e["configuration"] for d in ds if d["kind"] == "KeycloakClientProfiles" for e in d["spec"]["profiles"][0]["executors"] if e["executor"] == "secure-client-uris-pattern"]
+    held = {f for c in ex for f in c["client-uri-fields"]}
+    if not {"redirectUris", "jwksUri", "requestUris", "backchannelLogoutUrl", "frontChannelLogoutUrl", "postLogoutRedirectUris"} <= held or held & {"baseUrl", "logoUri"} or any(not p.startswith("^http://127\\.0\\.0\\.1(") for c in ex for p in c["allowed-patterns"]):
+        errs.append(f"agentRegistration: every address but the website and the logo must stay on loopback: {ex}")
 pol = [d["spec"] for d in k("KeycloakClientPolicies")]
 if not pol or pol[0]["policies"][0]["profiles"] != ["agent-dcr"] or "ByAnonymous" not in pol[0]["policies"][0]["conditions"][0]["configuration"]["update-client-source"]:
     errs.append("agentRegistration: the agent-dcr client policy must apply agent-dcr to anonymous registrations")
@@ -275,7 +284,9 @@ for redirects, want in (
     for k in ("oauth2.device.authorization.grant.enabled", "oidc.ciba.grant.enabled", "standard.token.exchange.enabled"):
         if a.get(k) != "false":
             errs.append(f"email-actions: attribute {k} must be \"false\", got {a.get(k)!r}")
-    for k in ("protocolMappers", "clientSecretRef", "secret", "rootUrl", "baseUrl", "adminUrl"):
+    if ea.get("baseUrl") != want[0]:
+        errs.append(f"email-actions baseUrl for {redirects}: want the first redirect URI {want[0]!r}, got {ea.get('baseUrl')!r}")
+    for k in ("protocolMappers", "clientSecretRef", "secret", "rootUrl", "adminUrl"):
         if k in ea:
             errs.append(f"email-actions: must not set {k}")
     if "post.logout.redirect.uris" in a or "pkce.code.challenge.method" in a:
@@ -284,13 +295,30 @@ for redirects, want in (
 ea, portal = actions(["https://cmp.example.com/auth?kind=oidc"])
 if "baseUrl" in portal:
     errs.append(f"baseUrl is rendered without being set: {portal.get('baseUrl')!r}")
+if ea.get("baseUrl") != "https://cmp.example.com/login":
+    errs.append(f"the email-actions client's base URL is its first redirect URI: {ea.get('baseUrl')!r}")
 ea, portal = actions(["https://cmp.example.com/auth?kind=oidc"], "--set", "parentClient.baseUrl=https://cmp.example.com")
-if portal.get("baseUrl") != "https://cmp.example.com" or "baseUrl" in ea:
-    errs.append(f"parentClient.baseUrl: portal {portal.get('baseUrl')!r}, email-actions {ea.get('baseUrl')!r}")
+if portal.get("baseUrl") != "https://cmp.example.com" or ea.get("baseUrl") != "https://cmp.example.com/login":
+    errs.append(f"parentClient.baseUrl: portal {portal.get('baseUrl')!r} (the set value), email-actions {ea.get('baseUrl')!r} (its own first redirect URI)")
+# the base URL is rendered only for an absolute http or https address: a custom scheme or a path is left out, from an explicit list or derived from the portal's
+for uri, want in (("com.example.app://welcome", None), ("/login", None), ("urn:ietf:wg:oauth:2.0:oob", None), ("http://127.0.0.1:65500/login", "http://127.0.0.1:65500/login"),
+                  ("HTTPS://cmp.example.com/login", "HTTPS://cmp.example.com/login")):
+    ea, _ = actions(["https://cmp.example.com/auth?kind=oidc"], "--set", "emailActionsClient.redirectUris[0]=" + uri)
+    if not ea or ea.get("redirectUris") != [uri] or ea.get("baseUrl") != want:
+        errs.append(f"email-actions base URL for the redirect URI {uri!r}: want {want!r}, got {ea and ea.get('baseUrl')!r} of {ea and ea.get('redirectUris')}")
+ea, _ = actions(["com.example.app://cb"])
+if not ea or ea.get("redirectUris") != ["com.example.app://cb/login"] or "baseUrl" in ea:
+    errs.append(f"email-actions derived from a custom-scheme portal: no base URL, got {ea and (ea.get('redirectUris'), ea.get('baseUrl'))}")
+# the first entry decides: a later https one is not used in its place
+ea, _ = actions(["https://cmp.example.com/auth?kind=oidc"], "--set", "emailActionsClient.redirectUris[0]=com.example.app://welcome", "--set", "emailActionsClient.redirectUris[1]=https://cmp.example.com/welcome")
+if not ea or "baseUrl" in ea:
+    errs.append(f"email-actions: the first redirect URI is not http(s), so no base URL; got {ea and ea.get('baseUrl')!r}")
 # Override replaces the derived list; disabled and a portal-less render produce no client.
 ea, portal = actions(["https://cmp.example.com/auth?kind=oidc"], "--set", "emailActionsClient.redirectUris[0]=https://cmp.example.com/welcome")
 if not ea or ea.get("redirectUris") != ["https://cmp.example.com/welcome"] or portal.get("redirectUris") != ["https://cmp.example.com/auth?kind=oidc"]:
     errs.append(f"an explicit emailActionsClient.redirectUris must replace the derived list and leave the portal alone: {ea and ea.get('redirectUris')}")
+elif ea.get("baseUrl") != "https://cmp.example.com/welcome":
+    errs.append(f"an explicit emailActionsClient.redirectUris: the base URL is its first entry, got {ea.get('baseUrl')!r}")
 ea, _ = actions(["https://cmp.example.com/auth?kind=oidc"], "--set", "emailActionsClient.enabled=false")
 if ea is not None:
     errs.append("emailActionsClient.enabled=false must render no email-actions client")

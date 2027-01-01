@@ -143,7 +143,7 @@ clients carry the same claims inline; a token then holds the audience and `group
 | Object | What it enforces |
 |---|---|
 | `mcp` client scope (fixed id) + 3 `KeycloakClientScopeProtocolMapper`s | the claims above. The agent registers with `"scope": "mcp offline_access"` and authorizes with the same; `"openid mcp"` at registration is refused. The scope's id is derived from the realm name, so the mappers can name it; they follow `mcp.audience` when the host changes (Keycloak ignores mappers on a scope update, hence one CR per mapper) |
-| Trusted Hosts (adopted) | redirect and client URIs only on `127.0.0.1`; the registering host is not checked (agents register from anywhere) |
+| Trusted Hosts (adopted) | redirect and client URIs only on `127.0.0.1`, plus the hosts in `agentRegistration.trustedClientHosts` for the website and the logo; the registering host is not checked (agents register from anywhere) |
 | Allowed Client Scopes (adopted) | `mcp` and `offline_access`, plus the realm's own default and default-optional scopes (`email`, `profile`, `roles`, `phone`, ...): `allow-default-scopes` stays `true`, because Keycloak refuses a registration otherwise. Any other scope of the realm, or an unknown one, is refused (measured). OpenClaw always asks for `offline_access`: its MCP SDK adds it whenever discovery offers it |
 | Max Clients Limit (adopted) | `agentRegistration.maxClients` registered clients in the realm |
 | `krateo client-disabled` (created) | every registered client starts **disabled** until a realm admin enables it |
@@ -196,6 +196,10 @@ change through the installer, Keycloak read before and after):
 |---|---|---|
 | `KeycloakRealm krateo` | `attributes` | **keys are deleted**: the probe key and `realmReusableOtpCode` were gone. Seven defaults (`ciba*`, `oauth2DeviceCodeLifespan`, `oauth2DevicePollingInterval`, `parRequestUriLifespan`) came back, because Keycloak regenerates them, so a check that watched only those would pass for the wrong reason |
 | `KeycloakClient krateo-krateo-portal`, `krateo-krateo-ide` | `attributes` | **nothing is deleted**: Keycloak's client update keeps keys the request omits (the probe and `backchannel.logout.*`, `realm_client` all survived a real update) |
+
+The first row is from before keycloak-config-kog 0.10.0. Since then the realm's attributes are merged as well: a key the chart no longer names STAYS in Keycloak
+(measured 2027-01-01 with keycloak-config-kog 0.37.0: `krateoPrivacyNotice` was still there after going back to chart 0.33.2). So a setting that was switched on is switched
+off first, e.g. `realm.privacyNotice.enabled: false`, applied, and only then is its block removed or an older chart installed.
 
 oasgen-provider 0.74.0's `UnmodelledKeysWouldBeRemoved` Warning names keys for both kinds; for clients
 it is a false positive, since the warning cannot tell a vendor that replaces a map from one that merges
@@ -380,6 +384,7 @@ kind only appears after oasgen-provider has reconciled keycloak-config-kog 0.19.
 upgrade, once the kind is served. `CONFIGURE_TOTP` is a built-in action that Keycloak registers in every realm at creation
 (`DefaultRequiredActions.addConfigureTotpAction`); the chart's CR adopts it by alias and is always `orphan`, so removing the
 chart never unregisters it.
+Its priority is 58, after Keycloak's own password action (57): a person who has to choose a password and set up the code app is asked for the password first.
 
 The kind end-to-end (`.github/workflows/e2e-stepup-ladder.yaml`, `hack/e2e/`) checks, on kind with Keycloak 26.6.3 and authn
 0.62.0: the binding read back from Keycloak; a plain sign-in returns `silver` with no OTP prompt; a step-up within `max_age` asks

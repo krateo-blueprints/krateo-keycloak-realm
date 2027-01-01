@@ -2,7 +2,7 @@
 """CI gate for clients[].stepUp: a confidential client can ask for a minimum sign-in level.
 
   default   without stepUp the render has the same objects as the merge base's (defaults, clients[] with the ladder, the ladder with realmFlow).
-  render    stepUp {acr} adds to the client's own spec exactly the attribute minimum.acr.value and the two attributes that switch the device and
+  render    stepUp {acr} adds to the client's own spec exactly the attribute minimum.acr.value; every client, with or without it, has the two attributes that switch the device and
             CIBA sign-ins off, and renders one KeycloakClientFlowBinding of the ladder's flow for it (with the same waitFor as the portal's under
             stepUpLadder.realmFlow); a client without stepUp has neither; other clients are unchanged.
   refusals  stepUp without stepUpLadder.enabled, an acr that is not in the map, an acr that is not level 2, an empty stepUp, two clientIds that give the same binding name, an undeclared key
@@ -11,7 +11,7 @@
   schema    stepUp is closed, acr is required and has a maxLength; values.yaml equals files/values.defaults.yaml.
 Usage: hack/check-client-step-up.py   (from the repo root; needs helm, git and pyyaml)
 """
-from _norm import objects
+from _norm import objects, strip_new_events as _sn
 import copy, json, shutil, subprocess, sys, tempfile
 from pathlib import Path
 import yaml
@@ -44,8 +44,8 @@ def stamp(src, name):
     return dst
 
 
-def helm(chart, values=None):
-    args = ["helm", "template", "r", str(chart), "-n", "krateo-system", *BASE, *APIS]
+def helm(chart, values=None, apis=()):
+    args = ["helm", "template", "r", str(chart), "-n", "krateo-system", *BASE, *APIS, *apis]
     if values is not None:
         vf = work / "values.yaml"
         vf.write_text(yaml.safe_dump(values))
@@ -53,8 +53,8 @@ def helm(chart, values=None):
     return subprocess.run(args, capture_output=True, text=True)
 
 
-def docs(values):
-    p = helm(cur, values)
+def docs(values, apis=()):
+    p = helm(cur, values, apis)
     if p.returncode:
         sys.exit(f"::error::render failed: {p.stderr.strip()[:600]}")
     return [d for d in yaml.safe_load_all(p.stdout) if d]
@@ -105,7 +105,7 @@ try:
                 continue
             if "realmFlow" in label:
                 # with the realm's flow on, the ladder's own flows are the subject of check-realm-flow and check-second-factor; what this check proves here is that the clients are rendered as before
-                same = lambda t: objects(t, only="KeycloakClient")
+                same = lambda t: objects(_sn(t), only="KeycloakClient")
                 ok(same(a.stdout) == same(b.stdout), f"default ({label}): the clients render differently from the merge base")
                 # control: one changed line in a client document must turn this comparison red
                 docs_b = b.stdout.split("\n---\n"); k = next((i for i, x in enumerate(docs_b) if "\nkind: KeycloakClient\n" in x), None)
@@ -114,8 +114,8 @@ try:
                     docs_b[k] += "\ncontrol: true"
                     ok(same(a.stdout) != same("\n---\n".join(docs_b)), f"default ({label}): control: a changed client document did not turn the comparison red")
             else:
-                ok(objects(a.stdout) == objects(b.stdout), f"default ({label}): the render differs from the merge base")
-            print(f"default ({label}): {'the same objects as' if objects(a.stdout) == objects(b.stdout) else 'DIFFERENT from'} the merge base")
+                ok(objects(_sn(a.stdout)) == objects(_sn(b.stdout)), f"default ({label}): the render differs from the merge base")
+            print(f"default ({label}): {'the same objects as' if objects(_sn(a.stdout)) == objects(_sn(b.stdout)) else 'DIFFERENT from'} the merge base")
 
     # render
     ds = docs(merge(LADDER, {"clients": [PLAIN, MARKED]}))
@@ -125,11 +125,22 @@ try:
         sa.pop(k, None)
         sb.pop(k, None)
     added = {k: v for k, v in sb["attributes"].items() if k not in sa["attributes"]}
-    ok(added == {"minimum.acr.value": "gold", "oauth2.device.authorization.grant.enabled": "false", "oidc.ciba.grant.enabled": "false"}, f"render: attributes added by stepUp: {added}")
+    ok(added == {"minimum.acr.value": "gold"}, f"render: attributes added by stepUp: {added}")
     for s in (sa, sb):
         s["attributes"] = {k: v for k, v in s["attributes"].items() if not k.startswith(("minimum.acr", "oauth2.device", "oidc.ciba"))}
     ok(sa == sb, "render: stepUp changes something else of the client")
-    ok(not [k for k in a["spec"]["attributes"] if k.startswith(("minimum.acr", "oauth2.device", "oidc.ciba"))], "render: a client without stepUp carries a level attribute")
+    ok(not [k for k in a["spec"]["attributes"] if k.startswith("minimum.acr")], "render: a client without stepUp carries a level attribute")
+    # the device grant and CIBA are off on every client the chart makes, of every kind, with everything that makes a client switched on
+    # identity-lifecycle's client needs the membership kind, the three service account clients the default client scope kind (the other renders here keep
+    # proving that they need neither)
+    more = [x for k in ("KeycloakUserGroupMembershipConfiguration", "KeycloakClientDefaultClientScopeConfiguration") for x in ("--api-versions", "keycloak.ogen.krateo.io/v1alpha1/" + k)]
+    every = docs(merge(LADDER, {"identityLifecycle": {"enabled": True, "baseURL": "http://keycloak.example.com:8080"}, "clients": [PLAIN, MARKED], "mcp": {"audience": "https://cmp.example.com/mcp"}, "ideClient": {"enabled": True}, "hermesClient": {"enabled": True},
+                                "publicClients": [{"clientId": "cli-a", "redirectUris": ["http://127.0.0.1/callback"]}], "groupsClient": {"enabled": True}, "eventsReaderClient": {"enabled": True}}), more)
+    kcs = of(every, "KeycloakClient")
+    for c in kcs:
+        at = c["spec"].get("attributes") or {}
+        ok(at.get("oauth2.device.authorization.grant.enabled") == "false" and at.get("oidc.ciba.grant.enabled") == "false", f"render: client {c['spec']['clientId']}: device grant and CIBA not off: {at}")
+    ok(len(kcs) >= 10, f"render: only {len(kcs)} clients in the render with every client switched on")
     for k, want in (("publicClient", False), ("directAccessGrantsEnabled", False), ("implicitFlowEnabled", False), ("serviceAccountsEnabled", False)):
         ok(b["spec"][k] is want, f"render: the marked client has {k} {b['spec'][k]}")
     binds = [d for d in of(ds, "KeycloakClientFlowBinding") if d["spec"]["clientId"].startswith("console-")]

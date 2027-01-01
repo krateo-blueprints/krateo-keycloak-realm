@@ -31,8 +31,9 @@ VALUES = {
                        "credentialsSecret": {"name": "smtpsecret", "userKey": "userkey", "clientSecretKey": "cskey",
                                              "externalSecret": {"enabled": True, "secretStoreRef": {"name": "store"}, "username": {"key": "ukey", "property": "uprop"},
                                                                 "clientSecret": {"key": "ckey", "property": "cprop"}}}}},
-    "groups": [{"name": "admins", "attributes": {"gkey": ["gvalue"]}, "children": [{"name": "child", "attributes": {"ckey2": ["cvalue"]}}]}],
-    "users": [{"username": "ada", "firstName": "Ada", "lastName": "Lovelace", "email": "ada@example.com", "groups": ["admins"],
+    "groups": [{"name": "admins", "attributes": {"gkey": ["gvalue"]}, "children": [{"name": "child", "attributes": {"ckey2": ["cvalue"]}}]}, {"name": "closed"}],
+    "groupsClosedToIdentityProviders": ["closed"],
+    "users": [{"username": "ada", "firstName": "Ada", "lastName": "Lovelace", "email": "ada@example.com", "groups": ["admins"], "lifecycle": "Active",
                "generatedPassword": {"enabled": True, "secretName": "pwsecret"}},
               {"username": "gone", "deactivated": True}],
     "userProfile": {"attributes": [{"name": "dept", "displayName": "Department", "permissions": {"view": ["admin"], "edit": ["admin"]},
@@ -52,7 +53,7 @@ VALUES = {
     "ideClient": {"enabled": True, "clientId": "ideclient", "name": "Idename", "redirectUris": ["http://localhost:*"]},
     "hermesClient": {"enabled": True, "clientId": "hermesclient", "name": "Hermesname"},
     "emailActionsClient": {"clientId": "emailclient", "name": "Emailname", "redirectUris": ["https://mail.example.com/login"]},
-    "agentRegistration": {"enabled": True},
+    "agentRegistration": {"enabled": True, "trustedClientHosts": ["trusted.example.com"]},
     "mcp": {"audience": "https://mcp.example.com"},
     "stepUpLadder": {"enabled": True, "realmFlow": True, "flowAlias": "ladderalias", "realmFlowAlias": "realmalias"},
     "oidcConfig": {"name": "oidcname", "keycloakUrl": "https://auth.example.com", "discoveryUrl": "https://disco.example.com", "allowedGroups": ["admins"], "additionalScopes": "morescope",
@@ -65,7 +66,7 @@ VALUES = {
          "mappers": [{"name": "mapper", "type": "oidc-advanced-group-idp-mapper", "group": "admins", "claims": [{"key": "claimkey", "value": "claimvalue"}], "config": {"mkey": "mvalue"}}]}],
 }
 # fields that several values must agree on, or that a check of the chart reads: their text is replaced everywhere it appears
-SHARED = {"groups[0].name", "configuration.name"}
+SHARED = {"groups[0].name", "groups[1].name", "groupsClosedToIdentityProviders[0]", "configuration.name"}
 
 
 def leaves(o, path=""):
@@ -183,7 +184,8 @@ try:
             return f"whole: {path} with {c!r}: expected the render to stop naming {top}, got rc={rc} {err[:200]}"
 
     PLACES = ["realm.displayName", "realm.events.listeners[0]", "groups[0].attributes.gkey[0]", "groups[0].name", "users[0].groups[0]", "parentClient.redirectUris[0]", "clients[0].redirectUris[0]",
-              "identityLifecycle.roles[0]", "oidcConfig.allowedGroups[0]", "oidcConfig.stepUp.acrValues[0]", "identityProviders[0].config.cfgkey", "userProfile.attributes[0].permissions.edit[0]"]
+              "identityLifecycle.roles[0]", "oidcConfig.allowedGroups[0]", "oidcConfig.stepUp.acrValues[0]", "identityProviders[0].config.cfgkey", "userProfile.attributes[0].permissions.edit[0]", "users[0].lifecycle", "agentRegistration.trustedClientHosts[0]",
+              "groupsClosedToIdentityProviders[0]"]
     known = dict(all_leaves)
     jobs = [(p, known[p], "\x7f") for p in PLACES] + [("realm.displayName", "disp", c) for c in ("\x80", "\u0085", "\ufffe")]
     with ThreadPoolExecutor(4) as ex:
@@ -203,7 +205,7 @@ try:
 
     # schema
     CHECKED = [p for p, _ in fields if re.search(r"(clientId|roleClientId|[uU]rl|URL|redirectUris\[0\]|redirectURI|webOrigins\[0\]|postLogoutRedirectUris|configuration\.name|tokenSecret\.(name|key)|"
-                                                 r"[sS]ecret\.(name|key)|(user|clientSecret)Key|secretStoreRef\.name)$", p) and "externalSecret.clientSecret" not in p]
+                                                 r"[sS]ecret\.(name|key)|(user|clientSecret)Key|secretStoreRef\.name|lifecycle|trustedClientHosts\[0\])$", p) and "externalSecret.clientSecret" not in p]
     vals = {**VALUES, "resourceGroup": "keycloak.example.org\x01"}
     for p in CHECKED + ["parentClient.redirectUris[0]"]:
         vals = put(vals, p, known[p] + "\x01")
@@ -236,7 +238,7 @@ try:
                     if not (e.endswith("quote") or e.startswith("toJson ") or CONSTANT.match(e) or m[2].startswith("{{ if ") or (m[1] == "kind" and e == ".")) and "| quote }}" not in m[2]:
                         errors.append(f"source: {f.name}:{n}: {m[1]} is written without quote: {e[:80]}")
         for e in re.findall(r"\{\{-? ([^}]*?\btoYaml\b[^}]*?) -?\}\}", text):
-            if e not in ("toYaml $val | nindent 6", "toYaml $default.groups | nindent 4", "toYaml $out") and "$yaml" not in e and "fromYaml" not in e and "kr.lvWaitFor" not in e:
+            if e not in ("toYaml $default.groups | nindent 4", "toYaml $out") and "$yaml" not in e and "fromYaml" not in e and "kr.lvWaitFor" not in e:
                 errors.append(f"source: {f.name}: a value is written with toYaml: use toJson on one line: {e[:80]}")
 finally:
     shutil.rmtree(work, ignore_errors=True)

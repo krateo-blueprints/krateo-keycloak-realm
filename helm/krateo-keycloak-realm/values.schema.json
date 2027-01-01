@@ -67,7 +67,7 @@
             "boolean",
             "null"
           ],
-          "description": "Whether users of the realm may change their own username. null (default) renders nothing; false and true are declarations. Needs keycloak-config-kog >= 0.30.0."
+          "description": "Whether users of the realm may change their own username. false (default) and true are declarations. In a Helm values file null leaves the field out; in a composition say true or false (kubectl apply does not keep an empty value). Needs keycloak-config-kog >= 0.30.0."
         },
         "internationalization": {
           "type": "object",
@@ -96,6 +96,35 @@
               "maxLength": 35,
               "pattern": "^([A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*)?$",
               "description": "The language for a person whose browser asks for none of the supported ones. \"\" renders nothing. Must be one of supportedLocales."
+            }
+          }
+        },
+        "privacyNotice": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "A link to the installation's privacy notice on every sign-in page. Unset renders nothing. enabled true needs urls and a defaultLanguage that is one of them (checked at render, with a plain message).",
+          "properties": {
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "null (default) renders nothing; true shows the link; false takes away a link shown before."
+            },
+            "defaultLanguage": {
+              "type": "string",
+              "maxLength": 35,
+              "pattern": "^([A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*)?$",
+              "description": "The language whose address is used on a page in a language without one. Must be one of urls."
+            },
+            "urls": {
+              "type": "object",
+              "description": "A locale code (en, it, pt-BR) to the https address of the notice in that language.",
+              "additionalProperties": {
+                "type": "string",
+                "maxLength": 2048,
+                "pattern": "^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?([/?#][A-Za-z0-9._~:/?#@!$&()*+,;=%-]*)?$"
+              }
             }
           }
         },
@@ -1593,10 +1622,18 @@
           "enabled": {
             "type": "boolean"
           },
+          "lifecycle": {
+            "type": "string",
+            "enum": [
+              "Active",
+              "Deactivated"
+            ],
+            "maxLength": 11,
+            "description": "Renders one identity-lifecycle UserLifecycle with this state. Deactivated: no GroupMembership is rendered, and the account is disabled, its sessions ended and the user's grants revoked. Active: the memberships of groups are rendered, and an account that the UserLifecycle disabled is enabled again. Left out: no UserLifecycle. To remove the line after Deactivated, set Active first. Needs identityLifecycle.enabled and baseURL."
+          },
           "deactivated": {
             "type": "boolean",
-            "default": false,
-            "description": "The leaver: no GroupMembership is rendered and one identity-lifecycle UserLifecycle (state Deactivated) disables the account, fires the back-channel logout and revokes the user's grants. The KeycloakUser's spec is NOT changed (the KOG treats enabled as create-only). Needs identityLifecycle.enabled and baseURL."
+            "description": "true is an alias for lifecycle: Deactivated; refused together with lifecycle: Active. false says nothing."
           },
           "name": {
             "type": "string",
@@ -1620,7 +1657,7 @@
               "enabled": {
                 "type": "boolean",
                 "default": false,
-                "description": "Render the generator, the ExternalSecret and the KeycloakUser credential. Refused together with deactivated: true or enabled: false."
+                "description": "Render the generator, the ExternalSecret and the KeycloakUser credential. Refused together with lifecycle: Deactivated, deactivated: true or enabled: false."
               },
               "length": {
                 "type": "integer",
@@ -1653,6 +1690,16 @@
         }
       }
     },
+    "groupsClosedToIdentityProviders": {
+      "type": "array",
+      "description": "Groups no identity provider mapper may lead into (names or full paths of declared groups). Empty refuses nothing.",
+      "maxItems": 64,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255
+      }
+    },
     "identityProviders": {
       "type": "array",
       "description": "Upstream OIDC or SAML identity providers this realm brokers sign-in from, with their mappers. Empty renders nothing.",
@@ -1682,7 +1729,8 @@
             "type": "string"
           },
           "enabled": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Default true. false pauses the provider: nobody signs in through it, and people's links to it stay. Removing the entry (or changing its alias) deletes the provider and the links."
           },
           "trustEmail": {
             "type": "boolean"
@@ -2047,6 +2095,19 @@
           "description": "Keycloak's Max Clients Limit policy.",
           "minimum": 1,
           "default": 200
+        },
+        "trustedClientHosts": {
+          "type": "array",
+          "title": "Trusted client hosts",
+          "description": "Extra hosts a registering client may name as its website and logo, next to 127.0.0.1. Exact host names; redirects and all other addresses stay on 127.0.0.1.",
+          "items": {
+            "type": "string",
+            "maxLength": 253,
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
+          },
+          "maxItems": 32,
+          "uniqueItems": true,
+          "default": []
         }
       },
       "additionalProperties": false

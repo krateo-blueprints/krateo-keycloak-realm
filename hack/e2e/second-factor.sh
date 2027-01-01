@@ -14,7 +14,7 @@
 # With KOG_LATE=1 as well: this tree is first tried on KOG_BASE (refused with realmFlow: nothing created; accepted without it), then keycloak-config-kog is upgraded, then this tree
 # is installed on top of it -> Require -> back to BASE_CHART, then keycloak-config-kog back (KOG_BACK).
 set -uo pipefail
-OASGENV=${OASGEN_VERSION:-1.18.0} AUTHNV=${AUTHN_VERSION:-0.89.0} SNOWV=${SNOWPLOW_VERSION:-1.12.96} KCCHARTV=${KC_CHART_VERSION:-0.12.0} KOGV=${KOG_VERSION:-0.29.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
+OASGENV=${OASGEN_VERSION:-1.18.0} AUTHNV=${AUTHN_VERSION:-0.89.0} SNOWV=${SNOWPLOW_VERSION:-1.12.96} KCCHARTV=${KC_CHART_VERSION:-0.12.0} KOGV=${KOG_VERSION:-0.36.0} ILV=${IDENTITY_LIFECYCLE_VERSION:-0.18.0} ESOV=${ESO_VERSION:-2.15.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CHART=$ROOT/helm/krateo-keycloak-realm
@@ -178,6 +178,23 @@ waitfor 60 kc -n $NS wait --for=condition=Ready pods --all --timeout=5s || kc -n
 
 step "port-forward to Keycloak and authn"
 pf() { while true; do kc port-forward "$@" >/dev/null 2>&1; sleep 1; done; }
+# steady DEPLOYMENT URL : call it after every restart of a Deployment that is reached through pf. A forward stays on the pod it began with, and "rollout status" returns while
+# the old pod is still ending, so that pod can answer once more and then drop the next request. This waits until only the Deployment's own number of pods is left and
+# none is ending, then until URL answers 5 times in a row, one second apart; 60 s in all. It prints how long the old pod stayed and how many requests failed meanwhile.
+steady() {
+  local d=$1 url=$2 t0 want left row=0 bad=0 gone=; t0=$(date +%s)
+  want=$(kc -n $NS get deploy "$d" -o jsonpath='{.spec.replicas}')
+  while [ $(( $(date +%s) - t0 )) -lt 60 ]; do
+    if [ -z "$gone" ]; then
+      left=$(kc -n $NS get pods -o json | jq -r --arg d "$d-" '[.items[]|select(.metadata.name|startswith($d))]|"\(length) \([.[]|select(.metadata.deletionTimestamp)]|length)"')
+      [ "$left" = "$want 0" ] && gone=$(( $(date +%s) - t0 )) || { sleep 1; continue; }
+    fi
+    if curl -fsS --max-time 5 -o /dev/null "$url" 2>/dev/null; then row=$((row+1)); else row=0; bad=$((bad+1)); fi
+    [ $row = 5 ] && { echo "INFO  $d: the old pod was gone ${gone} s after the roll-out, the forward answers 5 times in a row after $(( $(date +%s) - t0 )) s ($bad requests failed before that)"; return 0; }
+    sleep 1
+  done
+  echo "INFO  $d is not steady after 60 s: pods and ending pods '$left' (want '$want 0'), $row answers in a row, $bad failed"; return 1
+}
 pf -n keycloak-system svc/keycloak-service 18080:8080 & PF_PIDS+=($!)
 pf -n $NS svc/authn 18082:8082 & PF_PIDS+=($!)
 waitfor 24 curl -fsS "$LOCAL/realms/master/.well-known/openid-configuration" && pass "port-forward serves Keycloak" || { fail "port-forward Keycloak"; exit 1; }
@@ -309,6 +326,8 @@ YAML
 }
 rel() { # rel install|upgrade AMR OIDC SF ; the log is $WK/rel.log
   local what=$1; values "$2" "$3" "$4" > $WK/sf-values.yaml
+  # NAME_NULL=1: a provider before keycloak-config-kog 0.30.0 has no editUsernameAllowed, so the field is left out
+  [ -z "${NAME_NULL:-}" ] || sed -i.bak 's/^realm:$/realm:\n  editUsernameAllowed: null/' $WK/sf-values.yaml
   if [ $what = install ]; then hm install sf "${CH:-$CHARTTGZ}" -n $NS -f $WK/sf-values.yaml > $WK/rel.log 2>&1
   else hm upgrade sf "${CH:-$CHARTTGZ}" -n $NS -f $WK/sf-values.yaml > $WK/rel.log 2>&1; fi
 }
@@ -355,28 +374,29 @@ kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.
 kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.client-id}' | base64 -d > $WK/boot-id
 kc -n keycloak-system get secret keycloak-bootstrap-service -o jsonpath='{.data.client-secret}' | base64 -d > $WK/boot-secret; chmod 600 $WK/boot-secret
 
+. "$HERE/signin-window.sh"
 PREV_SF=false
 roll() { # roll LABEL AMR OIDC SF PHASE : upgrade while sign-ins run, wait for every object, then the rows of that state
   step "$1"
   rm -f $WK/stop; : > $OUT/loop-$5.log
   py loop $WK/stop $OUT/loop-$5.log members > $OUT/loop-$5.out 2>&1 & local LP=$!
-  sleep 30; local T0; T0=$(date -u +%H:%M:%S)
+  sleep 30; local T0; T0=$(stamp)
   rel upgrade "$2" "$3" "$4" && pass "upgrade: $1" || { fail "upgrade: $1"; tail -8 $WK/rel.log; touch $WK/stop; wait $LP 2>/dev/null; exit 1; }
   settle && pass "every object of the release is Ready" || fail "objects not Ready after: $1"
-  local T1; T1=$(date -u +%H:%M:%S); sleep 30; touch $WK/stop; wait $LP 2>/dev/null
-  awk -v a=$T0 -v b=$T1 '{w=($1>=a && $1<=b)?"in-window":"outside"; r=($4=="OK")?"ok":"fail"; n[w" "r]++} END{for(k in n) print "count", k, n[k]+0}' $OUT/loop-$5.log
+  local T1; T1=$(stamp); sleep 30; touch $WK/stop; wait $LP 2>/dev/null
+  sw_count $T0 $T1 $OUT/loop-$5.log
   local L=$OUT/loop-$5.log
   # a failure outside the window, or a sign-in that died in the script itself (ERROR) anywhere, is a FAIL
-  local OF; OF=$(awk -v a=$T0 -v b=$T1 '($4=="ERROR") || (!($1>=a && $1<=b) && $4!="OK")' $L | wc -l | tr -d ' ')
+  local OF; OF=$(sw_bad_outside $T0 $T1 $L)
   [ "$OF" = 0 ] && pass "sign-ins around the switch ($1): 0 failures outside the window, none that died in the script ($(wc -l < $L | tr -d ' ') in all)" || fail "sign-ins around the switch ($1): $OF failures outside the window or in the script"
   # inside the window: refused sign-ins (no token: they fail closed) are listed, with the first and the last second and what the person saw
-  awk -v a=$T0 -v b=$T1 '$1>=a && $1<=b && $4=="FAIL"{n++; if(!f)f=$1; l=$1; $1=""; $4=""; k[substr($0,1,90)]++} END{if(n){printf "INFO  in the window (%s to %s): %d refused sign-ins, no token, from %s to %s\n", a, b, n, f, l; for(x in k) printf "INFO    %d x %s\n", k[x], x} else printf "INFO  in the window (%s to %s): no refused sign-in\n", a, b}' $L
-  local RW; RW=$(awk -v a=$T0 -v b=$T1 '$1>=a && $1<=b && $4=="FAIL"' $L | wc -l | tr -d ' ')
+  sw_refused_list $T0 $T1 $L
+  local RW; RW=$(sw_refused $T0 $T1 $L)
   [ "$RW" = 0 ] && pass "no refused sign-in in the window of the switch ($1)" || fail "$RW refused sign-ins in the window of the switch ($1)"
   # a member's token with no code asked, outside the window, is a FAIL: before the window by the state before, after it by the state this step set
-  local V; V=$(awk -v a=$T0 -v b=$T1 -v prev=$PREV_SF -v now=$4 '$3=="member" && $4=="OK" && index($0,"CODE")==0 { if ($1<a && prev=="true") v++; if ($1>b && now=="true") v++ } END{print v+0}' $L)
+  local V; V=$(sw_member_no_code $T0 $T1 $PREV_SF $4 $L)
   [ "$V" = 0 ] && pass "no member got a token without the second factor outside the window ($1)" || fail "$V member sign-ins got a token without the second factor outside the window ($1)"
-  awk -v a=$T0 -v b=$T1 '$3=="member" && $4=="OK" && index($0,"CODE")==0 && $1>=a && $1<=b{n++} END{print "INFO  in the window: " n+0 " member sign-ins got a token without a code (the block was not in place yet or no longer)"}' $L
+  echo "INFO  in the window: $(sw_member_no_code_inside $T0 $T1 $L) member sign-ins got a token without a code (the block was not in place yet or no longer)"
   PREV_SF=$4
   srows "$5" $([ "$5" = off ] && echo after)
 }
@@ -490,14 +510,15 @@ if [ -n "$KOG_BASE" ] && [ -n "${KOG_LATE:-}" ]; then
   # and nothing is created; with realmFlow off the same tree is accepted (a server-side dry run, which creates nothing either). Then the provider first, then this tree.
   step "0c. this tree on keycloak-config-kog $KOG_BASE: refused with realmFlow, accepted without it"
   REV0=$(hm history sf -n $NS -o json | jq 'length'); EXE0=$(kc get keycloakauthenticationexecutions.keycloak.ogen.krateo.io -A -o name | wc -l | tr -d ' ')
-  CH=$CHARTTGZ OLD=""; STEPUP=""
+  CH=$CHARTTGZ OLD=""; STEPUP=""; NAME_NULL=1
   if rel upgrade false false false; then fail "this tree was rendered with realmFlow on keycloak-config-kog $KOG_BASE"
   elif grep -qF "stepUpLadder.realmFlow: the cluster's KeycloakAuthenticationExecution CRD has no \`waitFor\` field" $WK/rel.log && grep -qF "Install keycloak-config-kog >= 0.31.0 first" $WK/rel.log; then pass "refused with realmFlow on keycloak-config-kog $KOG_BASE, naming keycloak-config-kog >= 0.31.0"
   else fail "refused with another message: $(tail -3 $WK/rel.log | cut -c1-300)"; fi
   [ "$(hm history sf -n $NS -o json | jq 'length')" = "$REV0" ] && [ "$(kc get keycloakauthenticationexecutions.keycloak.ogen.krateo.io -A -o name | wc -l | tr -d ' ')" = "$EXE0" ] && pass "nothing was created or changed by the refused upgrade (release revision $REV0, $EXE0 sign-in steps)" || fail "the refused upgrade changed the release or the sign-in steps"
-  values false false false | sed 's/^  realmFlow: true$/  realmFlow: false/; s/^  realmFlowSecurityKeys: .*$/  realmFlowSecurityKeys: false/' > $WK/sf-values-off.yaml
+  values false false false | sed 's/^realm:$/realm:\n  editUsernameAllowed: null/; s/^  realmFlow: true$/  realmFlow: false/; s/^  realmFlowSecurityKeys: .*$/  realmFlowSecurityKeys: false/' > $WK/sf-values-off.yaml
   hm upgrade sf "$CHARTTGZ" -n $NS -f $WK/sf-values-off.yaml --dry-run=server > $WK/rel-off.log 2>&1 && pass "with realmFlow off the same tree is accepted on keycloak-config-kog $KOG_BASE (dry run on the server, nothing created)" || { fail "with realmFlow off the tree is refused on keycloak-config-kog $KOG_BASE"; tail -5 $WK/rel-off.log; }
   cmp_steps late && pass "step settings: nothing differs before the provider is upgraded" || fail "step settings: something differs before the provider is upgraded"
+  NAME_NULL=""
   kog_up 2b
   cmp_steps lateup && pass "step settings: nothing differs after the provider is upgraded" || fail "step settings: something differs after the provider is upgraded"
 fi

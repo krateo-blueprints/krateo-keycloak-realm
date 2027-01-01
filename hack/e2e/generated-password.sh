@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Kind end-to-end of users[].generatedPassword: a password generated INSIDE the cluster for an account that a program signs in with.
 #
-#   KOG_VERSION=0.27.0 KC_CHART_VERSION=0.13.0 OASGEN_VERSION=1.17.0 hack/e2e/generated-password.sh
+#   KOG_VERSION=0.36.0 KC_CHART_VERSION=0.13.0 OASGEN_VERSION=1.17.0 hack/e2e/generated-password.sh
 #
 # THIS chart (the working tree) is upgraded, without --reuse-values, over a release installed from the published chart 0.22.0 (its values),
 # next to Keycloak 26.8.3, the published keycloak-config-kog, External Secrets Operator, authn, snowplow and oasgen-provider. Checked, with real
@@ -18,7 +18,7 @@
 # B records, with fixture users, what the KOG does with a changed credential (the facts the rotation design rests on).
 # Every credential is generated inside this script, kept in files of mode 0600 and never printed.
 set -uo pipefail
-OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.74.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.12.0} KOGV=${KOG_VERSION:-0.27.0} ESOV=${ESO_VERSION:-2.15.0}
+OASGENV=${OASGEN_VERSION:?OASGEN_VERSION} AUTHNV=${AUTHN_VERSION:-0.74.0} SNOWV=${SNOWPLOW_VERSION:-1.12.93} KCCHARTV=${KC_CHART_VERSION:-0.12.0} KOGV=${KOG_VERSION:-0.36.0} ESOV=${ESO_VERSION:-2.15.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CHART=$ROOT/helm/krateo-keycloak-realm

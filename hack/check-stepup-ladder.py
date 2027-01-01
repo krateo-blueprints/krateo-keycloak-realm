@@ -120,6 +120,9 @@ if len(bind) != 1 or {k: bind[0]["spec"].get(k) for k in ("clientId", "type", "f
 ra = byk.get("KeycloakRequiredAction", [])
 if len(ra) != 1 or ra[0]["spec"]["alias"] != "CONFIGURE_TOTP" or ra[0]["spec"]["enabled"] is not True or ra[0]["spec"]["defaultAction"] is not False:
     errors.append("CONFIGURE_TOTP must be enabled and not a default action")
+# the password is asked before the code app: Keycloak's UPDATE_PASSWORD has priority 57, its own CONFIGURE_TOTP 54
+if ra and ra[0]["spec"].get("priority") != 58:
+    errors.append(f"CONFIGURE_TOTP must run after UPDATE_PASSWORD (priority 57): priority {ra[0]['spec'].get('priority')!r}, want 58")
 for d in byk.get("KeycloakClientFlowBinding", []) + flows + byk.get("KeycloakAuthenticationExecution", []):
     if (d["metadata"].get("annotations") or {}).get("krateo.io/deletion-policy") != "orphan":
         errors.append(f"{d['kind']}/{d['metadata']['name']} is not orphan by default")
